@@ -235,15 +235,6 @@ struct F11App {
         vcopy = viz;
         vizDirty = false;
         pthread_mutex_unlock(&mx);
-        char sum[96];
-        snprintf(sum, sizeof(sum), "%s | BST %+.2fb | RPM %.0f | CLT %.0fC | ATF %.0fC | OIL %.0fC",
-                 vcopy.connected ? "LIVE" : "WAIT",
-                 vcopy.boost_bar, vcopy.rpm, vcopy.coolant_c, vcopy.trans_oil_c, vcopy.engine_oil_c);
-        if (strcmp(sum, shown[1]) != 0) {
-            plugin->updateModel(kModelLineBase + 1, sum);
-            strncpy(shown[1], sum, sizeof(shown[1]) - 1);
-            shown[1][sizeof(shown[1]) - 1] = '\0';
-        }
         size_t pngLen = f11viz::renderClusterPng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
         if (pngLen > 0) {
             bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);

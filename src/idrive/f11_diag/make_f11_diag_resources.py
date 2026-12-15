@@ -201,19 +201,17 @@ def make_drive_xml() -> str:
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
       <raImageModel id="301"/>
-      <raDataModel id="302"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="F11 Vehicle Display">
         <components>
-          <label id="402" model="302" text="F11 525d Live Telemetry"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
-              <property id="9" value="480"/>
-              <property id="10" value="264"/>
+              <property id="9" value="760"/>
+              <property id="10" value="340"/>
               <property id="20" value="0"/>
-              <property id="21" value="36"/>
+              <property id="21" value="0"/>
             </properties>
           </image>
         </components>
@@ -266,7 +264,7 @@ SPECS = [
 
 
 def build_resources(out_root: Path):
-    placeholder_png = make_placeholder_png(480, 264)
+    placeholder_png = make_placeholder_png(760, 340)
     for name, etch_id, xml_text, texts, has_image in SPECS:
         ET.fromstring(xml_text)
         manifest_text = make_manifest(name, etch_id)

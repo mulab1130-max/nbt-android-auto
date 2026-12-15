@@ -1,10 +1,10 @@
 #ifndef F11_CLUSTER_PNG_HPP
 #define F11_CLUSTER_PNG_HPP
 
-// Self-contained BMW F11 525d Vehicle Display visual cluster renderer -> 8-bit Indexed PNG.
-// Zero external dependencies (no libpng/zlib needed), C++98/-fno-exceptions/-fno-rtti clean.
+// BMW F11 525d xDrive Vehicle Display — 2x5 horizontal bar grid matching the reference iDrive cluster.
+// Renders 760x340 24-bit RGB PNG compressed with pure-C++ RFC1951 fixed-Huffman DEFLATE (~25-45 KB).
+// Zero external dependencies (no libpng/zlib), C++98 / -fno-exceptions / -fno-rtti clean.
 
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,47 +13,49 @@
 namespace f11viz {
 
 enum {
-    W = 480,
-    H = 264,
-    MAX_PNG_BYTES = 400000
+    W = 760,
+    H = 340,
+    MAX_PNG_BYTES = 262144
 };
 
-// BMW NBT Dark-Amber Instrument Cluster Palette (8-bit indexed PNG)
+// BMW NBT Dark-Graphite & Amber/White Instrument Palette
 enum ColorIdx {
-    C_BG        = 0,  // #090C11 deep dark
-    C_PANEL     = 1,  // #121822 card background
-    C_BORDER    = 2,  // #263244 subtle border
-    C_TRACK     = 3,  // #1F2937 gauge track
-    C_MUTED     = 4,  // #7C8CA3 label grey
-    C_TEXT      = 5,  // #E8EEF5 bright white
-    C_AMBER     = 6,  // #FF8C00 BMW amber primary
-    C_AMBER_HI  = 7,  // #FFB84D bright amber highlight
-    C_RED       = 8,  // #EF4444 redline / alert
-    C_GREEN     = 9,  // #22C55E live / OK / TJA
-    C_BLUE      = 10, // #38BDF8 cool temp
-    C_CYAN      = 11, // #06B6D4 intake / IC
-    C_DIAL_BG   = 12, // #0E131B dial face
-    C_TICK      = 13, // #94A3B8 dial tick
-    C_HUB       = 14, // #CBD5E1 needle hub
-    C_NUM_COLORS = 15
+    C_BG        = 0,  // #07090D deep iDrive black
+    C_CARD      = 1,  // #151921 card fill
+    C_CARD_TOP  = 2,  // #1D232E subtle top highlight
+    C_BORDER    = 3,  // #343D4D crisp thin card border
+    C_TRACK     = 4,  // #0C0F14 bar track groove
+    C_TRACK_BDR = 5,  // #3A4250 bar groove outline
+    C_LABEL     = 6,  // #C8D2DE clean silver-white label
+    C_VALUE     = 7,  // #F4F7FA crisp bright white value
+    C_UNIT      = 8,  // #94A0B0 subtle unit
+    C_AMBER     = 9,  // #E87A14 BMW classic amber bar
+    C_AMBER_HI  = 10, // #FFA838 bright amber tip
+    C_WHITE_BAR = 11, // #DCE4EE white/silver indicator bar
+    C_RED       = 12, // #E53935 high temp / alert
+    C_BLUE      = 13, // #38BDF8 cold temp
+    C_GREEN     = 14, // #22C55E live / TJA / healthy batt
+    C_ICON      = 15, // #D8E0EA crisp icon white
+    C_NUM_COLORS = 16
 };
 
 static const uint8_t kPalette[C_NUM_COLORS][3] = {
-    {  9,  12,  17 }, // C_BG
-    { 18,  24,  34 }, // C_PANEL
-    { 38,  50,  68 }, // C_BORDER
-    { 31,  41,  55 }, // C_TRACK
-    {124, 140, 163 }, // C_MUTED
-    {232, 238, 245 }, // C_TEXT
-    {255, 140,   0 }, // C_AMBER
-    {255, 184,  77 }, // C_AMBER_HI
-    {239,  68,  68 }, // C_RED
-    { 34, 197,  94 }, // C_GREEN
+    {  7,   9,  13 }, // C_BG
+    { 21,  25,  33 }, // C_CARD
+    { 29,  35,  46 }, // C_CARD_TOP
+    { 52,  61,  77 }, // C_BORDER
+    { 12,  15,  20 }, // C_TRACK
+    { 58,  66,  80 }, // C_TRACK_BDR
+    {200, 210, 222 }, // C_LABEL
+    {244, 247, 250 }, // C_VALUE
+    {148, 160, 176 }, // C_UNIT
+    {232, 122,  20 }, // C_AMBER
+    {255, 168,  56 }, // C_AMBER_HI
+    {220, 228, 238 }, // C_WHITE_BAR
+    {229,  57,  53 }, // C_RED
     { 56, 189, 248 }, // C_BLUE
-    {  6, 182, 212 }, // C_CYAN
-    { 14,  19,  27 }, // C_DIAL_BG
-    {148, 163, 184 }, // C_TICK
-    {203, 213, 225 }  // C_HUB
+    { 34, 197,  94 }, // C_GREEN
+    {216, 224, 234 }  // C_ICON
 };
 
 struct Telemetry {
@@ -100,45 +102,6 @@ public:
         fillRect(x + w - 1, y, 1, h, c);
     }
 
-    void fillCircle(int cx, int cy, int r, uint8_t c) {
-        int r2 = r * r;
-        for (int dy = -r; dy <= r; ++dy) {
-            for (int dx = -r; dx <= r; ++dx) {
-                if (dx * dx + dy * dy <= r2) plot(cx + dx, cy + dy, c);
-            }
-        }
-    }
-
-    static inline int iabs(int v) { return v < 0 ? -v : v; }
-
-    void drawThickLine(int x0, int y0, int x1, int y1, int thickness, uint8_t c) {
-        int dx = x1 - x0, dy = y1 - y0;
-        int steps = iabs(dx) > iabs(dy) ? iabs(dx) : iabs(dy);
-        if (steps == 0) { fillCircle(x0, y0, thickness / 2, c); return; }
-        int rad = thickness > 1 ? thickness / 2 : 0;
-        for (int i = 0; i <= steps; ++i) {
-            int x = x0 + (dx * i) / steps;
-            int y = y0 + (dy * i) / steps;
-            if (rad == 0) plot(x, y, c);
-            else fillCircle(x, y, rad, c);
-        }
-    }
-
-    // Draw circular arc from degStart to degEnd (0 deg = 3 o'clock, clockwise)
-    void drawArc(int cx, int cy, int rIn, int rOut, float degStart, float degEnd, uint8_t c) {
-        const double kDeg2Rad = 3.141592653589793 / 180.0;
-        int steps = (int)((degEnd - degStart) * 2.5f);
-        if (steps < 8) steps = 8;
-        for (int i = 0; i <= steps; ++i) {
-            double a = (degStart + (degEnd - degStart) * (double)i / (double)steps) * kDeg2Rad;
-            double ca = cos(a), sa = sin(a);
-            for (int r = rIn; r <= rOut; ++r) {
-                plot(cx + (int)(ca * r + 0.5), cy + (int)(sa * r + 0.5), c);
-            }
-        }
-    }
-
-    // Minimal 5x7 uppercase/digits/symbols bitmap font
     static const uint8_t* glyph5x7(char ch) {
         if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
         switch (ch) {
@@ -183,12 +146,17 @@ public:
             case '+': { static const uint8_t g[7]={0x00,0x04,0x04,0x1F,0x04,0x04,0x00}; return g; }
             case '%': { static const uint8_t g[7]={0x19,0x1A,0x02,0x04,0x08,0x0B,0x13}; return g; }
             case '/': { static const uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g; }
-            case '[': { static const uint8_t g[7]={0x0E,0x08,0x08,0x08,0x08,0x08,0x0E}; return g; }
-            case ']': { static const uint8_t g[7]={0x0E,0x02,0x02,0x02,0x02,0x02,0x0E}; return g; }
-            case '|': { static const uint8_t g[7]={0x04,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
-            case '*': { static const uint8_t g[7]={0x0C,0x12,0x12,0x0C,0x00,0x00,0x00}; return g; } // degree symbol
+            case '(': { static const uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; return g; }
+            case ')': { static const uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; return g; }
+            case '*': { static const uint8_t g[7]={0x0C,0x12,0x12,0x0C,0x00,0x00,0x00}; return g; }
             default:  { static const uint8_t g[7]={0,0,0,0,0,0,0}; return g; }
         }
+    }
+
+    int textWidth(const char* s, int scale) const {
+        if (!s || !*s) return 0;
+        int len = (int)strlen(s);
+        return (len * 6 - 1) * scale;
     }
 
     void drawText(int x, int y, const char* s, int scale, uint8_t c) {
@@ -207,76 +175,83 @@ public:
         }
     }
 
-    void drawTextCentered(int cx, int y, const char* s, int scale, uint8_t c) {
-        int len = (int)strlen(s);
-        int w = len > 0 ? (len * 6 - 1) * scale : 0;
-        drawText(cx - w / 2, y, s, scale, c);
+    void drawTextRight(int rx, int y, const char* s, int scale, uint8_t c) {
+        drawText(rx - textWidth(s, scale), y, s, scale, c);
     }
 
-    void drawDial(int cx, int cy, int radius, float value, float minV, float maxV, float redV,
-                  const char* title, const char* valStr, const char* unitStr) {
-        const float startDeg = 135.0f;
-        const float sweepDeg = 270.0f;
-        fillCircle(cx, cy, radius, C_DIAL_BG);
-        drawArc(cx, cy, radius - 10, radius - 2, startDeg, startDeg + sweepDeg, C_TRACK);
-
-        // Redline arc
-        if (redV < maxV) {
-            float redRatio = (redV - minV) / (maxV - minV);
-            if (redRatio < 0.0f) redRatio = 0.0f;
-            if (redRatio > 1.0f) redRatio = 1.0f;
-            drawArc(cx, cy, radius - 10, radius - 2,
-                    startDeg + sweepDeg * redRatio, startDeg + sweepDeg, C_RED);
+    // Minimal crisp 16x14 BMW-style icons inside each card
+    void drawIcon(int x, int y, int kind) {
+        if (kind == 0) { // Tachometer / Accel dial
+            drawRect(x + 2, y + 2, 12, 10, C_ICON);
+            fillRect(x + 7, y + 4, 2, 5, C_AMBER);
+        } else if (kind == 1) { // Turbo / Boost snail
+            drawRect(x + 2, y + 3, 10, 9, C_ICON);
+            fillRect(x + 5, y + 6, 4, 3, C_AMBER);
+            fillRect(x + 12, y + 3, 3, 3, C_ICON);
+        } else if (kind == 2) { // Temperature / Thermometer
+            fillRect(x + 6, y + 1, 3, 9, C_ICON);
+            fillRect(x + 4, y + 9, 7, 4, C_AMBER);
+            fillRect(x + 10, y + 3, 4, 1, C_ICON);
+            fillRect(x + 10, y + 6, 4, 1, C_ICON);
+        } else if (kind == 3) { // Gearbox / Oil drop
+            drawRect(x + 2, y + 2, 12, 10, C_ICON);
+            fillRect(x + 5, y + 5, 6, 4, C_AMBER);
+        } else if (kind == 4) { // Battery
+            drawRect(x + 1, y + 4, 14, 9, C_ICON);
+            fillRect(x + 3, y + 2, 3, 2, C_ICON);
+            fillRect(x + 10, y + 2, 3, 2, C_ICON);
+            fillRect(x + 4, y + 8, 3, 1, C_GREEN);
+            fillRect(x + 9, y + 8, 3, 1, C_AMBER);
+        } else { // DPF / Exhaust
+            drawRect(x + 2, y + 4, 11, 7, C_ICON);
+            fillRect(x + 5, y + 6, 5, 3, C_AMBER);
+            fillRect(x + 13, y + 6, 3, 2, C_ICON);
         }
-
-        // Active value arc
-        float ratio = (value - minV) / (maxV - minV);
-        if (ratio < 0.0f) ratio = 0.0f;
-        if (ratio > 1.0f) ratio = 1.0f;
-        if (ratio > 0.01f) {
-            uint8_t arcCol = (value >= redV) ? C_RED : C_AMBER;
-            drawArc(cx, cy, radius - 10, radius - 2, startDeg, startDeg + sweepDeg * ratio, arcCol);
-        }
-
-        // Major ticks (9 ticks)
-        const double kDeg2Rad = 3.141592653589793 / 180.0;
-        for (int i = 0; i <= 8; ++i) {
-            double a = (startDeg + sweepDeg * (double)i / 8.0) * kDeg2Rad;
-            int x0 = cx + (int)(cos(a) * (radius - 16));
-            int y0 = cy + (int)(sin(a) * (radius - 16));
-            int x1 = cx + (int)(cos(a) * (radius - 11));
-            int y1 = cy + (int)(sin(a) * (radius - 11));
-            drawThickLine(x0, y0, x1, y1, 1, C_TICK);
-        }
-
-        // Needle
-        double na = (startDeg + sweepDeg * ratio) * kDeg2Rad;
-        int nx = cx + (int)(cos(na) * (radius - 15));
-        int ny = cy + (int)(sin(na) * (radius - 15));
-        drawThickLine(cx, cy, nx, ny, 3, C_AMBER_HI);
-        fillCircle(cx, cy, 5, C_HUB);
-
-        drawTextCentered(cx, cy - 30, title, 1, C_MUTED);
-        drawTextCentered(cx, cy + 18, valStr, 2, C_TEXT);
-        drawTextCentered(cx, cy + 38, unitStr, 1, C_AMBER);
     }
 
-    void drawMiniCard(int x, int y, int w, int h, const char* title, const char* valStr,
-                      float ratio, uint8_t barCol) {
-        fillRect(x, y, w, h, C_PANEL);
+    // Reference BMW Vehicle Display horizontal bar cell (368 x 60 px)
+    void drawCell(int x, int y, int w, int h, int iconKind,
+                  const char* label, const char* value, const char* unit,
+                  bool hasBar, float ratio, uint8_t barCol) {
+        // Card body + subtle top sheen + crisp border
+        fillRect(x, y, w, h, C_CARD);
+        fillRect(x + 1, y + 1, w - 2, 2, C_CARD_TOP);
         drawRect(x, y, w, h, C_BORDER);
-        drawText(x + 8, y + 6, title, 1, C_MUTED);
-        drawText(x + 8, y + 18, valStr, 2, C_TEXT);
-        int bx = x + 8, by = y + h - 10, bw = w - 16;
-        fillRect(bx, by, bw, 5, C_TRACK);
-        if (ratio < 0.0f) ratio = 0.0f;
-        if (ratio > 1.0f) ratio = 1.0f;
-        int fw = (int)(bw * ratio + 0.5f);
-        if (fw > 0) fillRect(bx, by, fw, 5, barCol);
+
+        // Left icon + title
+        drawIcon(x + 10, y + 8, iconKind);
+        drawText(x + 32, y + 10, label, 2, C_LABEL);
+
+        // Right-aligned large value + smaller unit
+        int unitW = unit && unit[0] ? textWidth(unit, 1) + 5 : 0;
+        if (unit && unit[0]) {
+            drawTextRight(x + w - 12, y + 32, unit, 1, C_UNIT);
+        }
+        drawTextRight(x + w - 12 - unitW, y + 22, value, 3, C_VALUE);
+
+        // Horizontal progress bar on the lower-left (matching reference layout)
+        if (hasBar) {
+            int bx = x + 12;
+            int by = y + h - 14;
+            int bw = w - 150;
+            if (bw < 110) bw = 110;
+            fillRect(bx, by, bw, 8, C_TRACK);
+            drawRect(bx, by, bw, 8, C_TRACK_BDR);
+            // Mid tick mark
+            fillRect(bx + bw / 2, by - 2, 1, 12, C_BORDER);
+
+            if (ratio < 0.0f) ratio = 0.0f;
+            if (ratio > 1.0f) ratio = 1.0f;
+            int fw = (int)((bw - 2) * ratio + 0.5f);
+            if (fw > 0) {
+                fillRect(bx + 1, by + 1, fw, 6, barCol);
+                if (fw >= 4) fillRect(bx + fw - 2, by + 1, 3, 6, C_AMBER_HI);
+            }
+        }
     }
 };
 
-// ---- Minimal PNG encoder (8-bit indexed palette, uncompressed DEFLATE) ----
+// ---- Pure-C++ RFC1951 Fixed-Huffman DEFLATE + PNG Encoder (zero external libs) ----
 static inline void putBe32(uint8_t* p, uint32_t v) {
     p[0] = (uint8_t)((v >> 24) & 0xFF);
     p[1] = (uint8_t)((v >> 16) & 0xFF);
@@ -295,6 +270,80 @@ static uint32_t crc32Update(uint32_t crc, const uint8_t* data, size_t len) {
     return crc ^ 0xFFFFFFFFu;
 }
 
+struct BitWriter {
+    uint8_t* buf;
+    size_t maxLen;
+    size_t pos;
+    uint32_t bitBuf;
+    int bitCnt;
+    bool overflow;
+
+    BitWriter(uint8_t* b, size_t m) : buf(b), maxLen(m), pos(0), bitBuf(0), bitCnt(0), overflow(false) {}
+
+    inline void putBits(uint32_t val, int n) {
+        bitBuf |= (val << bitCnt);
+        bitCnt += n;
+        while (bitCnt >= 8) {
+            if (pos < maxLen) buf[pos++] = (uint8_t)(bitBuf & 0xFF);
+            else overflow = true;
+            bitBuf >>= 8;
+            bitCnt -= 8;
+        }
+    }
+
+    inline void putRevBits(uint32_t val, int n) {
+        uint32_t rev = 0;
+        for (int i = 0; i < n; ++i) rev = (rev << 1) | ((val >> i) & 1u);
+        putBits(rev, n);
+    }
+
+    inline void emitLitLen(int sym) {
+        if (sym <= 143)      putRevBits((uint32_t)(0x30 + sym), 8);
+        else if (sym <= 255) putRevBits((uint32_t)(0x190 + (sym - 144)), 9);
+        else if (sym <= 279) putRevBits((uint32_t)(sym - 256), 7);
+        else                 putRevBits((uint32_t)(0xC0 + (sym - 280)), 8);
+    }
+
+    inline void emitMatch(int length, int dist) {
+        // Length code (RFC 1951 section 3.2.5)
+        static const uint16_t kLenBase[29] = {
+            3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,
+            35,43,51,59,67,83,99,115,131,163,195,227,258
+        };
+        static const uint8_t kLenExtra[29] = {
+            0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,
+            3,3,3,3,4,4,4,4,5,5,5,5,0
+        };
+        int lc = 0;
+        while (lc < 28 && length >= kLenBase[lc + 1]) ++lc;
+        emitLitLen(257 + lc);
+        if (kLenExtra[lc] > 0) putBits((uint32_t)(length - kLenBase[lc]), kLenExtra[lc]);
+
+        // Distance code (supports dist 1..4096; we use dist=1 or dist=3 for RGB pixel runs)
+        static const uint16_t kDistBase[24] = {
+            1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,
+            257,385,513,769,1025,1537,2049,3073
+        };
+        static const uint8_t kDistExtra[24] = {
+            0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,
+            7,7,8,8,9,9,10,10
+        };
+        int dc = 0;
+        while (dc < 23 && dist >= kDistBase[dc + 1]) ++dc;
+        putRevBits((uint32_t)dc, 5);
+        if (kDistExtra[dc] > 0) putBits((uint32_t)(dist - kDistBase[dc]), kDistExtra[dc]);
+    }
+
+    void flush() {
+        if (bitCnt > 0) {
+            if (pos < maxLen) buf[pos++] = (uint8_t)(bitBuf & 0xFF);
+            else overflow = true;
+            bitBuf = 0;
+            bitCnt = 0;
+        }
+    }
+};
+
 static size_t appendChunk(uint8_t* out, size_t pos, const char tag[4], const uint8_t* data, size_t len) {
     putBe32(out + pos, (uint32_t)len);
     memcpy(out + pos + 4, tag, 4);
@@ -304,142 +353,152 @@ static size_t appendChunk(uint8_t* out, size_t pos, const char tag[4], const uin
     return pos + 12 + len;
 }
 
-static size_t encodeRgb24Png(const Canvas& cv, uint8_t* out, size_t outMax) {
+static size_t encodeCompressedRgb24Png(const Canvas& cv, uint8_t* out, size_t outMax) {
     static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    const size_t rawRow = 1 + (size_t)W * 3;
-    const size_t rawTotal = rawRow * (size_t)H;
-    // Stored DEFLATE blocks (max 65535 bytes each)
-    const size_t nBlocks = (rawTotal + 65534) / 65535;
-    const size_t zLen = 2 + rawTotal + nBlocks * 5 + 4;
-    if (outMax < 8 + 25 + 12 + zLen + 12) return 0;
+    if (outMax < 128) return 0;
 
     size_t pos = 0;
     memcpy(out + pos, kSig, 8);
     pos += 8;
 
-    // IHDR: width, height, bit_depth=8, color_type=2 (truecolor RGB24 — vehicle-verified on BMW NBT)
+    // IHDR: 760x340, 8-bit truecolor RGB24 (color_type=2)
     uint8_t ihdr[13];
     putBe32(ihdr + 0, W);
     putBe32(ihdr + 4, H);
     ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     pos = appendChunk(out, pos, "IHDR", ihdr, 13);
 
-    // IDAT (zlib header + stored DEFLATE blocks + Adler32)
-    putBe32(out + pos, (uint32_t)zLen);
+    // IDAT placeholder header
+    size_t idatStart = pos;
     memcpy(out + pos + 4, "IDAT", 4);
     uint8_t* zp = out + pos + 8;
-    size_t z = 0;
-    zp[z++] = 0x78; zp[z++] = 0x01; // zlib no-compression header
+    size_t zMax = outMax - pos - 24;
+    if (zMax < 64) return 0;
+
+    zp[0] = 0x78; zp[1] = 0x01; // zlib header
+    BitWriter bw(zp + 2, zMax - 6);
+    bw.putBits(1, 1); // BFINAL = 1
+    bw.putBits(1, 2); // BTYPE = 01 (Fixed Huffman)
 
     uint32_t s1 = 1, s2 = 0;
-    size_t rawIdx = 0;
-    for (size_t b = 0; b < nBlocks; ++b) {
-        size_t chunkLen = rawTotal - rawIdx;
-        if (chunkLen > 65535) chunkLen = 65535;
-        uint8_t bfinal = (b + 1 == nBlocks) ? 1 : 0;
-        zp[z++] = bfinal;
-        zp[z++] = (uint8_t)(chunkLen & 0xFF);
-        zp[z++] = (uint8_t)((chunkLen >> 8) & 0xFF);
-        uint16_t nlen = (uint16_t)(~chunkLen);
-        zp[z++] = (uint8_t)(nlen & 0xFF);
-        zp[z++] = (uint8_t)((nlen >> 8) & 0xFF);
+    static uint8_t rowBuf[1 + W * 3];
+    const size_t rowLen = 1 + (size_t)W * 3;
 
-        for (size_t k = 0; k < chunkLen; ++k) {
-            size_t r = rawIdx / rawRow;
-            size_t c = rawIdx % rawRow;
-            uint8_t byteVal = 0;
-            if (c > 0) {
-                size_t pxCol = (c - 1) / 3;
-                size_t ch = (c - 1) % 3;
-                uint8_t idx = cv.px[r][pxCol];
-                if (idx >= C_NUM_COLORS) idx = 0;
-                byteVal = kPalette[idx][ch];
+    for (int y = 0; y < H; ++y) {
+        rowBuf[0] = 0; // PNG filter type 0 (None)
+        for (int x = 0; x < W; ++x) {
+            uint8_t idx = cv.px[y][x];
+            if (idx >= C_NUM_COLORS) idx = 0;
+            rowBuf[1 + x * 3 + 0] = kPalette[idx][0];
+            rowBuf[1 + x * 3 + 1] = kPalette[idx][1];
+            rowBuf[1 + x * 3 + 2] = kPalette[idx][2];
+        }
+        // Update Adler-32 over raw row
+        for (size_t i = 0; i < rowLen; ++i) {
+            s1 += rowBuf[i]; if (s1 >= 65521) s1 -= 65521;
+            s2 += s1;        if (s2 >= 65521) s2 -= 65521;
+        }
+        // Fast RGB-stride RLE compression (matches dist=3 for identical horizontal RGB pixels!)
+        size_t i = 0;
+        while (i < rowLen) {
+            int bestLen = 0;
+            int bestDist = 3;
+            if (i >= 3) {
+                int m = 0;
+                while (m < 258 && i + (size_t)m < rowLen && rowBuf[i + m] == rowBuf[i + m - 3]) ++m;
+                if (m >= 3) { bestLen = m; bestDist = 3; }
             }
-            zp[z++] = byteVal;
-            s1 += byteVal; if (s1 >= 65521) s1 -= 65521;
-            s2 += s1;      if (s2 >= 65521) s2 -= 65521;
-            rawIdx++;
+            if (bestLen >= 3) {
+                bw.emitMatch(bestLen, bestDist);
+                i += (size_t)bestLen;
+            } else {
+                bw.emitLitLen(rowBuf[i]);
+                ++i;
+            }
         }
     }
-    putBe32(zp + z, (s2 << 16) | s1);
-    z += 4;
-    uint32_t idatCrc = crc32Update(0, out + pos + 4, 4 + z);
-    putBe32(out + pos + 8 + z, idatCrc);
-    pos += 12 + z;
+    bw.emitLitLen(256); // End of block
+    bw.flush();
+    if (bw.overflow) return 0;
+
+    size_t zLen = 2 + bw.pos + 4;
+    putBe32(zp + 2 + bw.pos, (s2 << 16) | s1);
+    putBe32(out + idatStart, (uint32_t)zLen);
+    uint32_t idatCrc = crc32Update(0, out + idatStart + 4, 4 + zLen);
+    putBe32(out + idatStart + 8 + zLen, idatCrc);
+    pos = idatStart + 12 + zLen;
 
     pos = appendChunk(out, pos, "IEND", NULL, 0);
     return pos;
 }
 
 static size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
-    static Canvas cv; // static to avoid putting frame buffer on QNX HMI thread stack
+    static Canvas cv;
     cv.clear(C_BG);
 
-    // Top BMW Amber header bar
-    cv.fillRect(0, 0, W, 24, C_PANEL);
-    cv.fillRect(0, 24, W, 2, C_AMBER);
-    cv.drawText(10, 8, "BMW F11 525D  |  VEHICLE DISPLAY", 1, C_TEXT);
-    if (t.tja_active) {
-        cv.fillRect(W - 122, 4, 54, 16, C_GREEN);
-        cv.drawText(W - 116, 8, "TJA ON", 1, C_BG);
-    }
-    cv.fillCircle(W - 54, 12, 4, t.connected ? C_GREEN : C_AMBER);
-    cv.drawText(W - 44, 8, t.connected ? "LIVE" : "WAIT", 1, t.connected ? C_GREEN : C_AMBER);
+    // 2 columns x 5 rows matching the reference BMW Vehicle Display layout
+    const int padX = 8, padY = 6, gapX = 10, gapY = 6;
+    const int cw = (W - padX * 2 - gapX) / 2;   // 367 px each
+    const int ch = (H - padY * 2 - gapY * 4) / 5; // 60 px each
+    const int col0 = padX;
+    const int col1 = padX + cw + gapX;
 
-    // Two large analog dials: BOOST (left) & RPM (right)
-    char buf[32];
-    snprintf(buf, sizeof(buf), "%+.2f", t.boost_bar);
-    cv.drawDial(118, 108, 66, t.boost_bar, -0.5f, 2.2f, 1.9f, "BOOST", buf, "BAR");
+    char v[32];
 
-    snprintf(buf, sizeof(buf), "%.0f", t.rpm);
-    cv.drawDial(362, 108, 66, t.rpm, 0.0f, 5000.0f, 4400.0f, "ENGINE", buf, "RPM");
+    // Row 0: ENGINE RPM | ACCEL %
+    snprintf(v, sizeof(v), "%.0f", t.rpm);
+    cv.drawCell(col0, padY + 0 * (ch + gapY), cw, ch, 0,
+                "ENGINE RPM", v, "rpm", true, t.rpm / 5000.0f,
+                t.rpm >= 4400.0f ? C_RED : C_AMBER);
 
-    // Center column: ACCEL % bar + Intake/IC + Battery
-    cv.fillRect(194, 38, 92, 44, C_PANEL);
-    cv.drawRect(194, 38, 92, 44, C_BORDER);
-    cv.drawTextCentered(240, 44, "ACCEL", 1, C_MUTED);
-    snprintf(buf, sizeof(buf), "%.0f%%", t.accel_pct);
-    cv.drawTextCentered(240, 56, buf, 2, C_AMBER_HI);
-    cv.fillRect(202, 74, 76, 4, C_TRACK);
-    int accW = (int)(76.0f * (t.accel_pct < 0 ? 0 : (t.accel_pct > 100 ? 100 : t.accel_pct)) / 100.0f);
-    if (accW > 0) cv.fillRect(202, 74, accW, 4, C_AMBER);
+    snprintf(v, sizeof(v), "%.0f", t.accel_pct);
+    cv.drawCell(col1, padY + 0 * (ch + gapY), cw, ch, 0,
+                "ACCEL", v, "%", true, t.accel_pct / 100.0f, C_WHITE_BAR);
 
-    cv.fillRect(194, 88, 92, 42, C_PANEL);
-    cv.drawRect(194, 88, 92, 42, C_BORDER);
-    cv.drawTextCentered(240, 94, "IN / IC", 1, C_MUTED);
-    snprintf(buf, sizeof(buf), "%.0f/%.0f*", t.intake_c, t.post_ic_c);
-    cv.drawTextCentered(240, 108, buf, 1, C_CYAN);
+    // Row 1: BOOST | COOLANT
+    snprintf(v, sizeof(v), "%.2f", t.boost_bar);
+    cv.drawCell(col0, padY + 1 * (ch + gapY), cw, ch, 1,
+                "BOOST", v, "bar", true, (t.boost_bar + 0.2f) / 2.4f,
+                t.boost_bar >= 1.9f ? C_RED : C_AMBER);
 
-    cv.fillRect(194, 136, 92, 42, C_PANEL);
-    cv.drawRect(194, 136, 92, 42, C_BORDER);
-    cv.drawTextCentered(240, 142, "BATTERY", 1, C_MUTED);
-    snprintf(buf, sizeof(buf), "%.1fV %.0f%%", t.batt_v, t.batt_soc);
-    cv.drawTextCentered(240, 156, buf, 1, t.batt_v >= 12.2f ? C_GREEN : C_RED);
+    snprintf(v, sizeof(v), "%.0f", t.coolant_c);
+    cv.drawCell(col1, padY + 1 * (ch + gapY), cw, ch, 2,
+                "COOLANT", v, "*C", true, (t.coolant_c - 20.0f) / 100.0f,
+                t.coolant_c < 70.0f ? C_BLUE : (t.coolant_c > 102.0f ? C_RED : C_AMBER));
 
-    // Bottom 4 temperature gauge cards
-    const int cw = 112, ch = 54, cy = 188, gap = 6;
-    int x0 = 7;
+    // Row 2: TRANS OIL | ENGINE OIL
+    snprintf(v, sizeof(v), "%.0f", t.trans_oil_c);
+    cv.drawCell(col0, padY + 2 * (ch + gapY), cw, ch, 3,
+                "TRANS OIL", v, "*C", true, (t.trans_oil_c - 20.0f) / 100.0f,
+                t.trans_oil_c < 50.0f ? C_BLUE : (t.trans_oil_c > 105.0f ? C_RED : C_AMBER));
 
-    snprintf(buf, sizeof(buf), "%.0f*C", t.coolant_c);
-    uint8_t cltCol = t.coolant_c < 70 ? C_BLUE : (t.coolant_c > 102 ? C_RED : C_GREEN);
-    cv.drawMiniCard(x0, cy, cw, ch, "COOLANT", buf, (t.coolant_c - 20.0f) / 100.0f, cltCol);
+    snprintf(v, sizeof(v), "%.0f", t.engine_oil_c);
+    cv.drawCell(col1, padY + 2 * (ch + gapY), cw, ch, 2,
+                "ENGINE OIL", v, "*C", true, (t.engine_oil_c - 20.0f) / 110.0f,
+                t.engine_oil_c < 65.0f ? C_BLUE : (t.engine_oil_c > 118.0f ? C_RED : C_AMBER));
 
-    snprintf(buf, sizeof(buf), "%.0f*C", t.trans_oil_c);
-    uint8_t atfCol = t.trans_oil_c < 50 ? C_BLUE : (t.trans_oil_c > 105 ? C_RED : C_AMBER);
-    cv.drawMiniCard(x0 + (cw + gap), cy, cw, ch, "8HP TRANS", buf, (t.trans_oil_c - 20.0f) / 100.0f, atfCol);
+    // Row 3: INTAKE / POST-IC | EXHAUST (PRE-DPF)
+    snprintf(v, sizeof(v), "%.0f/%.0f", t.intake_c, t.post_ic_c);
+    cv.drawCell(col0, padY + 3 * (ch + gapY), cw, ch, 5,
+                "IN / IC", v, "*C", false, 0.0f, C_AMBER);
 
-    snprintf(buf, sizeof(buf), "%.0f*C", t.engine_oil_c);
-    uint8_t oilCol = t.engine_oil_c < 65 ? C_BLUE : (t.engine_oil_c > 118 ? C_RED : C_AMBER);
-    cv.drawMiniCard(x0 + 2 * (cw + gap), cy, cw, ch, "ENG OIL", buf, (t.engine_oil_c - 20.0f) / 110.0f, oilCol);
+    snprintf(v, sizeof(v), "%.0f", t.egt_c);
+    cv.drawCell(col1, padY + 3 * (ch + gapY), cw, ch, 5,
+                "EGT (DPF)", v, "*C", true, t.egt_c / 700.0f,
+                t.egt_c > 550.0f ? C_RED : C_AMBER);
 
-    snprintf(buf, sizeof(buf), "%.0f*C", t.egt_c);
-    uint8_t egtCol = t.egt_c > 550 ? C_RED : (t.egt_c > 350 ? C_AMBER : C_CYAN);
-    cv.drawMiniCard(x0 + 3 * (cw + gap), cy, cw, ch, "PRE-DPF", buf, t.egt_c / 700.0f, egtCol);
+    // Row 4: LINK / TJA STATUS | BATTERY V / SOC
+    snprintf(v, sizeof(v), "%s", t.tja_active ? "TJA ON" : (t.connected ? "LIVE" : "WAIT"));
+    cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
+                "HSFZ / TJA", v, "", false, 0.0f,
+                t.connected ? C_GREEN : C_AMBER);
 
-    // Footer hint
-    cv.drawText(8, H - 14, "LIVE HSFZ/UDS TELEMETRY  |  N47D20D + ZF 8HP", 1, C_MUTED);
+    snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
+    cv.drawCell(col1, padY + 4 * (ch + gapY), cw, ch, 4,
+                "BATTERY", v, "", false, 0.0f,
+                t.batt_v >= 12.2f ? C_GREEN : C_RED);
 
-    return encodeRgb24Png(cv, outPng, outMax);
+    return encodeCompressedRgb24Png(cv, outPng, outMax);
 }
 
 } // namespace f11viz
