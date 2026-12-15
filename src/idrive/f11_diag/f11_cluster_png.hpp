@@ -13,9 +13,9 @@
 namespace f11viz {
 
 enum {
-    W = 560,
-    H = 300,
-    MAX_PNG_BYTES = 200000
+    W = 480,
+    H = 264,
+    MAX_PNG_BYTES = 400000
 };
 
 // BMW NBT Dark-Amber Instrument Cluster Palette (8-bit indexed PNG)
@@ -304,34 +304,25 @@ static size_t appendChunk(uint8_t* out, size_t pos, const char tag[4], const uin
     return pos + 12 + len;
 }
 
-static size_t encodeIndexedPng(const Canvas& cv, uint8_t* out, size_t outMax) {
+static size_t encodeRgb24Png(const Canvas& cv, uint8_t* out, size_t outMax) {
     static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    const size_t rawRow = 1 + W;
-    const size_t rawTotal = rawRow * H;
+    const size_t rawRow = 1 + (size_t)W * 3;
+    const size_t rawTotal = rawRow * (size_t)H;
     // Stored DEFLATE blocks (max 65535 bytes each)
     const size_t nBlocks = (rawTotal + 65534) / 65535;
     const size_t zLen = 2 + rawTotal + nBlocks * 5 + 4;
-    if (outMax < 8 + 25 + 12 + C_NUM_COLORS * 3 + 12 + zLen + 12) return 0;
+    if (outMax < 8 + 25 + 12 + zLen + 12) return 0;
 
     size_t pos = 0;
     memcpy(out + pos, kSig, 8);
     pos += 8;
 
-    // IHDR: width, height, bit_depth=8, color_type=3 (indexed), comp=0, filter=0, interlace=0
+    // IHDR: width, height, bit_depth=8, color_type=2 (truecolor RGB24 — vehicle-verified on BMW NBT)
     uint8_t ihdr[13];
     putBe32(ihdr + 0, W);
     putBe32(ihdr + 4, H);
-    ihdr[8] = 8; ihdr[9] = 3; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     pos = appendChunk(out, pos, "IHDR", ihdr, 13);
-
-    // PLTE
-    uint8_t plte[C_NUM_COLORS * 3];
-    for (int i = 0; i < C_NUM_COLORS; ++i) {
-        plte[i * 3 + 0] = kPalette[i][0];
-        plte[i * 3 + 1] = kPalette[i][1];
-        plte[i * 3 + 2] = kPalette[i][2];
-    }
-    pos = appendChunk(out, pos, "PLTE", plte, sizeof(plte));
 
     // IDAT (zlib header + stored DEFLATE blocks + Adler32)
     putBe32(out + pos, (uint32_t)zLen);
@@ -356,7 +347,14 @@ static size_t encodeIndexedPng(const Canvas& cv, uint8_t* out, size_t outMax) {
         for (size_t k = 0; k < chunkLen; ++k) {
             size_t r = rawIdx / rawRow;
             size_t c = rawIdx % rawRow;
-            uint8_t byteVal = (c == 0) ? 0 : cv.px[r][c - 1];
+            uint8_t byteVal = 0;
+            if (c > 0) {
+                size_t pxCol = (c - 1) / 3;
+                size_t ch = (c - 1) % 3;
+                uint8_t idx = cv.px[r][pxCol];
+                if (idx >= C_NUM_COLORS) idx = 0;
+                byteVal = kPalette[idx][ch];
+            }
             zp[z++] = byteVal;
             s1 += byteVal; if (s1 >= 65521) s1 -= 65521;
             s2 += s1;      if (s2 >= 65521) s2 -= 65521;
@@ -374,53 +372,53 @@ static size_t encodeIndexedPng(const Canvas& cv, uint8_t* out, size_t outMax) {
 }
 
 static size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
-    static Canvas cv; // static to avoid putting 168 KB on QNX HMI thread stack
+    static Canvas cv; // static to avoid putting frame buffer on QNX HMI thread stack
     cv.clear(C_BG);
 
     // Top BMW Amber header bar
-    cv.fillRect(0, 0, W, 28, C_PANEL);
-    cv.fillRect(0, 28, W, 2, C_AMBER);
-    cv.drawText(12, 10, "BMW F11 525D XDRIVE  |  VEHICLE DISPLAY", 1, C_TEXT);
+    cv.fillRect(0, 0, W, 24, C_PANEL);
+    cv.fillRect(0, 24, W, 2, C_AMBER);
+    cv.drawText(10, 8, "BMW F11 525D  |  VEHICLE DISPLAY", 1, C_TEXT);
     if (t.tja_active) {
-        cv.fillRect(W - 142, 6, 62, 16, C_GREEN);
-        cv.drawText(W - 135, 10, "TJA ON", 1, C_BG);
+        cv.fillRect(W - 122, 4, 54, 16, C_GREEN);
+        cv.drawText(W - 116, 8, "TJA ON", 1, C_BG);
     }
-    cv.fillCircle(W - 60, 14, 4, t.connected ? C_GREEN : C_AMBER);
-    cv.drawText(W - 50, 10, t.connected ? "LIVE" : "WAIT", 1, t.connected ? C_GREEN : C_AMBER);
+    cv.fillCircle(W - 54, 12, 4, t.connected ? C_GREEN : C_AMBER);
+    cv.drawText(W - 44, 8, t.connected ? "LIVE" : "WAIT", 1, t.connected ? C_GREEN : C_AMBER);
 
     // Two large analog dials: BOOST (left) & RPM (right)
     char buf[32];
     snprintf(buf, sizeof(buf), "%+.2f", t.boost_bar);
-    cv.drawDial(145, 118, 72, t.boost_bar, -0.5f, 2.2f, 1.9f, "BOOST", buf, "BAR");
+    cv.drawDial(118, 108, 66, t.boost_bar, -0.5f, 2.2f, 1.9f, "BOOST", buf, "BAR");
 
     snprintf(buf, sizeof(buf), "%.0f", t.rpm);
-    cv.drawDial(415, 118, 72, t.rpm, 0.0f, 5000.0f, 4400.0f, "ENGINE", buf, "RPM");
+    cv.drawDial(362, 108, 66, t.rpm, 0.0f, 5000.0f, 4400.0f, "ENGINE", buf, "RPM");
 
     // Center column: ACCEL % bar + Intake/IC + Battery
-    cv.fillRect(232, 46, 96, 46, C_PANEL);
-    cv.drawRect(232, 46, 96, 46, C_BORDER);
-    cv.drawTextCentered(280, 52, "ACCEL", 1, C_MUTED);
+    cv.fillRect(194, 38, 92, 44, C_PANEL);
+    cv.drawRect(194, 38, 92, 44, C_BORDER);
+    cv.drawTextCentered(240, 44, "ACCEL", 1, C_MUTED);
     snprintf(buf, sizeof(buf), "%.0f%%", t.accel_pct);
-    cv.drawTextCentered(280, 64, buf, 2, C_AMBER_HI);
-    cv.fillRect(240, 82, 80, 5, C_TRACK);
-    int accW = (int)(80.0f * (t.accel_pct < 0 ? 0 : (t.accel_pct > 100 ? 100 : t.accel_pct)) / 100.0f);
-    if (accW > 0) cv.fillRect(240, 82, accW, 5, C_AMBER);
+    cv.drawTextCentered(240, 56, buf, 2, C_AMBER_HI);
+    cv.fillRect(202, 74, 76, 4, C_TRACK);
+    int accW = (int)(76.0f * (t.accel_pct < 0 ? 0 : (t.accel_pct > 100 ? 100 : t.accel_pct)) / 100.0f);
+    if (accW > 0) cv.fillRect(202, 74, accW, 4, C_AMBER);
 
-    cv.fillRect(232, 98, 96, 44, C_PANEL);
-    cv.drawRect(232, 98, 96, 44, C_BORDER);
-    cv.drawTextCentered(280, 104, "IN / IC", 1, C_MUTED);
+    cv.fillRect(194, 88, 92, 42, C_PANEL);
+    cv.drawRect(194, 88, 92, 42, C_BORDER);
+    cv.drawTextCentered(240, 94, "IN / IC", 1, C_MUTED);
     snprintf(buf, sizeof(buf), "%.0f/%.0f*", t.intake_c, t.post_ic_c);
-    cv.drawTextCentered(280, 118, buf, 1, C_CYAN);
+    cv.drawTextCentered(240, 108, buf, 1, C_CYAN);
 
-    cv.fillRect(232, 148, 96, 44, C_PANEL);
-    cv.drawRect(232, 148, 96, 44, C_BORDER);
-    cv.drawTextCentered(280, 154, "BATTERY", 1, C_MUTED);
+    cv.fillRect(194, 136, 92, 42, C_PANEL);
+    cv.drawRect(194, 136, 92, 42, C_BORDER);
+    cv.drawTextCentered(240, 142, "BATTERY", 1, C_MUTED);
     snprintf(buf, sizeof(buf), "%.1fV %.0f%%", t.batt_v, t.batt_soc);
-    cv.drawTextCentered(280, 168, buf, 1, t.batt_v >= 12.2f ? C_GREEN : C_RED);
+    cv.drawTextCentered(240, 156, buf, 1, t.batt_v >= 12.2f ? C_GREEN : C_RED);
 
     // Bottom 4 temperature gauge cards
-    const int cw = 130, ch = 56, cy = 204, gap = 8;
-    int x0 = 8;
+    const int cw = 112, ch = 54, cy = 188, gap = 6;
+    int x0 = 7;
 
     snprintf(buf, sizeof(buf), "%.0f*C", t.coolant_c);
     uint8_t cltCol = t.coolant_c < 70 ? C_BLUE : (t.coolant_c > 102 ? C_RED : C_GREEN);
@@ -428,20 +426,20 @@ static size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMa
 
     snprintf(buf, sizeof(buf), "%.0f*C", t.trans_oil_c);
     uint8_t atfCol = t.trans_oil_c < 50 ? C_BLUE : (t.trans_oil_c > 105 ? C_RED : C_AMBER);
-    cv.drawMiniCard(x0 + (cw + gap), cy, cw, ch, "8HP TRANS OIL", buf, (t.trans_oil_c - 20.0f) / 100.0f, atfCol);
+    cv.drawMiniCard(x0 + (cw + gap), cy, cw, ch, "8HP TRANS", buf, (t.trans_oil_c - 20.0f) / 100.0f, atfCol);
 
     snprintf(buf, sizeof(buf), "%.0f*C", t.engine_oil_c);
     uint8_t oilCol = t.engine_oil_c < 65 ? C_BLUE : (t.engine_oil_c > 118 ? C_RED : C_AMBER);
-    cv.drawMiniCard(x0 + 2 * (cw + gap), cy, cw, ch, "ENGINE OIL", buf, (t.engine_oil_c - 20.0f) / 110.0f, oilCol);
+    cv.drawMiniCard(x0 + 2 * (cw + gap), cy, cw, ch, "ENG OIL", buf, (t.engine_oil_c - 20.0f) / 110.0f, oilCol);
 
     snprintf(buf, sizeof(buf), "%.0f*C", t.egt_c);
     uint8_t egtCol = t.egt_c > 550 ? C_RED : (t.egt_c > 350 ? C_AMBER : C_CYAN);
-    cv.drawMiniCard(x0 + 3 * (cw + gap), cy, cw, ch, "PRE-DPF EGT", buf, t.egt_c / 700.0f, egtCol);
+    cv.drawMiniCard(x0 + 3 * (cw + gap), cy, cw, ch, "PRE-DPF", buf, t.egt_c / 700.0f, egtCol);
 
     // Footer hint
-    cv.drawText(10, H - 14, "LIVE HSFZ/UDS TELEMETRY  |  N47D20D DDE731 + ZF 8HP", 1, C_MUTED);
+    cv.drawText(8, H - 14, "LIVE HSFZ/UDS TELEMETRY  |  N47D20D + ZF 8HP", 1, C_MUTED);
 
-    return encodeIndexedPng(cv, outPng, outMax);
+    return encodeRgb24Png(cv, outPng, outMax);
 }
 
 } // namespace f11viz

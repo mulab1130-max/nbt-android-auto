@@ -106,14 +106,14 @@ def make_dpf_xml() -> str:
     <hmiStates>
       <hmiState id="10" textModel="11" text="F11 DPF Diag &amp; Regen">
         <components>
-          <label id="401" model="301" text="Connecting to nbt_diagd..."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="402" model="302" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="403" model="303" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="404" model="304" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="405" model="305" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="406" model="306" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="407" model="307" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="410" action="201" model="21" text="Request Forced DPF Regen"/>
+          <label id="401" model="301" text="Connecting to nbt_diagd..."><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="402" model="302" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="403" model="303" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="404" model="304" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="405" model="305" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="406" model="306" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <label id="407" model="307" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
         </components>
       </hmiState>
       <hmiState id="20" parentId="10" textModel="21" text="Request Forced DPF Regen">
@@ -130,7 +130,12 @@ def make_dpf_xml() -> str:
 
 
 def make_dtc_xml() -> str:
-    return """<?xml version="1.0" encoding="UTF-8"?>
+    models_xml = "\n".join(f'      <raDataModel id="{301 + i}"/>' for i in range(12))
+    labels_xml = "\n".join(
+        f'          <label id="{401 + i}" model="{301 + i}" text="{"Press Scan to read live fault codes." if i == 0 else ""}"><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>'
+        for i in range(12)
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
   <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="F11 Fault Codes (DTC)">
     <entryButton id="1" action="2" model="3"/>
@@ -159,28 +164,14 @@ def make_dtc_xml() -> str:
       <textIdModel id="23" textId="4" preinst="false"/>
       <textIdModel id="24" textId="5" preinst="false"/>
       <textIdModel id="25" textId="6" preinst="false"/>
-      <raDataModel id="301"/>
-      <raDataModel id="302"/>
-      <raDataModel id="303"/>
-      <raDataModel id="304"/>
-      <raDataModel id="305"/>
-      <raDataModel id="306"/>
-      <raDataModel id="307"/>
-      <raDataModel id="308"/>
+{models_xml}
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="F11 Fault Codes (DTC)">
         <components>
-          <button id="410" action="201" model="21" text="Scan 9 F11 ECUs"/>
-          <button id="411" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
-          <label id="401" model="301" text="Press Scan to read live fault codes."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="402" model="302" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="403" model="303" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="404" model="304" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="405" model="305" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="406" model="306" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="407" model="307" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="408" model="308" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="430" action="201" model="21" text="Scan 9 F11 ECUs"/>
+          <button id="431" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
+{labels_xml}
         </components>
       </hmiState>
       <hmiState id="20" parentId="10" textModel="22" text="Clear All DTCs (Engine OFF)">
@@ -208,17 +199,19 @@ def make_drive_xml() -> str:
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
       <imageIdModel id="301" imageId="1"/>
+      <raDataModel id="302"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="F11 Vehicle Display">
         <components>
+          <label id="402" model="302" text="F11 525d Live Telemetry"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
-              <property id="9" value="560"/>
-              <property id="10" value="300"/>
+              <property id="9" value="480"/>
+              <property id="10" value="264"/>
               <property id="20" value="0"/>
-              <property id="21" value="0"/>
+              <property id="21" value="36"/>
             </properties>
           </image>
         </components>
@@ -270,7 +263,7 @@ SPECS = [
 
 
 def build_resources(out_root: Path):
-    placeholder_png = make_placeholder_png(560, 300)
+    placeholder_png = make_placeholder_png(480, 264)
     for name, etch_id, xml_text, texts, has_image in SPECS:
         ET.fromstring(xml_text)
         manifest_text = make_manifest(name, etch_id)

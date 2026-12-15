@@ -100,8 +100,8 @@ const unsigned kActRun1 = 201;      // Mode 1: confirm regen, Mode 2: scan DTC
 const unsigned kActRun2 = 202;      // Mode 2: confirm clear DTC
 const unsigned kActConfirmYes = 211;
 const unsigned kActConfirmNo = 212;
-const unsigned kModelLineBase = 301; // 301..308 (8 raDataModel lines)
-const int kNumLines = 8;
+const unsigned kModelLineBase = 301; // 301..312 (up to 12 raDataModel lines; 301=image, 302=summary in Mode 3)
+const int kNumLines = 12;
 
 const uint16_t kDaemonPort = 19850;
 
@@ -235,6 +235,15 @@ struct F11App {
         vcopy = viz;
         vizDirty = false;
         pthread_mutex_unlock(&mx);
+        char sum[96];
+        snprintf(sum, sizeof(sum), "%s | BST %+.2fb | RPM %.0f | CLT %.0fC | ATF %.0fC | OIL %.0fC",
+                 vcopy.connected ? "LIVE" : "WAIT",
+                 vcopy.boost_bar, vcopy.rpm, vcopy.coolant_c, vcopy.trans_oil_c, vcopy.engine_oil_c);
+        if (strcmp(sum, shown[1]) != 0) {
+            plugin->updateModel(kModelLineBase + 1, sum);
+            strncpy(shown[1], sum, sizeof(shown[1]) - 1);
+            shown[1][sizeof(shown[1]) - 1] = '\0';
+        }
         size_t pngLen = f11viz::renderClusterPng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
         if (pngLen > 0) {
             bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
