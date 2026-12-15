@@ -2667,6 +2667,10 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
             }
         }
     }
+    if(macroApp==10){
+        g_pdcActive=false;
+        pdcFile(2);
+    }
     if(g_oeOrigActivateMacroApp)
         ((void(*)(void*,int,bool))g_oeOrigActivateMacroApp)(self,macroApp,open);
 }
