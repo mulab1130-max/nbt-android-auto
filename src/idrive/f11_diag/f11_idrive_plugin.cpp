@@ -12,6 +12,9 @@
 #endif
 
 #include "../nbt_image_abi.hpp"
+#if F11_PLUGIN_MODE == 3
+#include "f11_cluster_png.hpp"
+#endif
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -59,6 +62,7 @@ public:
     void updateModel(unsigned, int);
     void updateModel(unsigned, bool);
     void updateModel(unsigned, const char*);
+    void updateModel(unsigned, const Image&);
     void addHandler(unsigned, unsigned, const ActionDelegate&);
     void addHandler(unsigned, const ActionDelegate&);
     bool start();
@@ -177,6 +181,10 @@ struct PollTask : bmw::Runnable {
     void run();
 };
 
+#if F11_PLUGIN_MODE == 3
+static uint8_t g_clusterPngBuf[f11viz::MAX_PNG_BYTES];
+#endif
+
 struct F11App {
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -184,17 +192,28 @@ struct F11App {
     char lines[kNumLines][96];
     char shown[kNumLines][96];
     char statusLine[96];
+#if F11_PLUGIN_MODE == 3
+    f11viz::Telemetry viz;
+    bool vizDirty;
+#endif
     bool focused;
     bool stopping;
     bool cmdBusy;
 
-    F11App() : plugin(NULL), focused(false), stopping(false), cmdBusy(false) {
+    F11App() : plugin(NULL),
+#if F11_PLUGIN_MODE == 3
+               vizDirty(true),
+#endif
+               focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
         for (int i = 0; i < kNumLines; ++i) {
             lines[i][0] = '\0';
             shown[i][0] = '\0';
         }
         statusLine[0] = '\0';
+#if F11_PLUGIN_MODE == 3
+        memset(&viz, 0, sizeof(viz));
+#endif
         poll.app = this;
     }
 
@@ -210,6 +229,18 @@ struct F11App {
 
     void pushToHmi() {
         if (!plugin || stopping) return;
+#if F11_PLUGIN_MODE == 3
+        f11viz::Telemetry vcopy;
+        pthread_mutex_lock(&mx);
+        vcopy = viz;
+        vizDirty = false;
+        pthread_mutex_unlock(&mx);
+        size_t pngLen = f11viz::renderClusterPng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
+        if (pngLen > 0) {
+            bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
+            plugin->updateModel(kModelLineBase, img);
+        }
+#else
         char copy[kNumLines][96];
         pthread_mutex_lock(&mx);
         memcpy(copy, lines, sizeof(copy));
@@ -221,6 +252,7 @@ struct F11App {
                 shown[i][sizeof(shown[i]) - 1] = '\0';
             }
         }
+#endif
     }
 
     void refreshTelemetry() {
@@ -229,9 +261,14 @@ struct F11App {
         int n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 150);
         pthread_mutex_lock(&mx);
         if (n <= 0) {
-            setLineLocked(0, "진단 데몬(nbt_diagd) 연결 대기 중...");
-            setLineLocked(1, "ZGW 169.254.98.45 통신 확인 필요");
+#if F11_PLUGIN_MODE == 3
+            viz.connected = 0;
+            vizDirty = true;
+#else
+            setLineLocked(0, "Waiting for nbt_diagd daemon...");
+            setLineLocked(1, "Check ZGW 169.254.98.45 connection");
             if (statusLine[0]) setLineLocked(6, statusLine);
+#endif
             pthread_mutex_unlock(&mx);
             return;
         }
@@ -259,26 +296,26 @@ struct F11App {
         unsigned hrs = ((unsigned)tsec) / 3600U;
         unsigned mins = (((unsigned)tsec) % 3600U) / 60U;
         char l[96];
-        snprintf(l, sizeof(l), "상태: %s | 활성:%s 차단:%s 중단:%s",
-                 connected > 0.5 ? "연결됨" : "미연결",
-                 act > 0.5 ? "YES" : "NO",
-                 blk > 0.5 ? "YES" : "NO",
-                 abt > 0.5 ? "YES" : "NO");
+        snprintf(l, sizeof(l), "Link: %s | Act:%s Blk:%s Abt:%s",
+                 connected > 0.5 ? "LIVE" : "WAIT",
+                 act > 0.5 ? "Y" : "N",
+                 blk > 0.5 ? "Y" : "N",
+                 abt > 0.5 ? "Y" : "N");
         setLineLocked(0, l);
-        snprintf(l, sizeof(l), "수트: %.2f g  |  오일애시: %.2f g", soot, ash);
+        snprintf(l, sizeof(l), "Soot: %.2f g  |  Oil Ash: %.2f g", soot, ash);
         setLineLocked(1, l);
-        snprintf(l, sizeof(l), "냉각수: %.1f C  |  DPF전단: %.1f C", cool, egt);
+        snprintf(l, sizeof(l), "Coolant: %.1f C  |  Pre-DPF EGT: %.1f C", cool, egt);
         setLineLocked(2, l);
-        snprintf(l, sizeof(l), "배압: %.3f bar  |  차압: %.3f bar", backp, diffp);
+        snprintf(l, sizeof(l), "BackP: %.3f bar  |  DiffP: %.3f bar", backp, diffp);
         setLineLocked(3, l);
-        snprintf(l, sizeof(l), "잔여: %.0f km  |  평균주기: %.0f km", rem, avg);
+        snprintf(l, sizeof(l), "Remain: %.0f km  |  Avg Regen: %.0f km", rem, avg);
         setLineLocked(4, l);
-        snprintf(l, sizeof(l), "재생후: %.0f km | %.1f L | %02u:%02u", skm, fuel, hrs, mins);
+        snprintf(l, sizeof(l), "Since: %.0f km | %.1f L | %02u:%02u", skm, fuel, hrs, mins);
         setLineLocked(5, l);
-        setLineLocked(6, statusLine[0] ? statusLine : "조건: 냉각수 >= 75C, 수트 <= 60g");
+        setLineLocked(6, statusLine[0] ? statusLine : "Prereq: Coolant >= 75C, Soot <= 60g");
 #elif F11_PLUGIN_MODE == 3
         double rpm = 0, accel = 0, boost = 0, cool = 0, trans = 0, eoil = 0;
-        double intake = 0, postic = 0, egt = 0, bv = 0, soc = 0;
+        double intake = 0, postic = 0, egt = 0, bv = 0, soc = 0, tja = 0;
         jsonNum(buf, "rpm", &rpm);
         jsonNum(buf, "accel", &accel);
         jsonNum(buf, "boost", &boost);
@@ -290,20 +327,22 @@ struct F11App {
         jsonNum(buf, "egt_pre_dpf", &egt);
         jsonNum(buf, "batt_v", &bv);
         jsonNum(buf, "batt_soc", &soc);
+        jsonNum(buf, "tja_active", &tja);
 
-        char l[96];
-        snprintf(l, sizeof(l), "엔진 RPM: %.0f rpm  |  가속페달: %.1f %%", rpm, accel);
-        setLineLocked(0, l);
-        snprintf(l, sizeof(l), "상대 부스트압: %+.2f bar  (%s)", boost, connected > 0.5 ? "LIVE" : "OFFLINE");
-        setLineLocked(1, l);
-        snprintf(l, sizeof(l), "냉각수: %.1f C  |  8HP 미션오일: %.1f C", cool, trans);
-        setLineLocked(2, l);
-        snprintf(l, sizeof(l), "엔진오일: %.1f C  |  DPF전단 EGT: %.1f C", eoil, egt);
-        setLineLocked(3, l);
-        snprintf(l, sizeof(l), "흡기온도: %.1f C  |  인터쿨러후단: %.1f C", intake, postic);
-        setLineLocked(4, l);
-        snprintf(l, sizeof(l), "배터리: %.1f V  |  SOC: %.0f %%", bv, soc);
-        setLineLocked(5, l);
+        viz.connected    = connected > 0.5 ? 1 : 0;
+        viz.tja_active   = tja > 0.5 ? 1 : 0;
+        viz.rpm          = (float)rpm;
+        viz.accel_pct    = (float)accel;
+        viz.boost_bar    = (float)boost;
+        viz.coolant_c    = (float)cool;
+        viz.trans_oil_c  = (float)trans;
+        viz.engine_oil_c = (float)eoil;
+        viz.intake_c     = (float)intake;
+        viz.post_ic_c    = (float)postic;
+        viz.egt_c        = (float)egt;
+        viz.batt_v       = (float)bv;
+        viz.batt_soc     = (float)soc;
+        vizDirty = true;
 #endif
         pthread_mutex_unlock(&mx);
 #endif
@@ -329,7 +368,7 @@ void* cmdWorker(void* p) {
 
     pthread_mutex_lock(&app->mx);
     if (n <= 0) {
-        snprintf(app->statusLine, sizeof(app->statusLine), "통신 오류: nbt_diagd 응답 없음 (%d)", n);
+        snprintf(app->statusLine, sizeof(app->statusLine), "Comm error: nbt_diagd no reply (%d)", n);
         if (op == 1) app->setLineLocked(6, app->statusLine);
         else app->setLineLocked(0, app->statusLine);
     } else if (op == 1 || op == 3) {
@@ -338,8 +377,8 @@ void* cmdWorker(void* p) {
         jsonNum(resp, "ok", &ok);
         jsonStr(resp, "reason", reason, sizeof(reason));
         snprintf(app->statusLine, sizeof(app->statusLine), "%s: %s",
-                 ok > 0.5 ? "완료" : "거부/실패",
-                 reason[0] ? reason : (ok > 0.5 ? "정상 처리됨" : "오류"));
+                 ok > 0.5 ? "OK" : "REJECTED",
+                 reason[0] ? reason : (ok > 0.5 ? "Done" : "Failed"));
         if (op == 1) app->setLineLocked(6, app->statusLine);
         else app->setLineLocked(0, app->statusLine);
     } else if (op == 2) {
@@ -348,12 +387,12 @@ void* cmdWorker(void* p) {
         jsonNum(resp, "count", &count);
         for (int i = 0; i < kNumLines; ++i) app->setLineLocked(i, "");
         if (ok < 0.5) {
-            app->setLineLocked(0, "스캔 실패: ZGW 연결 확인 필요");
+            app->setLineLocked(0, "Scan failed: check ZGW connection");
         } else if ((int)count == 0) {
-            app->setLineLocked(0, "F11 9개 ECU 정상 (고장코드 0건)");
+            app->setLineLocked(0, "All 9 F11 ECUs OK (0 DTCs)");
         } else {
             char hdr[96];
-            snprintf(hdr, sizeof(hdr), "스캔 완료: 총 %d건 발견 (상위 %d건 표시)",
+            snprintf(hdr, sizeof(hdr), "Found %d DTC(s) (showing top %d):",
                      (int)count, (int)count > (kNumLines - 1) ? (kNumLines - 1) : (int)count);
             app->setLineLocked(0, hdr);
             const char* cur = strstr(resp, "\"dtcs\":[");
@@ -442,7 +481,7 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
 #if F11_PLUGIN_MODE == 2
         pthread_mutex_lock(&app->mx);
         if (app->lines[0][0] == '\0') {
-            app->setLineLocked(0, "9개 ECU 고장코드 스캔 버튼을 누르세요.");
+            app->setLineLocked(0, "Press 'Scan 9 F11 ECUs' to read fault codes.");
         }
         pthread_mutex_unlock(&app->mx);
 #endif
@@ -459,7 +498,7 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
 bool onActRun1(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 2
-    spawnCmd(app, 2, "F11 9개 ECU 고장코드 스캔 중...");
+    spawnCmd(app, 2, "Scanning 9 F11 ECUs...");
 #else
     (void)app;
 #endif
@@ -469,9 +508,9 @@ bool onActRun1(void* obj, const bmw::Parcel&) {
 bool onConfirmYes(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 1
-    spawnCmd(app, 1, "DPF 강제 재생 요청 전송 중...");
+    spawnCmd(app, 1, "Sending DPF forced regen request...");
 #elif F11_PLUGIN_MODE == 2
-    spawnCmd(app, 3, "고장코드 일괄 삭제 요청 중 (시동 OFF 확인)...");
+    spawnCmd(app, 3, "Clearing DTCs (checking engine OFF)...");
 #else
     (void)app;
 #endif

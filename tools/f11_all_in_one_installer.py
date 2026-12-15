@@ -411,7 +411,7 @@ class AllInOneApp:
                     str(ROOT / "src" / "idrive" / "f11_diag" / "f11_idrive_plugin.cpp"),
                     "-o", str(out_so),
                     "-L" + HMI_LIBS.as_posix(),
-                    "-lAppFramework.A", "-lCoreFramework.A", "-lsocket",
+                    "-lAppFramework.A", "-lCoreFramework.A", "-lsocket", "-lm",
                 ]
                 self.log(f"▶ 컴파일: lib{pname}.so (mode={mode})")
                 proc = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
