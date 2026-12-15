@@ -12,7 +12,7 @@
 #endif
 
 #include "../nbt_image_abi.hpp"
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
 #include "f11_cluster_png.hpp"
 #endif
 #include <arpa/inet.h>
@@ -181,7 +181,7 @@ struct PollTask : bmw::Runnable {
     void run();
 };
 
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
 static uint8_t g_clusterPngBuf[f11viz::MAX_PNG_BYTES];
 #endif
 
@@ -192,7 +192,10 @@ struct F11App {
     char lines[kNumLines][96];
     char shown[kNumLines][96];
     char statusLine[96];
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1
+    f11viz::DpfTelemetry dpfViz;
+    bool vizDirty;
+#elif F11_PLUGIN_MODE == 3
     f11viz::Telemetry viz;
     bool vizDirty;
 #endif
@@ -201,7 +204,7 @@ struct F11App {
     bool cmdBusy;
 
     F11App() : plugin(NULL),
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
                vizDirty(true),
 #endif
                focused(false), stopping(false), cmdBusy(false) {
@@ -211,7 +214,9 @@ struct F11App {
             shown[i][0] = '\0';
         }
         statusLine[0] = '\0';
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1
+        memset(&dpfViz, 0, sizeof(dpfViz));
+#elif F11_PLUGIN_MODE == 3
         memset(&viz, 0, sizeof(viz));
 #endif
         poll.app = this;
@@ -229,7 +234,20 @@ struct F11App {
 
     void pushToHmi() {
         if (!plugin || stopping) return;
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1
+        f11viz::DpfTelemetry dcopy;
+        pthread_mutex_lock(&mx);
+        strncpy(dpfViz.status_msg, statusLine, sizeof(dpfViz.status_msg) - 1);
+        dpfViz.status_msg[sizeof(dpfViz.status_msg) - 1] = '\0';
+        dcopy = dpfViz;
+        vizDirty = false;
+        pthread_mutex_unlock(&mx);
+        size_t pngLen = f11viz::renderDpfPng(dcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
+        if (pngLen > 0) {
+            bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
+            plugin->updateModel(kModelLineBase, img);
+        }
+#elif F11_PLUGIN_MODE == 3
         f11viz::Telemetry vcopy;
         pthread_mutex_lock(&mx);
         vcopy = viz;
@@ -261,13 +279,12 @@ struct F11App {
         int n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 150);
         pthread_mutex_lock(&mx);
         if (n <= 0) {
-#if F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1
+            dpfViz.connected = 0;
+            vizDirty = true;
+#elif F11_PLUGIN_MODE == 3
             viz.connected = 0;
             vizDirty = true;
-#else
-            setLineLocked(0, "Waiting for nbt_diagd daemon...");
-            setLineLocked(1, "Check ZGW 169.254.98.45 connection");
-            if (statusLine[0]) setLineLocked(6, statusLine);
 #endif
             pthread_mutex_unlock(&mx);
             return;
@@ -293,26 +310,35 @@ struct F11App {
         jsonNum(buf, "dpf_blocked", &blk);
         jsonNum(buf, "dpf_aborted", &abt);
 
-        unsigned hrs = ((unsigned)tsec) / 3600U;
-        unsigned mins = (((unsigned)tsec) % 3600U) / 60U;
-        char l[96];
-        snprintf(l, sizeof(l), "Link: %s | Act:%s Blk:%s Abt:%s",
-                 connected > 0.5 ? "LIVE" : "WAIT",
-                 act > 0.5 ? "Y" : "N",
-                 blk > 0.5 ? "Y" : "N",
-                 abt > 0.5 ? "Y" : "N");
-        setLineLocked(0, l);
-        snprintf(l, sizeof(l), "Soot: %.2f g  |  Oil Ash: %.2f g", soot, ash);
-        setLineLocked(1, l);
-        snprintf(l, sizeof(l), "Coolant: %.1f C  |  Pre-DPF EGT: %.1f C", cool, egt);
-        setLineLocked(2, l);
-        snprintf(l, sizeof(l), "BackP: %.3f bar  |  DiffP: %.3f bar", backp, diffp);
-        setLineLocked(3, l);
-        snprintf(l, sizeof(l), "Remain: %.0f km  |  Avg Regen: %.0f km", rem, avg);
-        setLineLocked(4, l);
-        snprintf(l, sizeof(l), "Since: %.0f km | %.1f L | %02u:%02u", skm, fuel, hrs, mins);
-        setLineLocked(5, l);
-        setLineLocked(6, statusLine[0] ? statusLine : "Prereq: Coolant >= 75C, Soot <= 60g");
+        dpfViz.connected     = connected > 0.5 ? 1 : 0;
+        dpfViz.regen_active  = act > 0.5 ? 1 : 0;
+        dpfViz.regen_blocked = blk > 0.5 ? 1 : 0;
+        dpfViz.regen_aborted = abt > 0.5 ? 1 : 0;
+        dpfViz.soot_g        = (float)soot;
+        dpfViz.ash_g         = (float)ash;
+        dpfViz.coolant_c     = (float)cool;
+        dpfViz.egt_c         = (float)egt;
+        dpfViz.backp_bar     = (float)backp;
+        dpfViz.diffp_bar     = (float)diffp;
+        dpfViz.rem_km        = rem > 0 ? (unsigned)rem : 0U;
+        dpfViz.avg_km        = avg > 0 ? (unsigned)avg : 0U;
+        dpfViz.since_km      = skm > 0 ? (unsigned)skm : 0U;
+        dpfViz.fuel_l        = (float)fuel;
+        dpfViz.time_s        = tsec > 0 ? (unsigned)tsec : 0U;
+
+        if (dpfViz.coolant_c == 0.0f) {
+            FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
+            if (tf) {
+                char tbuf[2048];
+                size_t tn = fread(tbuf, 1, sizeof(tbuf) - 1, tf);
+                fclose(tf);
+                tbuf[tn] = '\0';
+                const char* et = strstr(tbuf, "engine.temperature ");
+                double v = 0;
+                if (et && jsonNum(et, "engine", &v)) dpfViz.coolant_c = (float)v;
+            }
+        }
+        vizDirty = true;
 #elif F11_PLUGIN_MODE == 3
         double rpm = 0, accel = 0, boost = 0, cool = 0, trans = 0, eoil = 0;
         double intake = 0, postic = 0, egt = 0, bv = 0, soc = 0, tja = 0;

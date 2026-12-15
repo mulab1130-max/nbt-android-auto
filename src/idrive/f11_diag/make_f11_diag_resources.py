@@ -96,25 +96,21 @@ def make_dpf_xml() -> str:
       <textIdModel id="25" textId="6" preinst="false"/>
       <textIdModel id="23" textId="4" preinst="false"/>
       <textIdModel id="24" textId="5" preinst="false"/>
-      <raDataModel id="301"/>
-      <raDataModel id="302"/>
-      <raDataModel id="303"/>
-      <raDataModel id="304"/>
-      <raDataModel id="305"/>
-      <raDataModel id="306"/>
-      <raDataModel id="307"/>
+      <raImageModel id="301"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="F11 DPF Diag &amp; Regen">
         <components>
           <button id="410" action="201" model="21" text="Request Forced DPF Regen"/>
-          <label id="401" model="301" text="Connecting to nbt_diagd..."><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="402" model="302" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="403" model="303" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="404" model="304" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="405" model="305" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="406" model="306" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
-          <label id="407" model="307" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>
+          <image id="401" model="301">
+            <properties>
+              <property id="3" value="true"/>
+              <property id="9" value="760"/>
+              <property id="10" value="290"/>
+              <property id="20" value="0"/>
+              <property id="21" value="46"/>
+            </properties>
+          </image>
         </components>
       </hmiState>
       <hmiState id="20" parentId="10" textModel="21" text="Request Forced DPF Regen">

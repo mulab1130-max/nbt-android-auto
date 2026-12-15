@@ -131,6 +131,7 @@ public:
             case 'N': { static const uint8_t g[7]={0x11,0x19,0x15,0x13,0x11,0x11,0x11}; return g; }
             case 'O': { static const uint8_t g[7]={0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}; return g; }
             case 'P': { static const uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}; return g; }
+            case 'Q': { static const uint8_t g[7]={0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}; return g; }
             case 'R': { static const uint8_t g[7]={0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}; return g; }
             case 'S': { static const uint8_t g[7]={0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}; return g; }
             case 'T': { static const uint8_t g[7]={0x1F,0x04,0x04,0x04,0x04,0x04,0x04}; return g; }
@@ -148,6 +149,9 @@ public:
             case '/': { static const uint8_t g[7]={0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g; }
             case '(': { static const uint8_t g[7]={0x02,0x04,0x08,0x08,0x08,0x04,0x02}; return g; }
             case ')': { static const uint8_t g[7]={0x08,0x04,0x02,0x02,0x02,0x04,0x08}; return g; }
+            case '<': { static const uint8_t g[7]={0x02,0x04,0x08,0x10,0x08,0x04,0x02}; return g; }
+            case '=': { static const uint8_t g[7]={0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}; return g; }
+            case '>': { static const uint8_t g[7]={0x08,0x04,0x02,0x01,0x02,0x04,0x08}; return g; }
             case '*': { static const uint8_t g[7]={0x0C,0x12,0x12,0x0C,0x00,0x00,0x00}; return g; }
             default:  { static const uint8_t g[7]={0,0,0,0,0,0,0}; return g; }
         }
@@ -353,18 +357,37 @@ static size_t appendChunk(uint8_t* out, size_t pos, const char tag[4], const uin
     return pos + 12 + len;
 }
 
-static size_t encodeCompressedRgb24Png(const Canvas& cv, uint8_t* out, size_t outMax) {
+struct DpfTelemetry {
+    int connected;
+    int regen_active;
+    int regen_blocked;
+    int regen_aborted;
+    float soot_g;
+    float ash_g;
+    float coolant_c;
+    float egt_c;
+    float backp_bar;
+    float diffp_bar;
+    unsigned rem_km;
+    unsigned avg_km;
+    unsigned since_km;
+    float fuel_l;
+    unsigned time_s;
+    char status_msg[64];
+};
+
+static size_t encodeCompressedRgb24Png(const Canvas& cv, int imgH, uint8_t* out, size_t outMax) {
     static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-    if (outMax < 128) return 0;
+    if (outMax < 128 || imgH <= 0 || imgH > H) return 0;
 
     size_t pos = 0;
     memcpy(out + pos, kSig, 8);
     pos += 8;
 
-    // IHDR: 760x340, 8-bit truecolor RGB24 (color_type=2)
+    // IHDR: 760 x imgH, 8-bit truecolor RGB24 (color_type=2)
     uint8_t ihdr[13];
     putBe32(ihdr + 0, W);
-    putBe32(ihdr + 4, H);
+    putBe32(ihdr + 4, (uint32_t)imgH);
     ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     pos = appendChunk(out, pos, "IHDR", ihdr, 13);
 
@@ -384,7 +407,7 @@ static size_t encodeCompressedRgb24Png(const Canvas& cv, uint8_t* out, size_t ou
     static uint8_t rowBuf[1 + W * 3];
     const size_t rowLen = 1 + (size_t)W * 3;
 
-    for (int y = 0; y < H; ++y) {
+    for (int y = 0; y < imgH; ++y) {
         rowBuf[0] = 0; // PNG filter type 0 (None)
         for (int x = 0; x < W; ++x) {
             uint8_t idx = cv.px[y][x];
@@ -432,7 +455,7 @@ static size_t encodeCompressedRgb24Png(const Canvas& cv, uint8_t* out, size_t ou
     return pos;
 }
 
-static size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
+static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
     static Canvas cv;
     cv.clear(C_BG);
 
@@ -498,7 +521,92 @@ static size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMa
                 "BATTERY", v, "", false, 0.0f,
                 t.batt_v >= 12.2f ? C_GREEN : C_RED);
 
-    return encodeCompressedRgb24Png(cv, outPng, outMax);
+    return encodeCompressedRgb24Png(cv, H, outPng, outMax);
+}
+
+enum { DPF_H = 290 };
+
+static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t outMax) {
+    static Canvas cv;
+    cv.clear(C_BG);
+
+    // Top status strip (26 px): LIVE LED + Active/Blocked/Aborted badges + regen status text
+    cv.fillRect(0, 0, W, 24, C_CARD);
+    cv.fillRect(0, 24, W, 2, C_AMBER);
+    cv.drawText(10, 8, d.connected ? "LIVE" : "WAIT", 1, d.connected ? C_GREEN : C_AMBER);
+
+    // Status pills: ACTIVE / BLOCKED / ABORTED
+    cv.fillRect(54, 4, 66, 16, d.regen_active ? C_AMBER : C_TRACK);
+    cv.drawRect(54, 4, 66, 16, d.regen_active ? C_AMBER_HI : C_BORDER);
+    cv.drawText(62, 8, "ACTIVE", 1, d.regen_active ? C_BG : C_UNIT);
+
+    cv.fillRect(126, 4, 72, 16, d.regen_blocked ? C_RED : C_TRACK);
+    cv.drawRect(126, 4, 72, 16, d.regen_blocked ? C_RED : C_BORDER);
+    cv.drawText(134, 8, "BLOCKED", 1, d.regen_blocked ? C_VALUE : C_UNIT);
+
+    cv.fillRect(204, 4, 72, 16, d.regen_aborted ? C_RED : C_TRACK);
+    cv.drawRect(204, 4, 72, 16, d.regen_aborted ? C_RED : C_BORDER);
+    cv.drawText(212, 8, "ABORTED", 1, d.regen_aborted ? C_VALUE : C_UNIT);
+
+    if (d.status_msg[0]) {
+        cv.drawText(288, 8, d.status_msg, 1, C_AMBER_HI);
+    } else {
+        cv.drawText(288, 8, "REQ: CLT >= 75C / SOOT <= 60G", 1, C_UNIT);
+    }
+
+    // 2 columns x 4 rows matching Vehicle Display card style
+    const int padX = 8, topY = 32, gapX = 10, gapY = 6;
+    const int cw = (W - padX * 2 - gapX) / 2;       // 367 px
+    const int ch = (DPF_H - topY - 6 - gapY * 3) / 4; // 58 px
+    const int col0 = padX;
+    const int col1 = padX + cw + gapX;
+
+    char v[32];
+
+    // Row 0: SOOT MASS (0..60 g) | OIL ASH (0..80 g)
+    snprintf(v, sizeof(v), "%.1f", d.soot_g);
+    cv.drawCell(col0, topY + 0 * (ch + gapY), cw, ch, 5,
+                "SOOT MASS", v, "g", true, d.soot_g / 60.0f,
+                d.soot_g >= 50.0f ? C_RED : (d.soot_g >= 35.0f ? C_AMBER : C_GREEN));
+
+    snprintf(v, sizeof(v), "%.1f", d.ash_g);
+    cv.drawCell(col1, topY + 0 * (ch + gapY), cw, ch, 5,
+                "OIL ASH", v, "g", true, d.ash_g / 80.0f,
+                d.ash_g >= 60.0f ? C_RED : C_AMBER);
+
+    // Row 1: COOLANT (20..120 C) | PRE-DPF EGT (0..700 C)
+    snprintf(v, sizeof(v), "%.0f", d.coolant_c);
+    cv.drawCell(col0, topY + 1 * (ch + gapY), cw, ch, 2,
+                "COOLANT", v, "*C", true, (d.coolant_c - 20.0f) / 100.0f,
+                d.coolant_c < 75.0f ? C_BLUE : (d.coolant_c > 102.0f ? C_RED : C_GREEN));
+
+    snprintf(v, sizeof(v), "%.0f", d.egt_c);
+    cv.drawCell(col1, topY + 1 * (ch + gapY), cw, ch, 5,
+                "PRE-DPF EGT", v, "*C", true, d.egt_c / 700.0f,
+                d.egt_c >= 550.0f ? C_RED : C_AMBER);
+
+    // Row 2: BACKPRESSURE (0..2.0 bar) | DIFF PRESSURE (0..0.5 bar)
+    snprintf(v, sizeof(v), "%.3f", d.backp_bar);
+    cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 1,
+                "BACKPRESS", v, "bar", true, d.backp_bar / 2.0f, C_AMBER);
+
+    snprintf(v, sizeof(v), "%.3f", d.diffp_bar);
+    cv.drawCell(col1, topY + 2 * (ch + gapY), cw, ch, 1,
+                "DIFF PRESS", v, "bar", true, d.diffp_bar / 0.5f,
+                d.diffp_bar >= 0.30f ? C_RED : C_AMBER);
+
+    // Row 3: REMAIN / AVG KM | SINCE REGEN (KM / TIME)
+    snprintf(v, sizeof(v), "%u/%u", d.rem_km, d.avg_km);
+    cv.drawCell(col0, topY + 3 * (ch + gapY), cw, ch, 0,
+                "REM / AVG", v, "km", false, 0.0f, C_WHITE_BAR);
+
+    unsigned hrs = d.time_s / 3600U;
+    unsigned mins = (d.time_s % 3600U) / 60U;
+    snprintf(v, sizeof(v), "%uKM %02u:%02u", d.since_km, hrs, mins);
+    cv.drawCell(col1, topY + 3 * (ch + gapY), cw, ch, 0,
+                "LAST RGN", v, "", false, 0.0f, C_WHITE_BAR);
+
+    return encodeCompressedRgb24Png(cv, DPF_H, outPng, outMax);
 }
 
 } // namespace f11viz
