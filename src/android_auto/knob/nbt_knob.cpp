@@ -1907,14 +1907,20 @@ void onVoiceButton(const nbt::most::View& m) {
     }
     if ((v != 0 && v != 3) || !g_voiceHeld) return; // 2 ignored; a release copy after the first one
     g_voiceHeld = false;
-    if (v == 3 || t - g_voiceDownMs >= 750) return; // cancelled, or a long press (the Assistant)
+    if (v == 3) return;                             // cancelled
+    const char* invEnv = getenv("NBT_PTT_INVERT");
+    const bool pttInvert = invEnv && invEnv[0] == '1';
+    const bool isLong = (t - g_voiceDownMs >= 750);
+    const bool isBmwVoice = pttInvert ? isLong : !isLong;
+    if (!isBmwVoice) return;                        // routed to Google Assistant / Siri (CcsInput)
     const int st = mediaState();
     pthread_mutex_lock(&g_voiceMx);
     if (g_voicePaused || !sessionRunning() || g_lastSource != (int)g_auxSource || st != 2) {
-        printf("[Voice] short press: BMW voice control (source %02X, phone media state %d: no pause)\n",
-               g_lastSource < 0 ? 0xFF : g_lastSource, st);
+        printf("[Voice] %s press: BMW voice control (source %02X, phone media state %d: no pause)\n",
+               isLong ? "long" : "short", g_lastSource < 0 ? 0xFF : g_lastSource, st);
     } else {
-        printf("[Voice] short press: BMW voice control, pause the phone until it is over\n");
+        printf("[Voice] %s press: BMW voice control, pause the phone until it is over\n",
+               isLong ? "long" : "short");
         wheelKeyLine(85, 1, "VOICE_PAUSE");
         wheelKeyLine(85, 0, "VOICE_PAUSE");
         g_voicePaused = true;

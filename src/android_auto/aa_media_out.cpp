@@ -54,6 +54,7 @@ struct Stream {
     unsigned cap, rd, count;
     bool waiting;                  // collecting the reserve (start, or after running dry)
     bool active;                   // between the phone's stream start and stop
+    long long lastPushMs;          // timestamp of last received PCM frame (prevents stuck b8 muting radio)
     double pos;                    // interpolation: position of the next output frame between prev and the next input
     int16_t prevL, prevR;
     bool havePrev;
@@ -67,7 +68,7 @@ struct Stream {
         name = n; rate = r; channels = ch; prebuffer = pre; maxQueue = maxq; cutTo = cutto;
         cap = kRate * 2;           // 2 s
         buf = (int16_t*)calloc(cap, 4);
-        rd = count = 0; waiting = true; active = false; pos = 0; havePrev = false; prevL = prevR = 0;
+        rd = count = 0; waiting = true; active = false; lastPushMs = 0; pos = 0; havePrev = false; prevL = prevR = 0;
         memset(&hq, 0, sizeof(hq));
         in = out = dry = cut = 0;
         reported = 0; carry = 0; cutFlag = false;
@@ -86,6 +87,7 @@ struct Stream {
         const unsigned ch = channels == 1 ? 1 : 2;
         const size_t frames = len / (2 * ch);
         const int16_t* s = (const int16_t*)pcm;
+        if (frames > 0) lastPushMs = nowMs();
         in += frames;
         if (rate == kRate || rate == 0) {
             for (size_t i = 0; i < frames; ++i) put(s[i * ch], s[i * ch + ch - 1]);
@@ -691,7 +693,10 @@ void* promptWriter(void*) {
                 g_voiceMedia = false;     // back to the main output
                 printf("AA_MEDIA_OUT Google Assistant over: media back on the main output\n");
             }
-            const bool pending = g.count || g.active || s.count || s.active || g_voiceMedia;
+            const long long kGuideIdleMs = 1200;
+            const bool gLive = g.count || (g.active && (now - g.lastPushMs) < kGuideIdleMs);
+            const bool sLive = s.count || (s.active && (now - s.lastPushMs) < kGuideIdleMs);
+            const bool pending = gLive || sLive || g_voiceMedia;
             if (pending) lastPrompt = now;
             if (!pending && !requested && now - lastPrompt >= kPromptTailMs) {
                 g_elsewhere = !onAa;      // only between prompts, never in the middle of one
@@ -829,6 +834,7 @@ void onState(uint8_t channel, bool started, uint32_t rate, uint32_t channels) {
     Stream& t = g_s[i];
     t.active = started;
     if (started) {
+        t.lastPushMs = nowMs();
         if (rate) t.rate = rate;
         if (channels) t.channels = channels;
         t.havePrev = false; t.pos = 0;

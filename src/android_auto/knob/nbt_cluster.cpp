@@ -204,28 +204,11 @@ void hideHudTexts() {
     visible(k6waHudStreet, false); visible(k6waHudDist, false); visible(k6waHudUnit, false);
 }
 
-// F15 text uses MOST encoding 0 (UTF-16BE). Limit by characters, so a Cyrillic name is never cut mid-byte.
+// F15/F11 HUD text uses MOST encoding 0 (UTF-16BE). Fit by display columns (Hangul/CJK = 2 cols) so Korean road names never clip.
 void hudText(unsigned inst, const std::string& utf8) {
+    const std::vector<unsigned> cps = ctext::fitStreet(ctext::codePoints(utf8), k6waHudCols);
     std::vector<uint8_t> b; put16(b, inst); b.push_back(0);
-    for (size_t i = 0, units = 0; i < utf8.size() && units < 24; ++units) {
-        const unsigned lead = static_cast<unsigned char>(utf8[i++]);
-        unsigned cp = lead;
-        size_t extra = 0;
-        if (lead >= 0xC2 && lead <= 0xDF) { cp = lead & 0x1F; extra = 1; }
-        else if (lead >= 0xE0 && lead <= 0xEF) { cp = lead & 0x0F; extra = 2; }
-        else if (lead >= 0xF0 && lead <= 0xF4) { cp = lead & 0x07; extra = 3; }
-        else if (lead >= 0x80 || lead == 0) cp = '?';
-        bool valid = true;
-        for (size_t j = 0; j < extra; ++j) {
-            if (i == utf8.size() || (static_cast<unsigned char>(utf8[i]) & 0xC0) != 0x80) {
-                valid = false; break;
-            }
-            cp = (cp << 6) | (static_cast<unsigned char>(utf8[i++]) & 0x3F);
-        }
-        if (!valid || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
-            cp > 0xFFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = '?';
-        put16(b, cp);
-    }
+    for (size_t i = 0; i < cps.size(); ++i) put16(b, (int)cps[i]);
     put16(b, 0); send(0x210, b);
 }
 
@@ -825,7 +808,9 @@ int main(int argc, char** argv) {
     // was only sent on a change, so while nothing changed nothing put it back: with the HUD on (hud-6wa), the arrow and
     // the texts go again every k6waRefreshMs, whether or not they changed (double-buffered, no flicker).
     const long long k6waRefreshMs = 5000;
+    const long long kArrowDebounceMs = 350;
     long long lastRefresh = 0;
+    long long lastArrowDraw = 0;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         Nav n;
@@ -860,7 +845,7 @@ int main(int argc, char** argv) {
                 visible(kStreet, true); visible(kDist, true); visible(kUnit, true);
             }
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
-            shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t;
+            shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
         }
         if (want && shown) {
             const int big = n.type;                       // the current step, always (bar = its distance)
@@ -868,18 +853,20 @@ int main(int argc, char** argv) {
             if (g_6wa) {
                 const bool changed = big != drawn || ang != drawnAngle || n.exits != drawnExits;
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
+                const bool debounceOk = (drawn == -1000) || (t - lastArrowDraw >= kArrowDebounceMs);
                 if (due) {
                     lastRefresh = t;
                     shownDist = shownUnit = shownStreet = "\x01";
                     visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
                 }
-                if (changed || due) {
+                if ((changed && debounceOk) || due) {
                     const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
                     if (changed) printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
                     drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
+                    usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
                     clearInst(cur6waBuf);
                     cur6waBuf = nextBuf;
                     if (g_hud) {   // the same maneuver into the HUD double-buffer, scaled onto its surface
@@ -891,11 +878,13 @@ int main(int argc, char** argv) {
                         drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                         g_xf = false;
                         swapInst(curHudBuf, nextHud);
+                        usleep(30000);
                         clearInst(curHudBuf);
                         curHudBuf = nextHud;
                     }
                     g_inst = kDraw;
                     drawn = big; drawnAngle = ang; drawnExits = n.exits;
+                    lastArrowDraw = t;
                 }
                 std::string dist = n.distText;
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';

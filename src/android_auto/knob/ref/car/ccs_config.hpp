@@ -30,8 +30,9 @@ struct CcsConfig {
     bool     slotSet[CCS_SLOTS];    // false: the decoder's default key stays
     uint32_t slotKey[CCS_SLOTS];
     bool     pttAssistant;
+    bool     pttInvert;             // NBT_PTT_INVERT=1: short press = Assistant, long press = BMW voice
 
-    CcsConfig() : inst(0x03), ccsInst(0x01), invert(false), pttAssistant(false) {
+    CcsConfig() : inst(0x03), ccsInst(0x01), invert(false), pttAssistant(false), pttInvert(false) {
         for (int s = 0; s < CCS_SLOTS; ++s) { slotSet[s] = false; slotKey[s] = 0; }
     }
 };
@@ -51,6 +52,8 @@ inline CcsConfig readCcsConfig() {
     }
     e = getenv("NBT_PTT_ASSISTANT");
     c.pttAssistant = e && e[0] == '1';
+    e = getenv("NBT_PTT_INVERT");
+    c.pttInvert = e && e[0] == '1';
     return c;
 }
 

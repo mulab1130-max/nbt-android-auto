@@ -1547,22 +1547,48 @@ void TargetPoll::run() {
             bmw::TextID tt(title);app->updateModel(kTitleModel,tt);e->shownTitle=title;
         }
     }
-    {   // after the parking assistant (see g_pdcFromAa): iDrive comes back into our app by itself, on the hold state
+    {   // after the parking assistant (see g_pdcFromAa): iDrive usually comes back into our app by itself;
+        // if it stays on another screen after 1.2 s (F11/F10 known issue), actively request AA focus back.
+        static long long pdcAutoShowAt=0;
+        static int pdcAutoShowTries=0;
         const long long now=now_ms();
+        if(g_pdcActive){pdcAutoShowAt=0;pdcAutoShowTries=0;}
         if(g_pdcBack){
             g_pdcBack=false;
             // already back on the hold page (its focus came before the parking assistant's off; with the focus after it,
             // holdFocus shows the picture): the picture again
-            if(running&&e->holdFocused()){if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);}
+            if(running&&e->holdFocused()){
+                pdcAutoShowAt=0;pdcAutoShowTries=0;
+                if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);
+            }
             else if(running){
                 g_pdcReturnUntil=now+6000;
-                plog("parking assistant off: waiting for iDrive to bring our page back",0);
+                pdcAutoShowAt=now+1200;
+                pdcAutoShowTries=0;
+                plog("parking assistant off: waiting 1.2 s for iDrive, then auto-returning to Android Auto",0);
+            }
+        }
+        if(pdcAutoShowAt&&e->holdFocused()){
+            pdcAutoShowAt=0;pdcAutoShowTries=0;
+            if(!g_pdcActive&&unlink(kHidden)==0)plog("parking assistant off: focus returned, picture shown",0);
+        }
+        if(pdcAutoShowAt&&now>=pdcAutoShowAt){
+            if(running&&!g_pdcActive&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
+                touch(kHidden);
+                unlink(kLeave);
+                touch(kShowRequest);
+                ++pdcAutoShowTries;
+                plog("parking assistant off: auto-returning to Android Auto (try)",pdcAutoShowTries);
+                pdcAutoShowAt=pdcAutoShowTries<2?now+1800:0;
+            }else{
+                pdcAutoShowAt=0;
             }
         }
         if(g_pdcReturnUntil&&(e->holdFocused()||now>g_pdcReturnUntil)){
             plog(e->holdFocused()?"parking assistant off: iDrive brought our page back":
                  "parking assistant off: iDrive did not bring our page back within 6 s",0);
             g_pdcReturnUntil=0;
+            pdcAutoShowAt=0;
         }
     }
     {   // iDrive's call screens (see kCall)
@@ -1653,16 +1679,31 @@ void TargetPoll::run() {
             }
         }
     }
-    // the display / key state changed (see g_powerChangeMs): iDrive's pages over the picture the driver had
+    // the display / key state changed (see g_powerChangeMs) & brief USB/ignition reconnect recovery
     {
+    static bool prevRunning=false;
+    static long long lastRunningMs=0;
     const long long now=now_ms();
     if(running&&e->holdFocused())g_lastWantMs=now;
+    if(running&&!prevRunning&&!g_pdcActive&&!g_cs.on&&access(kLeave,F_OK)!=0){
+        const bool afterDrop=(lastRunningMs>0&&now-lastRunningMs<25000)||(g_powerChangeMs>0);
+        if(afterDrop&&g_lastWantMs>0&&g_lastWantMs>g_driverLeftMs){
+            if(e->holdFocused()){
+                if(unlink(kHidden)==0)plog("reconnect / ignition: session back while focused -> picture shown",0);
+            }else if(access(kShowRequest,F_OK)!=0){
+                touch(kShowRequest);
+                plog("reconnect / ignition: session back -> show request",0);
+            }
+        }
+    }
+    if(running)lastRunningMs=now;
+    prevRunning=running;
     if(g_powerChangeMs){
-        if(now-g_powerChangeMs>12000){
+        if(now-g_powerChangeMs>25000){
             g_powerChangeMs=0;
             plog(g_powerShows?"display / key state: window over, the picture brought back this many times":"display / key state: window over, nothing to do",g_powerShows);
         }else if(running&&!e->holdFocused()&&!g_pdcActive&&!g_cs.on&&g_lastWantMs>0&&g_lastWantMs>g_driverLeftMs&&
-                 access(kLeave,F_OK)!=0&&g_powerShows<3&&now-g_powerShowMs>=2000&&access(kShowRequest,F_OK)!=0){
+                 access(kLeave,F_OK)!=0&&g_powerShows<5&&now-g_powerShowMs>=2000&&access(kShowRequest,F_OK)!=0){
             ++g_powerShows;g_powerShowMs=now;
             touch(kShowRequest);
             plog("display / key state: iDrive's page over the picture the driver had -> show request",(int)(now-g_powerChangeMs));

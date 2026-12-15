@@ -1147,10 +1147,11 @@ int main(int argc, char** argv)
     unlink("/fs/ram3/nbt-aa-phonecall");   /* no call on the iPhone yet (cp_iap2.c, nbt_knob) */
     if (!access("nbt_knob", X_OK) && (!mkfifo("input.fifo", 0600) || errno == EEXIST)) {
         char* args[] = {"./nbt_knob", 0};
-        /* steering-wheel voice button: a long press starts the Google Assistant while Android Auto is on screen (the
-         * car's microphone goes to the phone, aa_mic); a short press stays with BMW's voice control.
-         * NBT_PTT_ASSISTANT=0 leaves the long press to iDrive too. */
+        /* steering-wheel voice button: default inverted (short press = Google Assistant/Siri,
+         * long press >= 750ms = BMW voice control). Touch ptt-normal in the settings folder to restore stock behavior. */
         setenv("NBT_PTT_ASSISTANT", "1", 0);
+        if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/ptt-normal", F_OK) != 0)
+            setenv("NBT_PTT_INVERT", "1", 0);
         setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
         knob = spawn(args, 0, "knob.log");
         setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
