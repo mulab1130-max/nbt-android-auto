@@ -482,13 +482,24 @@ bool onConfirmNo(void*, const bmw::Parcel&) {
     return true;
 }
 
+static F11App g_f11App;
+static bool g_f11Created = false;
+
 void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, const void* cfgBundle) {
     if (access("/fs/usb0/disable_aacp.txt", F_OK) == 0 ||
         access("/fs/usb1/disable_aacp.txt", F_OK) == 0) {
         return NULL;
     }
-    F11App* app = new (std::nothrow) F11App();
-    if (!app) return NULL;
+    if (!dispatcher || !resBundle || !cfgBundle) return NULL;
+    if (g_f11Created && g_f11App.plugin) {
+        return g_f11App.plugin;
+    }
+
+    F11App* app = &g_f11App;
+    app->plugin = NULL;
+    app->focused = false;
+    app->stopping = false;
+    app->poll.app = app;
 
     bmw::BasicString<char> appName(name ? name : kPluginName);
     app->plugin = new (std::nothrow) bmw::PluginApp(
@@ -497,7 +508,6 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
         *static_cast<const bmw::Bundle*>(resBundle),
         *static_cast<const bmw::Bundle*>(cfgBundle));
     if (!app->plugin) {
-        delete app;
         return NULL;
     }
 
@@ -515,24 +525,31 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kActRun1, run1Del);
 #endif
 
+    g_f11Created = true;
     app->plugin->start();
-    return app;
+    /* CRITICAL: AppFramework expects bmw::IPluginApp* (the bmw::PluginApp* itself), NOT wrapper F11App*! */
+    return app->plugin;
 }
 
 void pluginDestroy(void* p) {
-    F11App* app = static_cast<F11App*>(p);
-    if (!app) return;
+    if (!g_f11Created) return;
+    F11App* app = &g_f11App;
     app->stopping = true;
     app->focused = false;
-    if (app->plugin) {
-        app->plugin->stop();
-        delete app->plugin;
-        app->plugin = NULL;
+    bmw::PluginApp* plugin = static_cast<bmw::PluginApp*>(p ? p : app->plugin);
+    if (plugin) {
+        plugin->stop();
+        delete plugin;
     }
-    delete app;
+    app->plugin = NULL;
+    g_f11Created = false;
 }
 
 } // namespace
+
+#if defined(__i386__) || defined(_M_IX86)
+typedef char PluginAppInfoSizeCheck[(sizeof(PluginAppInfo) == 20) ? 1 : -1];
+#endif
 
 extern "C" {
 __attribute__((visibility("default")))

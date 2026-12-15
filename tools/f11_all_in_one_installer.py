@@ -243,22 +243,28 @@ class AllInOneApp:
         self.do_aa = tk.BooleanVar(value=True)
         self.do_hud = tk.BooleanVar(value=True)
         self.do_diag = tk.BooleanVar(value=True)
+        self.do_idrive_plugins = tk.BooleanVar(value=False)
         self.do_reboot = tk.BooleanVar(value=True)
 
         ttk.Checkbutton(
             opt_f,
-            text="Android Auto F11 패치판 빌드 & A/B 슬롯 안전 설치 (음성버튼 반전, HUD 한글/깜빡임, RVC 복귀, 라디오/이그니션 수정)",
+            text="Android Auto F11 패치판 빌드 & A/B 슬롯 안전 설치 (HUD 한글/TJA, 3정보 오버레이, RVC 복귀, 라디오/이그니션)",
             variable=self.do_aa,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
-            text="F11 6WA+HUD 옵션 파일 자동 활성화 (hud-6wa: 화살표·거리·한글 도로명)",
+            text="F11 6WA+HUD 옵션 파일 자동 활성화 (hud-6wa: 화살표·거리·한글 도로명·TJA 아이콘)",
             variable=self.do_hud,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
             text="nbt-f11-diag 진단 데몬 빌드 & 설치 (/var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86)",
             variable=self.do_diag,
+        ).pack(anchor="w", padx=10, pady=3)
+        ttk.Checkbutton(
+            opt_f,
+            text="[선택/고급] iDrive '차량 정보' 3개 네이티브 메뉴 플러그인 설치 (DPF / 고장코드 / 구동계정보)",
+            variable=self.do_idrive_plugins,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
@@ -361,7 +367,7 @@ class AllInOneApp:
             ps1 = diag_dir / "build_qnx.ps1"
             if not ps1.is_file():
                 raise RuntimeError(f"nbt-f11-diag build_qnx.ps1을 찾을 수 없습니다: {ps1}")
-            self.log("\n=== [3/4] nbt-f11-diag 데몬 + iDrive 차량정보 3개 메뉴 플러그인 QNX 빌드 ===")
+            self.log("\n=== [3/4] nbt-f11-diag 진단 데몬 QNX 빌드 ===")
             run_subprocess_stream(
                 ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
                 diag_dir,
@@ -369,7 +375,8 @@ class AllInOneApp:
             )
             self.log("✔ nbt_diagd_x86 빌드 완료!")
 
-            # Build the 3 native iDrive VehicleInformation plugins (DPF / DTC / Drivetrain)
+        if self.do_idrive_plugins.get():
+            self.log("\n=== [선택] iDrive '차량 정보' 3개 네이티브 메뉴 플러그인 QNX 빌드 ===")
             ensure_hmi_libs(host, pw, self.log)
             plugins_out = ROOT / "build" / "f11_plugins"
             run_subprocess_stream(
@@ -428,7 +435,7 @@ class AllInOneApp:
                 nbt.close()
             self.log("✔ Android Auto A/B 슬롯 설치 완료!")
 
-        if self.do_hud.get() or self.do_diag.get():
+        if self.do_hud.get() or self.do_diag.get() or self.do_idrive_plugins.get():
             client = ssh_connect(host, pw)
             try:
                 if self.do_hud.get():
@@ -452,6 +459,7 @@ class AllInOneApp:
                         ssh_upload_verified(client, cfg_path, f"{DIAG_REMOTE_DIR}/n47d20d_dids.cfg", mode="644")
                     self.log("✔ nbt-f11-diag 진단 데몬 설치 & 검증 완료!")
 
+                if self.do_idrive_plugins.get():
                     plugins_out = ROOT / "build" / "f11_plugins"
                     for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive"):
                         pdir = plugins_out / pname
