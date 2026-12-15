@@ -344,7 +344,7 @@ class AllInOneApp:
             ensure_hmi_libs(host, pw, self.log)
 
             self.log("\n=== [2/4] Android Auto F11 패치판 QNX 전체 빌드 ===")
-            run_subprocess_stream([sys.executable, "scripts/build_all.py"], ROOT, self.log)
+            run_subprocess_stream([sys.executable, "-u", "scripts/build_all.py"], ROOT, self.log)
             self.log("✔ Android Auto QNX 빌드 완료!")
 
         if self.do_diag.get():

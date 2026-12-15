@@ -47,9 +47,10 @@ def download(url, path, algorithm, expected):
 
 
 def use_mingit():
-    """Windows: the pinned MinGit, fetched once into local/mingit-<version>/, first on PATH for this process and the
-    programs it starts (every "git" of the build). Elsewhere the system's git."""
+    """Windows: use system git if already on PATH, else fetch the pinned MinGit once into local/mingit-<version>/."""
     if os.name != "nt":
+        return
+    if shutil.which("git") is not None:
         return
     folder = LOCAL / ("mingit-" + MINGIT_VERSION)
     if not (folder / "cmd" / "git.exe").is_file():
