@@ -93,6 +93,7 @@ def make_dpf_xml() -> str:
       <textIdModel id="11" textId="1" preinst="false"/>
       <textIdModel id="21" textId="2" preinst="false"/>
       <textIdModel id="22" textId="3" preinst="false"/>
+      <textIdModel id="25" textId="6" preinst="false"/>
       <textIdModel id="23" textId="4" preinst="false"/>
       <textIdModel id="24" textId="5" preinst="false"/>
       <raDataModel id="301"/>
@@ -118,7 +119,8 @@ def make_dpf_xml() -> str:
       </hmiState>
       <hmiState id="20" parentId="10" textModel="21" text="Request Forced DPF Regen">
         <components>
-          <label id="420" model="22" text="Request DPF regeneration on DDE? (Coolant >= 75 C)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="420" model="22" text="Request DPF regeneration?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="423" model="25" text="Req: CLT 75C+, 60km/h+"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="421" action="215" model="23" text="Yes - Request Regen"/>
           <button id="422" action="216" model="24" text="Cancel"/>
         </components>
@@ -198,7 +200,7 @@ def make_drive_xml() -> str:
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
-      <imageIdModel id="301" imageId="1"/>
+      <raImageModel id="301"/>
       <raDataModel id="302"/>
     </models>
     <hmiStates>
@@ -230,9 +232,10 @@ SPECS = [
         {
             1: "DPF 진단 및 재생",
             2: "DPF 강제 재생 요청",
-            3: "DPF 강제 재생을 요청할까요? (냉각수 75C 이상)",
+            3: "DPF 강제 재생을 요청할까요?",
             4: "예 (강제 재생 요청)",
             5: "취소",
+            6: "조건: 냉각수 75C+, 60km/h+ 주행",
         },
         False,
     ),
