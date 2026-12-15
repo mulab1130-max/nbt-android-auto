@@ -228,11 +228,11 @@ SPECS = [
         221,
         make_dpf_xml(),
         {
-            1: "F11 DPF Diag & Regen",
-            2: "Request Forced DPF Regen",
-            3: "Request DPF regeneration on DDE? (Coolant >= 75 C)",
-            4: "Yes - Request Regen",
-            5: "Cancel",
+            1: "DPF 진단 및 재생",
+            2: "DPF 강제 재생 요청",
+            3: "DPF 강제 재생을 요청할까요? (냉각수 75C 이상)",
+            4: "예 (강제 재생 요청)",
+            5: "취소",
         },
         False,
     ),
@@ -241,12 +241,12 @@ SPECS = [
         222,
         make_dtc_xml(),
         {
-            1: "F11 Fault Codes (DTC)",
-            2: "Scan 9 F11 ECUs",
-            3: "Clear All DTCs (Engine OFF)",
-            4: "Engine must be OFF (Ignition ON). Clear all DTCs?",
-            5: "Yes - Clear All DTCs",
-            6: "Cancel",
+            1: "고장코드 확인",
+            2: "9개 ECU 고장코드 스캔",
+            3: "고장코드 일괄 삭제 (시동 OFF)",
+            4: "시동 OFF(이그니션 ON) 상태에서만 삭제됩니다. 진행할까요?",
+            5: "예 (일괄 삭제)",
+            6: "취소",
         },
         False,
     ),
@@ -255,7 +255,7 @@ SPECS = [
         223,
         make_drive_xml(),
         {
-            1: "F11 Vehicle Display",
+            1: "구동계정보",
         },
         True,
     ),
@@ -277,7 +277,7 @@ def build_resources(out_root: Path):
         with zipfile.ZipFile(pdir / f"{name}_ALL_Texts.zip", "w", zipfile.ZIP_DEFLATED) as zf:
             for lang in LANGUAGES:
                 body = f"100000={lang}\n" + "".join(f"{k}={v}\n" for k, v in sorted(texts.items()))
-                zf.writestr(f"{lang}.txt", body.encode("ascii", errors="replace"))
+                zf.writestr(f"{lang}.txt", body.encode("utf-8"))
 
         with zipfile.ZipFile(pdir / f"{name}_ALL_Images.zip", "w", zipfile.ZIP_DEFLATED) as zf:
             if has_image:
