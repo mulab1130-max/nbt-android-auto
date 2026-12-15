@@ -342,6 +342,28 @@ struct F11App {
         viz.egt_c        = (float)egt;
         viz.batt_v       = (float)bv;
         viz.batt_soc     = (float)soc;
+
+        // Fill live coolant, engine oil, and battery SOC from BMW native CDS (/fs/ram3/nbt-aa-trip) when DDE DIDs are unmapped
+        if (viz.coolant_c == 0.0f || viz.engine_oil_c == 0.0f || viz.batt_soc == 0.0f) {
+            FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
+            if (tf) {
+                char tbuf[2048];
+                size_t tn = fread(tbuf, 1, sizeof(tbuf) - 1, tf);
+                fclose(tf);
+                tbuf[tn] = '\0';
+                const char* et = strstr(tbuf, "engine.temperature ");
+                if (et) {
+                    double v = 0;
+                    if (viz.coolant_c == 0.0f && jsonNum(et, "engine", &v)) viz.coolant_c = (float)v;
+                    if (viz.engine_oil_c == 0.0f && jsonNum(et, "oil", &v)) viz.engine_oil_c = (float)v;
+                }
+                const char* bt = strstr(tbuf, "sensors.battery ");
+                if (bt && viz.batt_soc == 0.0f) {
+                    double v = 0;
+                    if (jsonNum(bt, "battery", &v) && v >= 0.0 && v < 255.0) viz.batt_soc = (float)v;
+                }
+            }
+        }
         vizDirty = true;
 #endif
         pthread_mutex_unlock(&mx);
