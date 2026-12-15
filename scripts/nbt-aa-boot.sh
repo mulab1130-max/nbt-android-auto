@@ -252,6 +252,14 @@ if test -e $P/trace-cluster -a -f $P/cluster-trace.sh; then
   sh $P/cluster-trace.sh 3600 </dev/null >/dev/null 2>&1 &
   echo "cluster trace started pid=$!"
 fi
+
+# BMW F11 525d native diagnostic daemon for the 3 VehicleInformation iDrive plugins (DPF / DTC / Drivetrain)
+if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86; then
+  slay nbt_diagd_x86 2>/dev/null
+  sleep 1
+  (LD_LIBRARY_PATH=/fs/sda0/lib:/lib:/opt/sys/lib /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 --gateway auto --fallback-gateway 169.254.98.45 --config /var/opt/hmi/data/rw/NbtF11Diag/n47d20d_dids.cfg --daemon </dev/null > /fs/ram3/nbt-f11-diagd.log 2>&1 &)
+  echo "nbt_diagd_x86 started"
+fi
 # Copies into $L whenever the public state changes (connecting, running, draining, ...), so the flash sees a few small
 # writes per session. The newest log of each session program as <kind>-last.log (carplay and nbt_decoder since
 # 2026-12-07: CarPlay's logs were never copied); not with persistent logging, which has them in $L already.

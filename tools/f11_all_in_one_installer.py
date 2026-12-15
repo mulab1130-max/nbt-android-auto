@@ -357,13 +357,59 @@ class AllInOneApp:
             ps1 = diag_dir / "build_qnx.ps1"
             if not ps1.is_file():
                 raise RuntimeError(f"nbt-f11-diag build_qnx.ps1을 찾을 수 없습니다: {ps1}")
-            self.log("\n=== [3/4] nbt-f11-diag (nbt_diagd_x86) QNX 빌드 ===")
+            self.log("\n=== [3/4] nbt-f11-diag 데몬 + iDrive 차량정보 3개 메뉴 플러그인 QNX 빌드 ===")
             run_subprocess_stream(
                 ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(ps1)],
                 diag_dir,
                 self.log,
             )
             self.log("✔ nbt_diagd_x86 빌드 완료!")
+
+            # Build the 3 native iDrive VehicleInformation plugins (DPF / DTC / Drivetrain)
+            ensure_hmi_libs(host, pw, self.log)
+            plugins_out = ROOT / "build" / "f11_plugins"
+            run_subprocess_stream(
+                [sys.executable, "-u", "src/idrive/f11_diag/make_f11_diag_resources.py", str(plugins_out)],
+                ROOT,
+                self.log,
+            )
+            qnx_bin = Path(r"C:\QNX650\host\win32\x86\usr\bin")
+            qcc = qnx_bin / "qcc.exe"
+            if not qcc.is_file():
+                raise RuntimeError(f"QNX qcc.exe를 찾을 수 없습니다: {qcc}")
+            env = os.environ.copy()
+            env["PATH"] = str(qnx_bin) + os.pathsep + env.get("PATH", "")
+            env["QNX_HOST"] = "C:/QNX650/host/win32/x86"
+            env["QNX_TARGET"] = "C:/QNX650/target/qnx6"
+            if not env.get("QNX_CONFIGURATION"):
+                env["QNX_CONFIGURATION"] = r"C:\Program Files (x86)\QNX Software Systems"
+
+            plugin_modes = [
+                ("NbtF11Dpf", 1),
+                ("NbtF11Dtc", 2),
+                ("NbtF11Drive", 3),
+            ]
+            for pname, mode in plugin_modes:
+                out_so = plugins_out / pname / f"lib{pname}.so"
+                cmd = [
+                    str(qcc),
+                    "-V4.4.2,gcc_ntox86_cpp-ne",
+                    "-O2", "-Wall", "-Wextra",
+                    "-shared", "-fPIC", "-fno-exceptions", "-fno-rtti", "-Wl,-z,defs",
+                    f"-DF11_PLUGIN_MODE={mode}",
+                    str(ROOT / "src" / "idrive" / "f11_diag" / "f11_idrive_plugin.cpp"),
+                    "-o", str(out_so),
+                    "-L" + HMI_LIBS.as_posix(),
+                    "-lAppFramework.A", "-lCoreFramework.A", "-lsocket",
+                ]
+                self.log(f"▶ 컴파일: lib{pname}.so (mode={mode})")
+                proc = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                if proc.stdout:
+                    for line in proc.stdout.splitlines():
+                        self.log("  " + line)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"lib{pname}.so 빌드 실패 (exit={proc.returncode})")
+            self.log("✔ iDrive 차량정보 3개 플러그인(DPF/고장코드/구동계) 빌드 완료!")
 
     def _install_steps(self, host: str, pw: str):
         self.log("\n=== [4/4] HU_NBT 안전 일괄 설치 ===")
@@ -401,6 +447,24 @@ class AllInOneApp:
                     if cfg_path.is_file():
                         ssh_upload_verified(client, cfg_path, f"{DIAG_REMOTE_DIR}/n47d20d_dids.cfg", mode="644")
                     self.log("✔ nbt-f11-diag 진단 데몬 설치 & 검증 완료!")
+
+                    plugins_out = ROOT / "build" / "f11_plugins"
+                    for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive"):
+                        pdir = plugins_out / pname
+                        remote_pdir = f"/var/opt/hmi/data/rw/Plugins/{pname}"
+                        self.log(f"▶ iDrive 차량정보 플러그인 설치 중: {pname} -> {remote_pdir}")
+                        for fname, mode in (
+                            (f"lib{pname}.so", "755"),
+                            (f"{pname}.xml", "644"),
+                            (f"{pname}.manifest", "644"),
+                            (f"{pname}_ALL_Texts.zip", "644"),
+                            (f"{pname}_ALL_Images.zip", "644"),
+                        ):
+                            fpath = pdir / fname
+                            if not fpath.is_file():
+                                raise RuntimeError(f"플러그인 파일 누락: {fpath}")
+                            ssh_upload_verified(client, fpath, f"{remote_pdir}/{fname}", mode=mode)
+                        self.log(f"  ✔ {pname} 설치 & SHA-256 검증 완료")
             finally:
                 client.close()
 
