@@ -280,7 +280,10 @@ class AllInOneApp:
         self.btn_build.pack(side="left", padx=(0, 8), ipadx=6, ipady=6)
 
         self.btn_dtc = ttk.Button(btn_f, text="DTC 스캔 테스트", command=self.on_test_dtc)
-        self.btn_dtc.pack(side="left", ipadx=6, ipady=6)
+        self.btn_dtc.pack(side="left", padx=(0, 8), ipadx=6, ipady=6)
+
+        self.btn_tja_test = ttk.Button(btn_f, text="TJA HUD 미리보기 토글", command=self.on_toggle_tja_preview)
+        self.btn_tja_test.pack(side="left", ipadx=6, ipady=6)
 
         # Log output
         log_f = ttk.LabelFrame(self.root, text="진행 로그")
@@ -317,6 +320,7 @@ class AllInOneApp:
         self.btn_install_only.configure(state=state)
         self.btn_build.configure(state=state)
         self.btn_dtc.configure(state=state)
+        self.btn_tja_test.configure(state=state)
 
     def _start_worker(self, fn):
         if self.busy:
@@ -529,8 +533,8 @@ class AllInOneApp:
             client = ssh_connect(host, pw)
             try:
                 cmd = (
-                    "export LD_LIBRARY_PATH=/fs/sda0/lib:/fs/sda0/lib/graphics:/fs/sda0/lib/graphics/tunnelcreek; "
-                    f"'{DIAG_REMOTE_DIR}/nbt_diagd_x86' --gateway auto --bind-ip {host} "
+                    "export LD_LIBRARY_PATH=/fs/sda0/lib:/lib:/opt/sys/lib:/fs/sda0/lib/graphics:/fs/sda0/lib/graphics/tunnelcreek; "
+                    f"'{DIAG_REMOTE_DIR}/nbt_diagd_x86' --gateway auto --fallback-gateway 169.254.98.45 "
                     f"--config '{DIAG_REMOTE_DIR}/n47d20d_dids.cfg' --scan-dtc"
                 )
                 rc, out, err = ssh_run(client, cmd, timeout=30)
@@ -540,6 +544,31 @@ class AllInOneApp:
                 if err:
                     self.log("  [stderr] " + err.strip())
                 self.log(f"✔ DTC 스캔 종료 (rc={rc})")
+            finally:
+                client.close()
+
+        self._start_worker(worker)
+
+    def on_toggle_tja_preview(self):
+        def worker(host, pw):
+            self.log("\n=== [TJA 6WA HUD 아이콘 정차 미리보기 토글] ===")
+            client = ssh_connect(host, pw)
+            try:
+                cmd = (
+                    "if [ -f /fs/ram3/nbt-f11-tja-test ]; then "
+                    "  rm -f /fs/ram3/nbt-f11-tja-test; echo OFF; "
+                    "else "
+                    "  touch /fs/ram3/nbt-f11-tja-test; echo ON; "
+                    "fi"
+                )
+                rc, out, err = ssh_run(client, cmd, timeout=10)
+                state = out.strip()
+                if state == "ON":
+                    self.log("✔ TJA HUD 미리보기 ON — 구형 6WA HUD에 핸들+차선 아이콘 & AA 오버레이 [TJA ON]이 표시됩니다.")
+                elif state == "OFF":
+                    self.log("✔ TJA HUD 미리보기 OFF — 원래 상태로 복귀합니다.")
+                else:
+                    self.log(f"  응답(rc={rc}): {out} {err}")
             finally:
                 client.close()
 

@@ -86,6 +86,7 @@ const uint8_t kLaneLine = 0x03;                      // lane outlines
 const uint8_t kLine = 0x06;                          // outline width (219): 0x16 was far too thick (car 2026-11-08)
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
+const char* const kF11Overlay = "/fs/ram3/nbt-f11-diag-overlay";
 
 nbt::most::Client g_most;
 
@@ -249,6 +250,59 @@ void polyline(const carrow::Shape& s) {
 void drawManeuver(const carrow::Style& st, int type, bool hasAngle, long long angle, const std::string& exits = "") {
     const std::vector<carrow::Poly> v = carrow::maneuver(type, hasAngle, angle, exits, st);
     for (size_t i = 0; i < v.size(); ++i) polyline(v[i].p, v[i].type);
+}
+
+// F11 6WA+HUD TJA (5AR) state fed by nbt_diagd_x86 via /fs/ram3/nbt-f11-diag-overlay.
+// Ignores stale files (>10 s old) so HUD clears cleanly if nbt_diagd is stopped.
+bool readTjaActive() {
+    struct stat st;
+    if (stat(kF11Overlay, &st) != 0) return false;
+    if (time(0) - st.st_mtime > 10) return false;
+    FILE* fp = fopen(kF11Overlay, "r");
+    if (!fp) return false;
+    char buf[512];
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, fp);
+    fclose(fp);
+    buf[n] = 0;
+    const char* p = strstr(buf, "tja=");
+    return p && atoi(p + 4) > 0;
+}
+
+// Vector TJA icon in 6WA cluster box (x 48..124, y 37..107, centre 86,72).
+// Setting g_xf=true maps it automatically onto the 6WA windscreen HUD surface (0x07/0x08).
+void drawTjaIcon6wa() {
+    // Left and right perspective lane lines
+    std::vector<Pt> leftLane;
+    leftLane.push_back(P(52, 102)); leftLane.push_back(P(62, 42));
+    polyline(leftLane, 2);
+
+    std::vector<Pt> rightLane;
+    rightLane.push_back(P(120, 102)); rightLane.push_back(P(110, 42));
+    polyline(rightLane, 2);
+
+    // Steering wheel outer ring (16-segment closed polyline, centre 86,74, radius 20)
+    const double cx = 86.0, cy = 74.0, r = 20.0;
+    std::vector<Pt> rim;
+    for (int i = 0; i <= 16; ++i) {
+        const double a = (double)i * (2.0 * 3.141592653589793 / 16.0);
+        rim.push_back(P(cx + r * cos(a), cy + r * sin(a)));
+    }
+    polyline(rim, 2);
+
+    // Steering wheel horizontal spoke + lower vertical spoke
+    std::vector<Pt> hSpoke;
+    hSpoke.push_back(P(67, 72)); hSpoke.push_back(P(105, 72));
+    polyline(hSpoke, 2);
+
+    std::vector<Pt> vSpoke;
+    vSpoke.push_back(P(86, 72)); vSpoke.push_back(P(86, 94));
+    polyline(vSpoke, 2);
+
+    // Small filled centre hub
+    std::vector<Pt> hub;
+    hub.push_back(P(82, 69)); hub.push_back(P(90, 69));
+    hub.push_back(P(90, 77)); hub.push_back(P(82, 77));
+    polyline(hub, 3);
 }
 void detectCluster() {
     nbt::most::Msg q;
@@ -826,9 +880,12 @@ int main(int argc, char** argv) {
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
-        const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+        const bool tja = !bmw && readTjaActive();
+        const bool wantNav = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+        const bool wantTjaOnly = !wantNav && tja && g_6wa && g_hud;
+        const bool want = wantNav || wantTjaOnly;
         if (want && !shown) {
-            printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
+            printf("[cluster] show (%s %s)\n", g_6wa ? "6WA" : "6WB", wantTjaOnly ? "TJA HUD active" : "navigation active");
             if (g_6wa) {
                 clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
@@ -848,10 +905,11 @@ int main(int argc, char** argv) {
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
         }
         if (want && shown) {
-            const int big = n.type;                       // the current step, always (bar = its distance)
-            const long long ang = n.hasAngle ? n.angle : -999;
+            const int big = wantTjaOnly ? -2000 : n.type; // -2000 sentinel = F11 6WA HUD TJA icon
+            const long long ang = (!wantTjaOnly && n.hasAngle) ? n.angle : -999;
+            const std::string exits = wantTjaOnly ? std::string() : n.exits;
             if (g_6wa) {
-                const bool changed = big != drawn || ang != drawnAngle || n.exits != drawnExits;
+                const bool changed = big != drawn || ang != drawnAngle || exits != drawnExits;
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
                 const bool debounceOk = (drawn == -1000) || (t - lastArrowDraw >= kArrowDebounceMs);
                 if (due) {
@@ -861,21 +919,26 @@ int main(int argc, char** argv) {
                 }
                 if ((changed && debounceOk) || due) {
                     const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
-                    if (changed) printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
+                    if (changed) {
+                        if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
+                        else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
+                    }
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
-                    drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                    if (wantTjaOnly) drawTjaIcon6wa();
+                    else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
                     usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
                     clearInst(cur6waBuf);
                     cur6waBuf = nextBuf;
-                    if (g_hud) {   // the same maneuver into the HUD double-buffer, scaled onto its surface
+                    if (g_hud) {   // the same graphic into the HUD double-buffer, scaled onto its surface
                         const unsigned nextHud = (curHudBuf == k6waHudA) ? k6waHudB : k6waHudA;
                         g_inst = nextHud; g_item = 0;
                         clearInst(nextHud);
                         colour(nextHud, kColour);   // the hand test that lit the HUD set colour 02 first
                         g_xf = true;
-                        drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                        if (wantTjaOnly) drawTjaIcon6wa();
+                        else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                         g_xf = false;
                         swapInst(curHudBuf, nextHud);
                         usleep(30000);
@@ -883,13 +946,13 @@ int main(int argc, char** argv) {
                         curHudBuf = nextHud;
                     }
                     g_inst = kDraw;
-                    drawn = big; drawnAngle = ang; drawnExits = n.exits;
+                    drawn = big; drawnAngle = ang; drawnExits = exits;
                     lastArrowDraw = t;
                 }
-                std::string dist = n.distText;
+                std::string dist = wantTjaOnly ? "TJA" : n.distText;
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
                 if (dist.size() > 4) dist = dist.substr(0, 4);
-                std::string unit = unitText(n.unit);
+                std::string unit = wantTjaOnly ? "ON" : unitText(n.unit);
                 if (dist != shownDist) {
                     if (layout.street) hudText(layout.dist, dist); else text(layout.dist, dist);
                     if (g_hud) text(k6waHudDist, dist);
@@ -900,14 +963,15 @@ int main(int argc, char** argv) {
                     if (g_hud) text(k6waHudUnit, unit);
                     shownUnit = unit;
                 }
+                const std::string roadText = wantTjaOnly ? "TJA ACTIVE" : (tja ? ("[TJA] " + n.road) : n.road);
                 if (layout.street) {   // F15 HUD layout: the street in its own top line
-                    if (n.road != shownStreet) { hudText(layout.street, n.road); shownStreet = n.road; }
+                    if (roadText != shownStreet) { hudText(layout.street, roadText); shownStreet = roadText; }
                 } else if (g_hud) {   // the street of the current step in the HUD's top line (k6waHudStreet), 21 columns
-                    const std::string street = ctext::street(n.road, k6waHudCols);
+                    const std::string street = ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) { streetText(k6waHudStreet, street); shownStreet = street; }
                 }
                 if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)
-                    const int v = carrow::barValue(n.dist);
+                    const int v = wantTjaOnly ? -1 : carrow::barValue(n.dist);
                     if (v >= 0) {
                         if (lastBar < 0 || abs(v - lastBar) >= 4 || (v == 0 && lastBar != 0)) { bar(v, layout.bar); lastBar = v; }
                         if (!barShown) { visible(layout.bar, true); barShown = true; }
@@ -978,7 +1042,7 @@ int main(int argc, char** argv) {
         }
         // on-board computer: every 2 s like iDrive's navigation; its own route keeps its own values
         static long long etaAt = 0;
-        const bool eta = want && n.destM >= 0 && n.destM < 20000000 && n.etaS >= 0 && g_carMin >= 0 && !g_noEta;
+        const bool eta = wantNav && n.destM >= 0 && n.destM < 20000000 && n.etaS >= 0 && g_carMin >= 0 && !g_noEta;
         if (eta && t - etaAt >= 2000) {
             if (!g_etaOn) printf("[cluster] on-board computer: %lld m, %lld s to the destination\n", n.destM, n.etaS);
             sendEta(n.destM, n.etaS); etaAt = t;

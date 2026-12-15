@@ -846,7 +846,7 @@ static void panel_compose(void)
         if (access(RT_DIR "/f11-overlay-off", F_OK) != 0 &&
             panel_read("/fs/ram3/nbt-f11-diag-overlay", f11, sizeof(f11))) {
             double boost = 0, clt = 0, atf = 0, eoil = 0, egt = 0, batt = 0, soot = 0;
-            int conn = 0, regen = 0, dtc = -1;
+            int conn = 0, regen = 0, dtc = -1, tja = 0;
             const char* p;
             if ((p = strstr(f11, "connected="))) conn = atoi(p + 10);
             if ((p = strstr(f11, "boost="))) boost = atof(p + 6);
@@ -858,13 +858,18 @@ static void panel_compose(void)
             if ((p = strstr(f11, "soot="))) soot = atof(p + 5);
             if ((p = strstr(f11, "dpf_active="))) regen = atoi(p + 11);
             if ((p = strstr(f11, "dtc="))) dtc = atoi(p + 4);
+            if ((p = strstr(f11, "tja="))) tja = atoi(p + 4);
 
             memset(g_panel.draw, PANEL_BG, (size_t)g_panel.w * (size_t)g_panel.h);
             const char* title = conn ? "F11 525d LIVE" : "F11 525d WAIT";
             panel_text_at(title, R, PANEL_PAD_Y, 0);
+            const char* tja_tag = tja ? "[TJA ON]" : "";
+            if (tja_tag[0])
+                panel_text_at(tja_tag, L, PANEL_PAD_Y, 2);
             const int x0 = R + panel_width(title) + 10, y = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
+            const int x1 = tja_tag[0] ? L - panel_width(tja_tag) - 10 : L;
             for (int row = y; row < y + 2; ++row)
-                for (int col = x0; col < L; ++col)
+                for (int col = x0; col < x1; ++col)
                     g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
 
             const int top3[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE,
