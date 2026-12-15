@@ -34,7 +34,8 @@ V2026_ZIP_URL = (
     "v2026.12.14/NBT-AndroidAuto-Python-2026.12.14.zip"
 )
 DIAG_REMOTE_DIR = "/var/opt/hmi/data/rw/NbtF11Diag"
-F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
+F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa"
+F15_HUD_OLD = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
 
 
 def _import_paramiko():
@@ -251,7 +252,7 @@ class AllInOneApp:
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
-            text="F11 6WA+HUD 옵션 파일 자동 활성화 (cluster-f15-hud)",
+            text="F11 6WA+HUD 옵션 파일 자동 활성화 (hud-6wa: 화살표·거리·한글 도로명)",
             variable=self.do_hud,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
@@ -381,10 +382,13 @@ class AllInOneApp:
             client = ssh_connect(host, pw)
             try:
                 if self.do_hud.get():
-                    rc, _, err = ssh_run(client, f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && touch '{F11_HUD_FLAG}'")
+                    rc, _, err = ssh_run(
+                        client,
+                        f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && rm -f '{F15_HUD_OLD}' && touch '{F11_HUD_FLAG}'",
+                    )
                     if rc != 0:
-                        raise RuntimeError(f"cluster-f15-hud 설정 실패: {err}")
-                    self.log(f"✔ F11 HUD 옵션 활성화 완료 ({F11_HUD_FLAG})")
+                        raise RuntimeError(f"hud-6wa 설정 실패: {err}")
+                    self.log(f"✔ F11 6WA+HUD 옵션 활성화 완료 ({F11_HUD_FLAG}, 기존 cluster-f15-hud 제거)")
 
                 if self.do_diag.get():
                     diag_dir = Path(self.diag_var.get().strip())

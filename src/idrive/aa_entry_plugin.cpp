@@ -1547,47 +1547,60 @@ void TargetPoll::run() {
             bmw::TextID tt(title);app->updateModel(kTitleModel,tt);e->shownTitle=title;
         }
     }
-    {   // after the parking assistant (see g_pdcFromAa): iDrive usually comes back into our app by itself;
-        // if it stays on another screen after 1.2 s (F11/F10 known issue), actively request AA focus back.
+    {   // after the parking assistant (see g_pdcFromAa): iDrive may stay on its inactive parking screen
+        // where focus events (kShowRequest) alone are ignored (docs/PARKING-RETURN.md).
+        // Send MENU (01) to exit the inactive parking screen first, then kShowRequest 900 ms later.
+        static long long pdcAutoMenuAt=0;
         static long long pdcAutoShowAt=0;
         static int pdcAutoShowTries=0;
         const long long now=now_ms();
-        if(g_pdcActive){pdcAutoShowAt=0;pdcAutoShowTries=0;}
+        if(g_pdcActive){pdcAutoMenuAt=0;pdcAutoShowAt=0;pdcAutoShowTries=0;}
         if(g_pdcBack){
             g_pdcBack=false;
             // already back on the hold page (its focus came before the parking assistant's off; with the focus after it,
             // holdFocus shows the picture): the picture again
             if(running&&e->holdFocused()){
-                pdcAutoShowAt=0;pdcAutoShowTries=0;
+                pdcAutoMenuAt=0;pdcAutoShowAt=0;pdcAutoShowTries=0;
                 if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);
             }
             else if(running){
                 g_pdcReturnUntil=now+6000;
-                pdcAutoShowAt=now+1200;
+                pdcAutoMenuAt=now+1000;
+                pdcAutoShowAt=0;
                 pdcAutoShowTries=0;
-                plog("parking assistant off: waiting 1.2 s for iDrive, then auto-returning to Android Auto",0);
+                plog("parking assistant off: waiting 1.0 s for iDrive, then MENU + auto-return to Android Auto",0);
             }
         }
-        if(pdcAutoShowAt&&e->holdFocused()){
-            pdcAutoShowAt=0;pdcAutoShowTries=0;
+        if((pdcAutoMenuAt||pdcAutoShowAt)&&e->holdFocused()){
+            pdcAutoMenuAt=0;pdcAutoShowAt=0;pdcAutoShowTries=0;
             if(!g_pdcActive&&unlink(kHidden)==0)plog("parking assistant off: focus returned, picture shown",0);
         }
-        if(pdcAutoShowAt&&now>=pdcAutoShowAt){
+        if(pdcAutoMenuAt&&now>=pdcAutoMenuAt){
+            pdcAutoMenuAt=0;
             if(running&&!g_pdcActive&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
                 touch(kHidden);
                 unlink(kLeave);
-                touch(kShowRequest);
+                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+                if(fd>=0){write(fd,"01\n",3);close(fd);}
+                pdcAutoShowAt=now+900;
                 ++pdcAutoShowTries;
-                plog("parking assistant off: auto-returning to Android Auto (try)",pdcAutoShowTries);
-                pdcAutoShowAt=pdcAutoShowTries<2?now+1800:0;
-            }else{
-                pdcAutoShowAt=0;
+                plog("parking assistant off: sent MENU to dismiss parking screen (try)",pdcAutoShowTries);
+            }
+        }
+        if(pdcAutoShowAt&&now>=pdcAutoShowAt){
+            pdcAutoShowAt=0;
+            if(running&&!g_pdcActive&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
+                unlink(kLeave);
+                touch(kShowRequest);
+                plog("parking assistant off: show request after MENU (try)",pdcAutoShowTries);
+                if(pdcAutoShowTries<2)pdcAutoMenuAt=now+2000;
             }
         }
         if(g_pdcReturnUntil&&(e->holdFocused()||now>g_pdcReturnUntil)){
             plog(e->holdFocused()?"parking assistant off: iDrive brought our page back":
                  "parking assistant off: iDrive did not bring our page back within 6 s",0);
             g_pdcReturnUntil=0;
+            pdcAutoMenuAt=0;
             pdcAutoShowAt=0;
         }
     }

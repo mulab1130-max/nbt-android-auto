@@ -1147,10 +1147,12 @@ int main(int argc, char** argv)
     unlink("/fs/ram3/nbt-aa-phonecall");   /* no call on the iPhone yet (cp_iap2.c, nbt_knob) */
     if (!access("nbt_knob", X_OK) && (!mkfifo("input.fifo", 0600) || errno == EEXIST)) {
         char* args[] = {"./nbt_knob", 0};
-        /* steering-wheel voice button: default inverted (short press = Google Assistant/Siri,
-         * long press >= 750ms = BMW voice control). Touch ptt-normal in the settings folder to restore stock behavior. */
+        /* steering-wheel voice button: stock behavior by default (short press = BMW voice,
+         * long press >= 750ms = Google Assistant/Siri with clean mic). Because MOST 15/02 fkt 512
+         * is observe-only, HmiMain3D always triggers BMW voice on short press.
+         * Touch ptt-invert in the settings folder only if you explicitly want inverted behavior. */
         setenv("NBT_PTT_ASSISTANT", "1", 0);
-        if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/ptt-normal", F_OK) != 0)
+        if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/ptt-invert", F_OK) == 0)
             setenv("NBT_PTT_INVERT", "1", 0);
         setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
         knob = spawn(args, 0, "knob.log");
