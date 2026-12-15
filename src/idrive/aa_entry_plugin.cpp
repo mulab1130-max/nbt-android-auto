@@ -747,7 +747,7 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("sensors.PDCStatus",kPdcFile,v);
     char text[160];cdsText(v,text,sizeof(text));
     const int st=carNumber(text);
-    if(st==1)pdcOn("parking assistant on, Android Auto was on screen");
+    if(st==1||st==3)pdcOn("parking assistant on, Android Auto was on screen");
     else if(st==2){
         g_pdcActive=false;
         if(g_pdcFromAa){
