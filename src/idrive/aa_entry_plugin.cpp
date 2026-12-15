@@ -2653,6 +2653,9 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
             g_pdcFromAa=false;
             g_pdcBack=false;
             g_pdcReturnUntil=0;
+            pdcFile(2);
+            unlink(kLeave);
+            unlink(kHidden);
             const unsigned long ctx=svcObj+(unsigned long)ctxOff;
             const unsigned long ctxVt=*(unsigned int*)ctx;
             void* const sm=((void*(*)(unsigned long,int))(*(unsigned int*)(ctxVt+16)))(ctx,10);
