@@ -839,6 +839,53 @@ static void panel_compose(void)
             for (int col = x0; col < x1; ++col)
                 g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
     }
+    /* F11 3-info mini overlay (Drivetrain / DPF / DTC) fed by nbt_diagd_x86 via /fs/ram3/nbt-f11-diag-overlay.
+     * Touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/f11-overlay-off to revert to the stock Trip computer box. */
+    {
+        char f11[512];
+        if (access(RT_DIR "/f11-overlay-off", F_OK) != 0 &&
+            panel_read("/fs/ram3/nbt-f11-diag-overlay", f11, sizeof(f11))) {
+            double boost = 0, clt = 0, atf = 0, eoil = 0, egt = 0, batt = 0, soot = 0;
+            int conn = 0, regen = 0, dtc = -1;
+            const char* p;
+            if ((p = strstr(f11, "connected="))) conn = atoi(p + 10);
+            if ((p = strstr(f11, "boost="))) boost = atof(p + 6);
+            if ((p = strstr(f11, "coolant="))) clt = atof(p + 8);
+            if ((p = strstr(f11, "trans="))) atf = atof(p + 6);
+            if ((p = strstr(f11, "eoil="))) eoil = atof(p + 5);
+            if ((p = strstr(f11, "egt="))) egt = atof(p + 4);
+            if ((p = strstr(f11, "batt="))) batt = atof(p + 5);
+            if ((p = strstr(f11, "soot="))) soot = atof(p + 5);
+            if ((p = strstr(f11, "dpf_active="))) regen = atoi(p + 11);
+            if ((p = strstr(f11, "dtc="))) dtc = atoi(p + 4);
+
+            memset(g_panel.draw, PANEL_BG, (size_t)g_panel.w * (size_t)g_panel.h);
+            const char* title = conn ? "F11 525d LIVE" : "F11 525d WAIT";
+            panel_text_at(title, R, PANEL_PAD_Y, 0);
+            const int x0 = R + panel_width(title) + 10, y = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
+            for (int row = y; row < y + 2; ++row)
+                for (int col = x0; col < L; ++col)
+                    g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
+
+            const int top3[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE,
+                                 PANEL_PAD_Y + 3 * PANEL_LINE, PANEL_PAD_Y + 4 * PANEL_LINE};
+            char l1[64], l2[64], l3[64], l4[64];
+            snprintf(l1, sizeof(l1), "BST %+.2fb", boost);
+            snprintf(l2, sizeof(l2), "CLT %.0f\xb0  ATF %.0f\xb0", clt, atf);
+            snprintf(l3, sizeof(l3), "DPF %.1fg  EGT %.0f\xb0", soot, egt);
+            if (dtc >= 0)
+                snprintf(l4, sizeof(l4), "OIL %.0f\xb0  %.1fV  DTC:%d", eoil, batt, dtc);
+            else
+                snprintf(l4, sizeof(l4), "OIL %.0f\xb0  %.1fV  %s", eoil, batt, regen ? "REGEN" : "DPF OK");
+
+            panel_text_at(l1, R, top3[0], 0);
+            panel_text_at(l2, L, top3[0], 2);
+            panel_text_at(l3, R, top3[1], 0);
+            panel_text_at(l4, R, top3[2], 0);
+            g_panel.have = 1;
+            return;
+        }
+    }
     const int top[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE, PANEL_PAD_Y + 3 * PANEL_LINE,
                         PANEL_PAD_Y + 4 * PANEL_LINE};
     /* 1: trip start, duration, distance (cluster) */
