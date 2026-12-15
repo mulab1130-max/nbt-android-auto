@@ -272,10 +272,13 @@ class AllInOneApp:
         self.btn_all = ttk.Button(btn_f, text="원클릭 준비 → 빌드 → 일괄 설치 시작", command=self.on_full_install)
         self.btn_all.pack(side="left", padx=(0, 8), ipadx=10, ipady=6)
 
-        self.btn_build = ttk.Button(btn_f, text="라이브러리 추출 + 빌드만", command=self.on_build_only)
+        self.btn_install_only = ttk.Button(btn_f, text="이미 빌드됨 → 바로 설치만", command=self.on_install_only)
+        self.btn_install_only.pack(side="left", padx=(0, 8), ipadx=6, ipady=6)
+
+        self.btn_build = ttk.Button(btn_f, text="빌드만", command=self.on_build_only)
         self.btn_build.pack(side="left", padx=(0, 8), ipadx=6, ipady=6)
 
-        self.btn_dtc = ttk.Button(btn_f, text="설치된 진단 데몬 DTC 스캔 테스트", command=self.on_test_dtc)
+        self.btn_dtc = ttk.Button(btn_f, text="DTC 스캔 테스트", command=self.on_test_dtc)
         self.btn_dtc.pack(side="left", ipadx=6, ipady=6)
 
         # Log output
@@ -310,6 +313,7 @@ class AllInOneApp:
         self.busy = busy
         state = "disabled" if busy else "normal"
         self.btn_all.configure(state=state)
+        self.btn_install_only.configure(state=state)
         self.btn_build.configure(state=state)
         self.btn_dtc.configure(state=state)
 
@@ -360,11 +364,80 @@ class AllInOneApp:
             )
             self.log("✔ nbt_diagd_x86 빌드 완료!")
 
+    def _install_steps(self, host: str, pw: str):
+        self.log("\n=== [4/4] HU_NBT 안전 일괄 설치 ===")
+        aa_inst = _load_aa_installer()
+
+        if self.do_aa.get():
+            self.log("▶ Android Auto A/B 슬롯 안전 설치 중...")
+            nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
+            try:
+                aa_inst.install(nbt, self.log)
+            finally:
+                nbt.close()
+            self.log("✔ Android Auto A/B 슬롯 설치 완료!")
+
+        if self.do_hud.get() or self.do_diag.get():
+            client = ssh_connect(host, pw)
+            try:
+                if self.do_hud.get():
+                    rc, _, err = ssh_run(client, f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && touch '{F11_HUD_FLAG}'")
+                    if rc != 0:
+                        raise RuntimeError(f"cluster-f15-hud 설정 실패: {err}")
+                    self.log(f"✔ F11 HUD 옵션 활성화 완료 ({F11_HUD_FLAG})")
+
+                if self.do_diag.get():
+                    diag_dir = Path(self.diag_var.get().strip())
+                    bin_path = diag_dir / "build" / "nbt_diagd_x86"
+                    cfg_path = diag_dir / "config" / "n47d20d_dids.cfg"
+                    if not bin_path.is_file():
+                        raise RuntimeError(f"빌드된 바이너리가 없습니다: {bin_path}")
+                    self.log(f"▶ nbt_diagd_x86 업로드 & SHA-256 검증 중 ({DIAG_REMOTE_DIR})...")
+                    ssh_upload_verified(client, bin_path, f"{DIAG_REMOTE_DIR}/nbt_diagd_x86", mode="755")
+                    if cfg_path.is_file():
+                        ssh_upload_verified(client, cfg_path, f"{DIAG_REMOTE_DIR}/n47d20d_dids.cfg", mode="644")
+                    self.log("✔ nbt-f11-diag 진단 데몬 설치 & 검증 완료!")
+            finally:
+                client.close()
+
+        if self.do_reboot.get():
+            self.log("\n▶ HU_NBT 안전 재부팅 요청 중 (내장 안전 리셋)...")
+            nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
+            try:
+                aa_inst.reboot(nbt, self.log, host=host)
+            finally:
+                nbt.close()
+            self.log("✔ 안전 재부팅 명령 전송 완료!")
+
+        self.log("\n🎉 일괄 설치가 모두 완료되었습니다!")
+        self.log("⚠ 중요: 재부팅 후 2분간 이그니션을 유지해 화면 하단 빨간 박스가 초록색으로 바뀔 때까지 기다려 주세요.")
+        self.root.after(
+            0,
+            lambda: messagebox.showinfo(
+                "설치 완료",
+                "일괄 설치가 완료되었습니다!\n\n"
+                "재부팅 후 2분간 이그니션을 유지하여 화면 하단 빨간 박스가 초록색으로 변할 때까지 기다려 주세요.",
+            ),
+        )
+
     def on_build_only(self):
         def worker(host, pw):
             self._build_steps(host, pw)
             self.log("\n🎉 모든 QNX 빌드가 성공적으로 완료되었습니다!")
             self.root.after(0, lambda: messagebox.showinfo("빌드 완료", "모든 QNX 빌드가 완료되었습니다!"))
+
+        self._start_worker(worker)
+
+    def on_install_only(self):
+        if not messagebox.askyesno(
+            "바로 설치 확인",
+            "이미 빌드된 결과물을 HU_NBT에 바로 설치합니다.\n\n"
+            "설치 후 재부팅되면 2분간 이그니션을 끄지 말고 화면 하단 박스가 초록색이 될 때까지 기다려 주세요.",
+        ):
+            return
+
+        def worker(host, pw):
+            self._install_steps(host, pw)
 
         self._start_worker(worker)
 
@@ -378,61 +451,7 @@ class AllInOneApp:
 
         def worker(host, pw):
             self._build_steps(host, pw)
-
-            self.log("\n=== [4/4] HU_NBT 안전 일괄 설치 ===")
-            aa_inst = _load_aa_installer()
-
-            if self.do_aa.get():
-                self.log("▶ Android Auto A/B 슬롯 안전 설치 중...")
-                nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
-                try:
-                    aa_inst.install(nbt)
-                finally:
-                    nbt.close()
-                self.log("✔ Android Auto A/B 슬롯 설치 완료!")
-
-            if self.do_hud.get() or self.do_diag.get():
-                client = ssh_connect(host, pw)
-                try:
-                    if self.do_hud.get():
-                        rc, _, err = ssh_run(client, f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && touch '{F11_HUD_FLAG}'")
-                        if rc != 0:
-                            raise RuntimeError(f"cluster-f15-hud 설정 실패: {err}")
-                        self.log(f"✔ F11 HUD 옵션 활성화 완료 ({F11_HUD_FLAG})")
-
-                    if self.do_diag.get():
-                        diag_dir = Path(self.diag_var.get().strip())
-                        bin_path = diag_dir / "build" / "nbt_diagd_x86"
-                        cfg_path = diag_dir / "config" / "n47d20d_dids.cfg"
-                        if not bin_path.is_file():
-                            raise RuntimeError(f"빌드된 바이너리가 없습니다: {bin_path}")
-                        self.log(f"▶ nbt_diagd_x86 업로드 & SHA-256 검증 중 ({DIAG_REMOTE_DIR})...")
-                        ssh_upload_verified(client, bin_path, f"{DIAG_REMOTE_DIR}/nbt_diagd_x86", mode="755")
-                        if cfg_path.is_file():
-                            ssh_upload_verified(client, cfg_path, f"{DIAG_REMOTE_DIR}/n47d20d_dids.cfg", mode="644")
-                        self.log("✔ nbt-f11-diag 진단 데몬 설치 & 검증 완료!")
-                finally:
-                    client.close()
-
-            if self.do_reboot.get():
-                self.log("\n▶ HU_NBT 안전 재부팅 요청 중 (내장 안전 리셋)...")
-                nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
-                try:
-                    aa_inst.reboot(nbt)
-                finally:
-                    nbt.close()
-                self.log("✔ 안전 재부팅 명령 전송 완료!")
-
-            self.log("\n🎉 일괄 설치가 모두 완료되었습니다!")
-            self.log("⚠ 중요: 재부팅 후 2분간 이그니션을 유지해 화면 하단 빨간 박스가 초록색으로 바뀔 때까지 기다려 주세요.")
-            self.root.after(
-                0,
-                lambda: messagebox.showinfo(
-                    "설치 완료",
-                    "일괄 설치가 완료되었습니다!\n\n"
-                    "재부팅 후 2분간 이그니션을 유지하여 화면 하단 빨간 박스가 초록색으로 변할 때까지 기다려 주세요.",
-                ),
-            )
+            self._install_steps(host, pw)
 
         self._start_worker(worker)
 
