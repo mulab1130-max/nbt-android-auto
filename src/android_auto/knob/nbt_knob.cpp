@@ -3095,7 +3095,8 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
     }
     if (!ev.keycode) return;
     const bool release = ev.kind == 1 && !ev.down;
-    if (!release && access("/fs/ram3/nbt-aa-hidden", F_OK) == 0) {
+    const bool isPtt = (ev.kind == 1 && ev.keycode == 84);   // AAK_SEARCH: allow Google Assistant from any iDrive screen
+    if (!release && !isPtt && access("/fs/ram3/nbt-aa-hidden", F_OK) == 0) {
         printf("[Knob] %s ignored: Android Auto page not on screen\n", ev.what);
         return;
     }

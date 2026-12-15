@@ -918,21 +918,26 @@ int main(int argc, char** argv) {
                     visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
                 }
                 if ((changed && debounceOk) || due) {
-                    const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
-                    if (changed) {
-                        if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
-                        else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
-                    }
-                    g_inst = nextBuf; g_item = 0;
-                    clearInst(nextBuf);
-                    if (wantTjaOnly) drawTjaIcon6wa();
-                    else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
-                    swapInst(cur6waBuf, nextBuf);
-                    usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
-                    clearInst(cur6waBuf);
-                    cur6waBuf = nextBuf;
-                    if (g_hud) {   // the same graphic into the HUD double-buffer, scaled onto its surface
+                    if (!g_hud) {
+                        const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
+                        if (changed) {
+                            if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
+                            else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
+                        }
+                        g_inst = nextBuf; g_item = 0;
+                        clearInst(nextBuf);
+                        if (wantTjaOnly) drawTjaIcon6wa();
+                        else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                        swapInst(cur6waBuf, nextBuf);
+                        usleep(30000);   // let cluster commit the swapped buffer before wiping the old one
+                        clearInst(cur6waBuf);
+                        cur6waBuf = nextBuf;
+                    } else {   // F11 6WA+HUD: draw ONLY into HUD double-buffer (0x07/0x08) to prevent double-arrow overlap
                         const unsigned nextHud = (curHudBuf == k6waHudA) ? k6waHudB : k6waHudA;
+                        if (changed) {
+                            if (wantTjaOnly) printf("[cluster] 6WA HUD TJA vector icon (buf %02X)\n", nextHud);
+                            else printf("[cluster] 6WA HUD arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextHud);
+                        }
                         g_inst = nextHud; g_item = 0;
                         clearInst(nextHud);
                         colour(nextHud, kColour);   // the hand test that lit the HUD set colour 02 first
@@ -954,13 +959,15 @@ int main(int argc, char** argv) {
                 if (dist.size() > 4) dist = dist.substr(0, 4);
                 std::string unit = wantTjaOnly ? "ON" : unitText(n.unit);
                 if (dist != shownDist) {
-                    if (layout.street) hudText(layout.dist, dist); else text(layout.dist, dist);
                     if (g_hud) text(k6waHudDist, dist);
+                    else if (layout.street) hudText(layout.dist, dist);
+                    else text(layout.dist, dist);
                     shownDist = dist;
                 }
                 if (unit != shownUnit) {
-                    if (layout.street) hudText(layout.unit, unit); else text(layout.unit, unit);
                     if (g_hud) text(k6waHudUnit, unit);
+                    else if (layout.street) hudText(layout.unit, unit);
+                    else text(layout.unit, unit);
                     shownUnit = unit;
                 }
                 const std::string roadText = wantTjaOnly ? "TJA ACTIVE" : (tja ? ("[TJA] " + n.road) : n.road);
