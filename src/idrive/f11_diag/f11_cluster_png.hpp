@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace f11viz {
@@ -108,9 +109,11 @@ public:
         }
     }
 
+    static inline int iabs(int v) { return v < 0 ? -v : v; }
+
     void drawThickLine(int x0, int y0, int x1, int y1, int thickness, uint8_t c) {
         int dx = x1 - x0, dy = y1 - y0;
-        int steps = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+        int steps = iabs(dx) > iabs(dy) ? iabs(dx) : iabs(dy);
         if (steps == 0) { fillCircle(x0, y0, thickness / 2, c); return; }
         int rad = thickness > 1 ? thickness / 2 : 0;
         for (int i = 0; i <= steps; ++i) {
@@ -123,14 +126,14 @@ public:
 
     // Draw circular arc from degStart to degEnd (0 deg = 3 o'clock, clockwise)
     void drawArc(int cx, int cy, int rIn, int rOut, float degStart, float degEnd, uint8_t c) {
-        const float kDeg2Rad = 3.14159265f / 180.0f;
+        const double kDeg2Rad = 3.141592653589793 / 180.0;
         int steps = (int)((degEnd - degStart) * 2.5f);
         if (steps < 8) steps = 8;
         for (int i = 0; i <= steps; ++i) {
-            float a = (degStart + (degEnd - degStart) * (float)i / (float)steps) * kDeg2Rad;
-            float ca = cosf(a), sa = sinf(a);
+            double a = (degStart + (degEnd - degStart) * (double)i / (double)steps) * kDeg2Rad;
+            double ca = cos(a), sa = sin(a);
             for (int r = rIn; r <= rOut; ++r) {
-                plot(cx + (int)(ca * r + 0.5f), cy + (int)(sa * r + 0.5f), c);
+                plot(cx + (int)(ca * r + 0.5), cy + (int)(sa * r + 0.5), c);
             }
         }
     }
@@ -236,20 +239,20 @@ public:
         }
 
         // Major ticks (9 ticks)
-        const float kDeg2Rad = 3.14159265f / 180.0f;
+        const double kDeg2Rad = 3.141592653589793 / 180.0;
         for (int i = 0; i <= 8; ++i) {
-            float a = (startDeg + sweepDeg * (float)i / 8.0f) * kDeg2Rad;
-            int x0 = cx + (int)(cosf(a) * (radius - 16));
-            int y0 = cy + (int)(sinf(a) * (radius - 16));
-            int x1 = cx + (int)(cosf(a) * (radius - 11));
-            int y1 = cy + (int)(sinf(a) * (radius - 11));
+            double a = (startDeg + sweepDeg * (double)i / 8.0) * kDeg2Rad;
+            int x0 = cx + (int)(cos(a) * (radius - 16));
+            int y0 = cy + (int)(sin(a) * (radius - 16));
+            int x1 = cx + (int)(cos(a) * (radius - 11));
+            int y1 = cy + (int)(sin(a) * (radius - 11));
             drawThickLine(x0, y0, x1, y1, 1, C_TICK);
         }
 
         // Needle
-        float na = (startDeg + sweepDeg * ratio) * kDeg2Rad;
-        int nx = cx + (int)(cosf(na) * (radius - 15));
-        int ny = cy + (int)(sinf(na) * (radius - 15));
+        double na = (startDeg + sweepDeg * ratio) * kDeg2Rad;
+        int nx = cx + (int)(cos(na) * (radius - 15));
+        int ny = cy + (int)(sin(na) * (radius - 15));
         drawThickLine(cx, cy, nx, ny, 3, C_AMBER_HI);
         fillCircle(cx, cy, 5, C_HUB);
 
