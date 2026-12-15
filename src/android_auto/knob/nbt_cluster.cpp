@@ -862,7 +862,7 @@ int main(int argc, char** argv) {
     // #53; the cluster's "foreign result fkt 210 ... 0C" is the car's own HUD code writing the top line then). Everything
     // was only sent on a change, so while nothing changed nothing put it back: with the HUD on (hud-6wa), the arrow and
     // the texts go again every k6waRefreshMs, whether or not they changed (double-buffered, no flicker).
-    const long long k6waRefreshMs = 5000;
+    const long long k6waRefreshMs = 10000;
     const long long kArrowDebounceMs = 350;
     long long lastRefresh = 0;
     long long lastArrowDraw = 0;
@@ -878,7 +878,7 @@ int main(int argc, char** argv) {
             n.road = ((t - t0) / 20000) % 2 ? "B 40 Fulda" : "A 66 Frankfurt";   // shield changes every 20 s
             n.lanes = "1o,1o,3h,3h"; n.speedLimit = 50;
         } else haveNav = readNav(n);
-        const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
+        const bool fresh = haveNav && time(0) - n.mtime < 180;   // keep arrow during long traffic stops (status=0/2 still clears immediately)
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool tja = !bmw && readTjaActive();
