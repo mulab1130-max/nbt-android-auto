@@ -201,6 +201,7 @@ void streetText(unsigned inst, const std::string& coded) {
 
 // 6WA HUD: empty and hide the three texts (k6waHudStreet), so nothing of ours stays in the HUD after the guidance
 void hideHudTexts() {
+    text(0x02, ""); visible(0x02, false);
     text(k6waHudStreet, ""); text(k6waHudDist, ""); text(k6waHudUnit, "");
     visible(k6waHudStreet, false); visible(k6waHudDist, false); visible(k6waHudUnit, false);
 }
@@ -890,7 +891,8 @@ int main(int argc, char** argv) {
                 clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
                     clearInst(k6waHudA); clearInst(k6waHudB);
-                    visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
+                    visible(0x02, true);
+                    visible(k6waHudStreet, true);
                 }
                 visible(layout.area, true); visible(layout.dist, true); visible(layout.unit, true);   // 0x01 gates the HUD too
                 if (layout.street) visible(layout.street, true);
@@ -915,41 +917,25 @@ int main(int argc, char** argv) {
                 if (due) {
                     lastRefresh = t;
                     shownDist = shownUnit = shownStreet = "\x01";
-                    visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
+                    visible(0x02, true); visible(k6waHudStreet, true);
+                    visible(layout.dist, true); visible(layout.unit, true);
                 }
                 if ((changed && debounceOk) || due) {
-                    if (!g_hud) {
-                        const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
-                        if (changed) {
-                            if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
-                            else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
-                        }
-                        g_inst = nextBuf; g_item = 0;
-                        clearInst(nextBuf);
-                        if (wantTjaOnly) drawTjaIcon6wa();
-                        else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
-                        swapInst(cur6waBuf, nextBuf);
-                        usleep(30000);   // let cluster commit the swapped buffer before wiping the old one
-                        clearInst(cur6waBuf);
-                        cur6waBuf = nextBuf;
-                    } else {   // F11 6WA+HUD: draw ONLY into HUD double-buffer (0x07/0x08) to prevent double-arrow overlap
-                        const unsigned nextHud = (curHudBuf == k6waHudA) ? k6waHudB : k6waHudA;
-                        if (changed) {
-                            if (wantTjaOnly) printf("[cluster] 6WA HUD TJA vector icon (buf %02X)\n", nextHud);
-                            else printf("[cluster] 6WA HUD arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextHud);
-                        }
-                        g_inst = nextHud; g_item = 0;
-                        clearInst(nextHud);
-                        colour(nextHud, kColour);   // the hand test that lit the HUD set colour 02 first
-                        g_xf = true;
-                        if (wantTjaOnly) drawTjaIcon6wa();
-                        else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
-                        g_xf = false;
-                        swapInst(curHudBuf, nextHud);
-                        usleep(30000);
-                        clearInst(curHudBuf);
-                        curHudBuf = nextHud;
+                    // F11 6WA+HUD car-verified: 0x05/0x06 renders the main large white arrow; 0x07/0x08 caused a small orange duplicate.
+                    const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
+                    if (changed) {
+                        if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
+                        else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     }
+                    g_inst = nextBuf; g_item = 0;
+                    clearInst(nextBuf);
+                    colour(nextBuf, kColour);
+                    if (wantTjaOnly) drawTjaIcon6wa();
+                    else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                    swapInst(cur6waBuf, nextBuf);
+                    usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
+                    clearInst(cur6waBuf);
+                    cur6waBuf = nextBuf;
                     g_inst = kDraw;
                     drawn = big; drawnAngle = ang; drawnExits = exits;
                     lastArrowDraw = t;
@@ -959,23 +945,25 @@ int main(int argc, char** argv) {
                 if (dist.size() > 4) dist = dist.substr(0, 4);
                 std::string unit = wantTjaOnly ? "ON" : unitText(n.unit);
                 if (dist != shownDist) {
-                    if (g_hud) text(k6waHudDist, dist);
-                    else if (layout.street) hudText(layout.dist, dist);
+                    if (layout.street) hudText(layout.dist, dist);
                     else text(layout.dist, dist);
                     shownDist = dist;
                 }
                 if (unit != shownUnit) {
-                    if (g_hud) text(k6waHudUnit, unit);
-                    else if (layout.street) hudText(layout.unit, unit);
+                    if (layout.street) hudText(layout.unit, unit);
                     else text(layout.unit, unit);
                     shownUnit = unit;
                 }
                 const std::string roadText = wantTjaOnly ? "TJA ACTIVE" : (tja ? ("[TJA] " + n.road) : n.road);
                 if (layout.street) {   // F15 HUD layout: the street in its own top line
                     if (roadText != shownStreet) { hudText(layout.street, roadText); shownStreet = roadText; }
-                } else if (g_hud) {   // the street of the current step in the HUD's top line (k6waHudStreet), 21 columns
+                } else if (g_hud) {   // F11 6WA+HUD: send Korean/UTF-16BE street to both 0x0C and 0x02 (observed in F11 boot log)
                     const std::string street = ctext::street(roadText, k6waHudCols);
-                    if (street != shownStreet) { streetText(k6waHudStreet, street); shownStreet = street; }
+                    if (street != shownStreet) {
+                        streetText(k6waHudStreet, street);
+                        streetText(0x02, street);
+                        shownStreet = street;
+                    }
                 }
                 if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)
                     const int v = wantTjaOnly ? -1 : carrow::barValue(n.dist);
