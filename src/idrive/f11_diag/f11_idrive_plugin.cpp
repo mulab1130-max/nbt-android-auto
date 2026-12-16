@@ -1,8 +1,9 @@
 // BMW F11 525d (N47D20D) Native iDrive VehicleInformation Plugin
-// Compiled 3 times with -DF11_PLUGIN_MODE=1|2|3:
-//   1 = NbtF11Dpf   ("DPF 진단 및 재생")
-//   2 = NbtF11Dtc   ("고장코드 확인")
-//   3 = NbtF11Drive ("구동계정보")
+// Compiled 4 times with -DF11_PLUGIN_MODE=1|2|3|4:
+//   1 = NbtF11Dpf    ("DPF 진단 및 재생")
+//   2 = NbtF11Dtc    ("고장코드 확인")
+//   3 = NbtF11Drive  ("구동계정보")
+//   4 = NbtF11Xdrive ("xDrive 구동력")
 //
 // Talks to nbt_diagd_x86 over localhost UDP 127.0.0.1:19850.
 // Built with -fno-exceptions -fno-rtti against libAppFramework.A.so & libCoreFramework.A.so.
@@ -12,7 +13,7 @@
 #endif
 
 #include "../nbt_image_abi.hpp"
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 #include "f11_cluster_png.hpp"
 #endif
 #include <arpa/inet.h>
@@ -88,8 +89,11 @@ const unsigned kPollMs = 1000;
 #elif F11_PLUGIN_MODE == 2
 const char* const kPluginName = "NbtF11Dtc";
 const unsigned kPollMs = 1000;
-#else
+#elif F11_PLUGIN_MODE == 3
 const char* const kPluginName = "NbtF11Drive";
+const unsigned kPollMs = 500;
+#else
+const char* const kPluginName = "NbtF11Xdrive";
 const unsigned kPollMs = 500;
 #endif
 
@@ -181,7 +185,7 @@ struct PollTask : bmw::Runnable {
     void run();
 };
 
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 static uint8_t g_clusterPngBuf[f11viz::MAX_PNG_BYTES];
 #endif
 
@@ -195,19 +199,20 @@ struct F11App {
 #if F11_PLUGIN_MODE == 1
     f11viz::DpfTelemetry dpfViz;
     bool vizDirty;
-#elif F11_PLUGIN_MODE == 3
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
     f11viz::Telemetry viz;
     bool vizDirty;
 #endif
+    int missCount;
     bool focused;
     bool stopping;
     bool cmdBusy;
 
     F11App() : plugin(NULL),
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                vizDirty(true),
 #endif
-               focused(false), stopping(false), cmdBusy(false) {
+               missCount(0), focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
         for (int i = 0; i < kNumLines; ++i) {
             lines[i][0] = '\0';
@@ -216,7 +221,7 @@ struct F11App {
         statusLine[0] = '\0';
 #if F11_PLUGIN_MODE == 1
         memset(&dpfViz, 0, sizeof(dpfViz));
-#elif F11_PLUGIN_MODE == 3
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         memset(&viz, 0, sizeof(viz));
 #endif
         poll.app = this;
@@ -247,13 +252,17 @@ struct F11App {
             bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
             plugin->updateModel(kModelLineBase, img);
         }
-#elif F11_PLUGIN_MODE == 3
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         f11viz::Telemetry vcopy;
         pthread_mutex_lock(&mx);
         vcopy = viz;
         vizDirty = false;
         pthread_mutex_unlock(&mx);
+#if F11_PLUGIN_MODE == 4
+        size_t pngLen = f11viz::renderXdrivePng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
+#else
         size_t pngLen = f11viz::renderClusterPng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
+#endif
         if (pngLen > 0) {
             bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
             plugin->updateModel(kModelLineBase, img);
@@ -274,21 +283,24 @@ struct F11App {
     }
 
     void refreshTelemetry() {
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         char buf[2048];
-        int n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 150);
+        int n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 450);
         pthread_mutex_lock(&mx);
         if (n <= 0) {
+            if (++missCount >= 3) {
 #if F11_PLUGIN_MODE == 1
-            dpfViz.connected = 0;
-            vizDirty = true;
-#elif F11_PLUGIN_MODE == 3
-            viz.connected = 0;
-            vizDirty = true;
+                dpfViz.connected = 0;
+                vizDirty = true;
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
+                viz.connected = 0;
+                vizDirty = true;
 #endif
+            }
             pthread_mutex_unlock(&mx);
             return;
         }
+        missCount = 0;
         double connected = 0;
         jsonNum(buf, "connected", &connected);
 #if F11_PLUGIN_MODE == 1
@@ -341,7 +353,7 @@ struct F11App {
             }
         }
         vizDirty = true;
-#elif F11_PLUGIN_MODE == 3
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         double rpm = 0, accel = 0, boost = 0, cool = 0, trans = 0, eoil = 0;
         double intake = 0, postic = 0, egt = 0, bv = 0, soc = 0, tja = 0;
         double etrq = 0, xdrvf = 0, xdrvok = 0;

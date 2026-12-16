@@ -611,7 +611,7 @@ static void car_present(const struct picture* p, int repeat)
  * left / right and 8 px top / bottom: 356 x 112 */
 enum { PANEL_PAD_X = 12, PANEL_PAD_Y = 8 };
 enum { PANEL_LINE = PANEL_FONT_HEIGHT + 4 };   /* line pitch: 31 px at 22 px */
-enum { PANEL_X = 875, PANEL_Y = 96, PANEL_W = 384, PANEL_H = 2 * 8 + 4 * PANEL_LINE + PANEL_FONT_HEIGHT, PANEL_BG = 24, PANEL_FG = 235, PANEL_RADIUS = 16 };
+enum { PANEL_X = 875, PANEL_Y = 36, PANEL_W = 384, PANEL_H = 2 * 8 + 8 * PANEL_LINE + PANEL_FONT_HEIGHT, PANEL_BG = 24, PANEL_FG = 235, PANEL_RADIUS = 16 };
 /* small box (user 2026-11-23): "Widget size" in iDrive's Android Auto page, decoder.panelsize in RT_DIR (read when
  * the session starts): "full" = the full box; none (the default) or "small" = a third narrower (256 px, the right edge where the full box's
  * is, so x 1003), two pages of a title and four lines ("Trip": start, duration, distance, average consumption, average
@@ -839,54 +839,107 @@ static void panel_compose(void)
             for (int col = x0; col < x1; ++col)
                 g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
     }
-    /* F11 3-info mini overlay (Drivetrain / DPF / DTC) fed by nbt_diagd_x86 via /fs/ram3/nbt-f11-diag-overlay.
+    /* F11 right-side toggle overlay (Drivetrain + xDrive + DPF) fed by nbt_diagd_x86 via /fs/ram3/nbt-f11-diag-overlay.
      * Touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/f11-overlay-off to revert to the stock Trip computer box. */
     {
-        char f11[512];
+        char f11[1024];
         if (access(RT_DIR "/f11-overlay-off", F_OK) != 0 &&
             panel_read("/fs/ram3/nbt-f11-diag-overlay", f11, sizeof(f11))) {
-            double boost = 0, clt = 0, atf = 0, eoil = 0, egt = 0, batt = 0, soot = 0;
-            int conn = 0, regen = 0, dtc = -1, tja = 0;
+            double rpm = 0, boost = 0, clt = 0, atf = 0, eoil = 0, egt = 0, batt = 0;
+            double eng_trq = 0, xdrv_f = 0, soot = 0, ash = 0, diffp = 0;
+            int conn = 0, xdrv_ok = 0, regen = 0, dpf_req = 0, dpf_blk = 0, since_km = 0, avg_km = 0, tja = 0;
             const char* p;
             if ((p = strstr(f11, "connected="))) conn = atoi(p + 10);
+            if ((p = strstr(f11, "rpm="))) rpm = atof(p + 4);
             if ((p = strstr(f11, "boost="))) boost = atof(p + 6);
             if ((p = strstr(f11, "coolant="))) clt = atof(p + 8);
             if ((p = strstr(f11, "trans="))) atf = atof(p + 6);
             if ((p = strstr(f11, "eoil="))) eoil = atof(p + 5);
             if ((p = strstr(f11, "egt="))) egt = atof(p + 4);
             if ((p = strstr(f11, "batt="))) batt = atof(p + 5);
+            if ((p = strstr(f11, "eng_trq="))) eng_trq = atof(p + 8);
+            if ((p = strstr(f11, "xdrv_f="))) xdrv_f = atof(p + 7);
+            if ((p = strstr(f11, "xdrv_ok="))) xdrv_ok = atoi(p + 8);
             if ((p = strstr(f11, "soot="))) soot = atof(p + 5);
+            if ((p = strstr(f11, "ash="))) ash = atof(p + 4);
+            if ((p = strstr(f11, "diffp="))) diffp = atof(p + 6);
             if ((p = strstr(f11, "dpf_active="))) regen = atoi(p + 11);
-            if ((p = strstr(f11, "dtc="))) dtc = atoi(p + 4);
+            if ((p = strstr(f11, "dpf_req="))) dpf_req = atoi(p + 8);
+            if ((p = strstr(f11, "dpf_blocked="))) dpf_blk = atoi(p + 12);
+            if ((p = strstr(f11, "since_km="))) since_km = atoi(p + 9);
+            if ((p = strstr(f11, "avg_km="))) avg_km = atoi(p + 7);
             if ((p = strstr(f11, "tja="))) tja = atoi(p + 4);
 
             memset(g_panel.draw, PANEL_BG, (size_t)g_panel.w * (size_t)g_panel.h);
             const char* title = conn ? "F11 525d LIVE" : "F11 525d WAIT";
             panel_text_at(title, R, PANEL_PAD_Y, 0);
-            const char* tja_tag = tja ? "[TJA ON]" : "";
-            if (tja_tag[0])
-                panel_text_at(tja_tag, L, PANEL_PAD_Y, 2);
-            const int x0 = R + panel_width(title) + 10, y = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
-            const int x1 = tja_tag[0] ? L - panel_width(tja_tag) - 10 : L;
-            for (int row = y; row < y + 2; ++row)
+            const char* tag = tja ? "[TJA]" : "xDrive";
+            panel_text_at(tag, L, PANEL_PAD_Y, 2);
+            const int x0 = R + panel_width(title) + 10, ydiv = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
+            const int x1 = L - panel_width(tag) - 10;
+            for (int row = ydiv; row < ydiv + 2; ++row)
                 for (int col = x0; col < x1; ++col)
                     g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
 
-            const int top3[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE,
-                                 PANEL_PAD_Y + 3 * PANEL_LINE, PANEL_PAD_Y + 4 * PANEL_LINE};
-            char l1[64], l2[64], l3[64], l4[64];
-            snprintf(l1, sizeof(l1), "BST %+.2fb", boost);
-            snprintf(l2, sizeof(l2), "CLT %.0f\xb0  ATF %.0f\xb0", clt, atf);
-            snprintf(l3, sizeof(l3), "DPF %.1fg  EGT %.0f\xb0", soot, egt);
-            if (dtc >= 0)
-                snprintf(l4, sizeof(l4), "OIL %.0f\xb0  %.1fV  DTC:%d", eoil, batt, dtc);
-            else
-                snprintf(l4, sizeof(l4), "OIL %.0f\xb0  %.1fV  %s", eoil, batt, regen ? "REGEN" : "DPF OK");
+            char a[48], b[48];
+            const int y0 = PANEL_PAD_Y + PANEL_LINE;
+            /* Section 1: Drivetrain (3 lines) */
+            snprintf(a, sizeof(a), "BST %+.2fb", boost);
+            snprintf(b, sizeof(b), "RPM %.0f", rpm);
+            panel_text_at(a, R, y0 + 0 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 0 * PANEL_LINE, 2);
 
-            panel_text_at(l1, R, top3[0], 0);
-            panel_text_at(l2, L, top3[0], 2);
-            panel_text_at(l3, R, top3[1], 0);
-            panel_text_at(l4, R, top3[2], 0);
+            snprintf(a, sizeof(a), "CLT %.0f\xb0", clt);
+            snprintf(b, sizeof(b), "OIL %.0f\xb0", eoil);
+            panel_text_at(a, R, y0 + 1 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 1 * PANEL_LINE, 2);
+
+            snprintf(a, sizeof(a), "ATF %.0f\xb0", atf);
+            snprintf(b, sizeof(b), "%.1fV", batt);
+            panel_text_at(a, R, y0 + 2 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 2 * PANEL_LINE, 2);
+
+            /* Section 2: xDrive Torque + visual bar (2 lines) */
+            if (xdrv_ok)
+                snprintf(a, sizeof(a), "FRT %.0fNm", xdrv_f > 0 ? xdrv_f : 0.0);
+            else
+                snprintf(a, sizeof(a), "FRT --");
+            snprintf(b, sizeof(b), "TRQ %.0fNm", eng_trq > 0 ? eng_trq : 0.0);
+            panel_text_at(a, R, y0 + 3 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 3 * PANEL_LINE, 2);
+
+            /* xDrive front torque bar inside line 4 */
+            {
+                const int by = y0 + 4 * PANEL_LINE + 7;
+                const int bh = 12;
+                const int bw = L - R;
+                double frac = (xdrv_ok && xdrv_f > 0.0) ? (xdrv_f / 220.0) : 0.0;
+                if (frac > 1.0) frac = 1.0;
+                const int fw = (int)(bw * frac + 0.5);
+                for (int r = by; r < by + bh && r < g_panel.h; ++r) {
+                    for (int c = R; c < R + bw && c < g_panel.w; ++c) {
+                        const int filled = (c - R) < fw;
+                        g_panel.draw[r * g_panel.w + c] = (uint8_t)(filled ? PANEL_FG : (PANEL_BG + 28));
+                    }
+                }
+            }
+
+            /* Section 3: DPF Status (3 lines) */
+            snprintf(a, sizeof(a), "DPF %.1fg", soot);
+            snprintf(b, sizeof(b), "ASH %.1fg", ash);
+            panel_text_at(a, R, y0 + 5 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 5 * PANEL_LINE, 2);
+
+            snprintf(a, sizeof(a), "EGT %.0f\xb0", egt);
+            snprintf(b, sizeof(b), "DIF %.0fhPa", diffp);
+            panel_text_at(a, R, y0 + 6 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 6 * PANEL_LINE, 2);
+
+            const char* dst = regen ? "REGEN ACT" : (dpf_blk ? "DPF BLOCK" : (dpf_req ? "REGEN REQ" : "DPF OK"));
+            snprintf(b, sizeof(b), "%d/%dkm", since_km, avg_km);
+            panel_text_at(dst, R, y0 + 7 * PANEL_LINE, 0);
+            panel_text_at(b, L, y0 + 7 * PANEL_LINE, 2);
+
             g_panel.have = 1;
             return;
         }
@@ -1297,7 +1350,9 @@ static void panel_geometry(void)
     panel_read(RT_DIR "/decoder.panelsize", g_panel_size, sizeof(g_panel_size));
     const char* const size = g_panel_size;
     const int trip = !strncmp(size, "trip", 4), car = !strncmp(size, "car", 3);
-    const int small = !trip && !car && strncmp(size, "full", 4) != 0;   /* the default */
+    const int f11_on = access(RT_DIR "/f11-overlay-off", F_OK) != 0 &&
+                       access("/fs/ram3/nbt-f11-diag-overlay", F_OK) == 0;
+    const int small = !f11_on && !trip && !car && strncmp(size, "full", 4) != 0;   /* the default */
     g_panel.paged = small || trip || car;
     g_panel.pages = small ? 2 : 1;
     g_panel.page = car ? 2 : small && access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
@@ -1311,6 +1366,8 @@ static void panel_geometry(void)
             x = g_lay.left ? in : fw - in - g_panel.w;
             y = PANEL_Y + ALT_TRIP_DROP;
         }
+        if (g_opt.height > g_panel.h + 8 && y + g_panel.h > g_opt.height - 8)
+            y = g_opt.height - g_panel.h - 8;
         g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
         g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);
     }

@@ -399,6 +399,7 @@ class AllInOneApp:
                 ("NbtF11Dpf", 1),
                 ("NbtF11Dtc", 2),
                 ("NbtF11Drive", 3),
+                ("NbtF11Xdrive", 4),
             ]
             for pname, mode in plugin_modes:
                 out_so = plugins_out / pname / f"lib{pname}.so"
@@ -420,7 +421,7 @@ class AllInOneApp:
                         self.log("  " + line)
                 if proc.returncode != 0:
                     raise RuntimeError(f"lib{pname}.so 빌드 실패 (exit={proc.returncode})")
-            self.log("✔ iDrive 차량정보 3개 플러그인(DPF/고장코드/구동계) 빌드 완료!")
+            self.log("✔ iDrive 차량정보 4개 플러그인(DPF/고장코드/구동계/xDrive) 빌드 완료!")
 
     def _install_steps(self, host: str, pw: str):
         self.log("\n=== [4/4] HU_NBT 안전 일괄 설치 ===")
@@ -461,7 +462,7 @@ class AllInOneApp:
 
                 if self.do_idrive_plugins.get():
                     plugins_out = ROOT / "build" / "f11_plugins"
-                    for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive"):
+                    for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
                         pdir = plugins_out / pname
                         remote_pdir = f"/var/opt/hmi/data/rw/Plugins/{pname}"
                         self.log(f"▶ iDrive 차량정보 플러그인 설치 중: {pname} -> {remote_pdir}")

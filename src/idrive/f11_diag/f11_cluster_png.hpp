@@ -5,6 +5,7 @@
 // Renders 760x340 24-bit RGB PNG compressed with pure-C++ RFC1951 fixed-Huffman DEFLATE (~25-45 KB).
 // Zero external dependencies (no libpng/zlib), C++98 / -fno-exceptions / -fno-rtti clean.
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,7 +14,7 @@
 namespace f11viz {
 
 enum {
-    W = 760,
+    W = 668,
     H = 340,
     MAX_PNG_BYTES = 262144
 };
@@ -33,10 +34,12 @@ enum ColorIdx {
     C_AMBER_HI  = 10, // #FFA838 bright amber tip
     C_WHITE_BAR = 11, // #DCE4EE white/silver indicator bar
     C_RED       = 12, // #E53935 high temp / alert
-    C_BLUE      = 13, // #38BDF8 cold temp
-    C_GREEN     = 14, // #22C55E live / TJA / healthy batt
+    C_BLUE      = 13, // #38BDF8 cold temp / xDrive front
+    C_GREEN     = 14, // #22C55E live / healthy batt / normal
     C_ICON      = 15, // #D8E0EA crisp icon white
-    C_NUM_COLORS = 16
+    C_BLUE_DIM  = 16, // #174663 dim blue (idle front axle)
+    C_AMBER_DIM = 17, // #5E3410 dim amber (low rear load)
+    C_NUM_COLORS = 18
 };
 
 static const uint8_t kPalette[C_NUM_COLORS][3] = {
@@ -55,7 +58,9 @@ static const uint8_t kPalette[C_NUM_COLORS][3] = {
     {229,  57,  53 }, // C_RED
     { 56, 189, 248 }, // C_BLUE
     { 34, 197,  94 }, // C_GREEN
-    {216, 224, 234 }  // C_ICON
+    {216, 224, 234 }, // C_ICON
+    { 23,  70,  99 }, // C_BLUE_DIM
+    { 94,  52,  16 }  // C_AMBER_DIM
 };
 
 struct Telemetry {
@@ -184,6 +189,109 @@ public:
 
     void drawTextRight(int rx, int y, const char* s, int scale, uint8_t c) {
         drawText(rx - textWidth(s, scale), y, s, scale, c);
+    }
+
+    void drawTextCenter(int cx, int y, const char* s, int scale, uint8_t c) {
+        drawText(cx - textWidth(s, scale) / 2, y, s, scale, c);
+    }
+
+    void drawCircleOutline(int cx, int cy, int r, uint8_t c) {
+        for (int deg = 0; deg < 360; deg += 2) {
+            float rad = (float)deg * 0.01745329f;
+            plot(cx + (int)(cosf(rad) * (float)r), cy + (int)(sinf(rad) * (float)r), c);
+        }
+    }
+
+    // Thick circular arc sweep in degrees (0=right, 90=down, 180=left, 270=up)
+    void drawArcRing(int cx, int cy, int rOuter, int rInner, float startDeg, float endDeg, uint8_t c) {
+        if (endDeg <= startDeg) return;
+        const int r2o = rOuter * rOuter;
+        const int r2i = rInner * rInner;
+        for (int dy = -rOuter; dy <= rOuter; ++dy) {
+            for (int dx = -rOuter; dx <= rOuter; ++dx) {
+                int d2 = dx * dx + dy * dy;
+                if (d2 > r2o || d2 < r2i) continue;
+                float ang = atan2f((float)dy, (float)dx) * 57.29578f;
+                if (ang < startDeg - 180.0f) ang += 360.0f;
+                if (ang < startDeg) ang += 360.0f;
+                if (ang >= startDeg && ang <= endDeg) {
+                    plot(cx + dx, cy + dy, c);
+                }
+            }
+        }
+    }
+
+    // BMW NBT Sport Display circular arc gauge (144 deg .. 396 deg = 252 deg sweep)
+    void drawArcGauge(int cx, int cy, int r, float frac, const char* label,
+                      const char* valStr, const char* unitStr, uint8_t fillColor, bool redZone) {
+        if (frac < 0.0f) frac = 0.0f;
+        if (frac > 1.0f) frac = 1.0f;
+        const float a0 = 144.0f;
+        const float a1 = 396.0f;
+        // Background track
+        drawArcRing(cx, cy, r, r - 9, a0, a1, C_CARD_TOP);
+        drawArcRing(cx, cy, r - 1, r - 8, a0, a1, C_TRACK);
+        // Subtle tick marks (11 ticks)
+        for (int i = 0; i <= 10; ++i) {
+            float deg = a0 + (a1 - a0) * ((float)i / 10.0f);
+            float rad = deg * 0.01745329f;
+            uint8_t tc = (redZone && i >= 8) ? C_RED : C_BORDER;
+            for (int rr = r - 15; rr <= r - 10; ++rr) {
+                plot(cx + (int)(cosf(rad) * (float)rr), cy + (int)(sinf(rad) * (float)rr), tc);
+            }
+        }
+        // Active arc fill
+        if (frac > 0.005f) {
+            float af = a0 + (a1 - a0) * frac;
+            drawArcRing(cx, cy, r, r - 9, a0, af, fillColor);
+            float tip = af - 4.0f;
+            if (tip < a0) tip = a0;
+            drawArcRing(cx, cy, r, r - 9, tip, af,
+                        fillColor == (uint8_t)C_AMBER ? (uint8_t)C_AMBER_HI : (fillColor == (uint8_t)C_BLUE ? (uint8_t)C_VALUE : fillColor));
+        }
+        // Centered label, value, unit
+        drawTextCenter(cx, cy - 22, label, 1, C_LABEL);
+        drawTextCenter(cx, cy - 6, valStr, 2, C_VALUE);
+        if (unitStr && unitStr[0]) {
+            drawTextCenter(cx, cy + 16, unitStr, 1, C_UNIT);
+        }
+    }
+
+    // BMW 6WA Black-Panel Amber style row (pure black, thin divider, 22-segment glowing bar)
+    void draw6waCell(int x, int y, int w, int h, int iconKind,
+                     const char* label, const char* valueStr, const char* unitStr,
+                     bool hasBar, float barFrac, uint8_t barColor) {
+        fillRect(x, y, w, h, C_TRACK);
+        fillRect(x, y + h - 1, w, 1, C_BORDER);
+
+        drawIcon(x + 8, y + 9, iconKind);
+        drawText(x + 28, y + 12, label, 1, C_LABEL);
+
+        int unitW = (unitStr && unitStr[0]) ? textWidth(unitStr, 1) + 4 : 0;
+        if (unitStr && unitStr[0]) {
+            drawTextRight(x + w - 8, y + 18, unitStr, 1, C_UNIT);
+        }
+        drawTextRight(x + w - 8 - unitW, y + 11, valueStr, 2, C_VALUE);
+
+        if (hasBar) {
+            if (barFrac < 0.0f) barFrac = 0.0f;
+            if (barFrac > 1.0f) barFrac = 1.0f;
+            int bx = x + 10;
+            int by = y + h - 16;
+            int bw = w - 20;
+            int bh = 8;
+            const int segs = 22;
+            int filled = (int)(barFrac * (float)segs + 0.5f);
+            int sw = (bw - (segs - 1) * 2) / segs;
+            if (sw < 2) sw = 2;
+            for (int i = 0; i < segs; ++i) {
+                uint8_t sc = C_CARD;
+                if (i < filled) {
+                    sc = (i == filled - 1 && barColor == (uint8_t)C_AMBER) ? (uint8_t)C_AMBER_HI : barColor;
+                }
+                fillRect(bx + i * (sw + 2), by, sw, bh, sc);
+            }
+        }
     }
 
     // Minimal crisp 16x14 BMW-style icons inside each card
@@ -459,84 +567,75 @@ static size_t encodeCompressedRgb24Png(const Canvas& cv, int imgH, uint8_t* out,
     return pos;
 }
 
+// 1) Drive Display (구동계정보, 668x340): BMW NBT Sport Display style
+//    Top: 4 Sport Arc Gauges (RPM, BOOST, TORQUE, ACCEL)
+//    Bottom: 2x3 compact bars (COOLANT, ENGINE OIL, TRANS OIL, DPF, IN / IC, BATTERY)
 static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
     static Canvas cv;
     cv.clear(C_BG);
 
-    // 2 columns x 5 rows matching the reference BMW Vehicle Display layout
-    const int padX = 8, padY = 6, gapX = 10, gapY = 6;
-    const int cw = (W - padX * 2 - gapX) / 2;   // 367 px each
-    const int ch = (H - padY * 2 - gapY * 4) / 5; // 60 px each
+    char v[32];
+
+    // Top row: 4 circular arc gauges across 668px (centers at 85, 251, 417, 583; r=56)
+    const int cy = 84;
+    const int r = 56;
+
+    snprintf(v, sizeof(v), "%.0f", t.rpm);
+    cv.drawArcGauge(85, cy, r, t.rpm / 5000.0f, "RPM", v, "rpm",
+                    t.rpm >= 4300.0f ? C_RED : C_AMBER, true);
+
+    snprintf(v, sizeof(v), "%.2f", t.boost_bar);
+    cv.drawArcGauge(251, cy, r, (t.boost_bar + 0.1f) / 2.3f, "BOOST", v, "bar",
+                    t.boost_bar >= 1.9f ? C_RED : C_AMBER, true);
+
+    snprintf(v, sizeof(v), "%.0f", t.eng_trq_nm);
+    cv.drawArcGauge(417, cy, r, t.eng_trq_nm > 0.0f ? (t.eng_trq_nm / 500.0f) : 0.0f,
+                    "TORQUE", v, "Nm", C_AMBER, false);
+
+    snprintf(v, sizeof(v), "%.0f", t.accel_pct);
+    cv.drawArcGauge(583, cy, r, t.accel_pct / 100.0f, "ACCEL", v, "%",
+                    C_WHITE_BAR, false);
+
+    // Bottom 2x3 compact sport bar cards (y = 162..334, ch=52, gapY=6)
+    const int padX = 8, gapX = 10, gapY = 6, topY = 162;
+    const int cw = (W - padX * 2 - gapX) / 2; // 321 px
+    const int ch = 52;
     const int col0 = padX;
     const int col1 = padX + cw + gapX;
 
-    char v[32];
-
-    // Row 0: ENGINE RPM | ACCEL %
-    snprintf(v, sizeof(v), "%.0f", t.rpm);
-    cv.drawCell(col0, padY + 0 * (ch + gapY), cw, ch, 0,
-                "ENGINE RPM", v, "rpm", true, t.rpm / 5000.0f,
-                t.rpm >= 4400.0f ? C_RED : C_AMBER);
-
-    snprintf(v, sizeof(v), "%.0f", t.accel_pct);
-    cv.drawCell(col1, padY + 0 * (ch + gapY), cw, ch, 0,
-                "ACCEL", v, "%", true, t.accel_pct / 100.0f, C_WHITE_BAR);
-
-    // Row 1: BOOST | COOLANT
-    snprintf(v, sizeof(v), "%.2f", t.boost_bar);
-    cv.drawCell(col0, padY + 1 * (ch + gapY), cw, ch, 1,
-                "BOOST", v, "bar", true, (t.boost_bar + 0.2f) / 2.4f,
-                t.boost_bar >= 1.9f ? C_RED : C_AMBER);
-
+    // Row 0: COOLANT | ENGINE OIL
     snprintf(v, sizeof(v), "%.0f", t.coolant_c);
-    cv.drawCell(col1, padY + 1 * (ch + gapY), cw, ch, 2,
+    cv.drawCell(col0, topY + 0 * (ch + gapY), cw, ch, 2,
                 "COOLANT", v, "*C", true, (t.coolant_c - 20.0f) / 100.0f,
                 t.coolant_c < 70.0f ? C_BLUE : (t.coolant_c > 102.0f ? C_RED : C_AMBER));
 
-    // Row 2: TRANS OIL | ENGINE OIL
-    snprintf(v, sizeof(v), "%.0f", t.trans_oil_c);
-    cv.drawCell(col0, padY + 2 * (ch + gapY), cw, ch, 3,
-                "TRANS OIL", v, "*C", true, (t.trans_oil_c - 20.0f) / 100.0f,
-                t.trans_oil_c < 50.0f ? C_BLUE : (t.trans_oil_c > 105.0f ? C_RED : C_AMBER));
-
     snprintf(v, sizeof(v), "%.0f", t.engine_oil_c);
-    cv.drawCell(col1, padY + 2 * (ch + gapY), cw, ch, 2,
+    cv.drawCell(col1, topY + 0 * (ch + gapY), cw, ch, 2,
                 "ENGINE OIL", v, "*C", true, (t.engine_oil_c - 20.0f) / 110.0f,
                 t.engine_oil_c < 65.0f ? C_BLUE : (t.engine_oil_c > 118.0f ? C_RED : C_AMBER));
 
-    // Row 3: INTAKE / POST-IC | EXHAUST (PRE-DPF)
-    snprintf(v, sizeof(v), "%.0f/%.0f", t.intake_c, t.post_ic_c);
-    cv.drawCell(col0, padY + 3 * (ch + gapY), cw, ch, 5,
-                "IN / IC", v, "*C", false, 0.0f, C_AMBER);
+    // Row 1: TRANS OIL | DPF (pre-DPF EGT)
+    snprintf(v, sizeof(v), "%.0f", t.trans_oil_c);
+    cv.drawCell(col0, topY + 1 * (ch + gapY), cw, ch, 3,
+                "TRANS OIL", v, "*C", true, (t.trans_oil_c - 20.0f) / 100.0f,
+                t.trans_oil_c < 50.0f ? C_BLUE : (t.trans_oil_c > 105.0f ? C_RED : C_AMBER));
 
     snprintf(v, sizeof(v), "%.0f", t.egt_c);
-    cv.drawCell(col1, padY + 3 * (ch + gapY), cw, ch, 5,
-                "EGT (DPF)", v, "*C", true, t.egt_c / 700.0f,
+    cv.drawCell(col1, topY + 1 * (ch + gapY), cw, ch, 5,
+                "DPF", v, "*C", true, t.egt_c / 700.0f,
                 t.egt_c > 550.0f ? C_RED : C_AMBER);
 
-    // Row 4: XDRIVE / ENGINE TORQUE | BATTERY V / SOC
-    if (!t.connected) {
-        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
-                    "XDRV / TRQ", "WAIT", "", false, 0.0f, C_AMBER);
-    } else if (t.xdrv_ok) {
-        snprintf(v, sizeof(v), "%.0f/%.0f", t.xdrv_front_nm, t.eng_trq_nm);
-        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
-                    "XDRV / TRQ", v, "Nm", true,
-                    t.xdrv_front_nm > 0.0f ? (t.xdrv_front_nm / 450.0f) : 0.0f,
-                    t.xdrv_front_nm > 10.0f ? C_BLUE : C_AMBER);
-    } else {
-        snprintf(v, sizeof(v), "%.0f", t.eng_trq_nm);
-        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
-                    "ENG TRQ", v, "Nm", true,
-                    t.eng_trq_nm > 0.0f ? (t.eng_trq_nm / 450.0f) : 0.0f, C_AMBER);
-    }
+    // Row 2: IN / IC | BATTERY
+    snprintf(v, sizeof(v), "%.0f/%.0f", t.intake_c, t.post_ic_c);
+    cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 5,
+                "IN / IC", v, "*C", false, 0.0f, C_AMBER);
 
     if (t.batt_soc > 0.5f) {
         snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
     } else {
         snprintf(v, sizeof(v), "%.1fV", t.batt_v);
     }
-    cv.drawCell(col1, padY + 4 * (ch + gapY), cw, ch, 4,
+    cv.drawCell(col1, topY + 2 * (ch + gapY), cw, ch, 4,
                 "BATTERY", v, "", false, 0.0f,
                 t.batt_v >= 12.2f ? C_GREEN : C_RED);
 
@@ -545,38 +644,15 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
 
 enum { DPF_H = 290 };
 
+// 2) DPF Diagnosis (DPF 진단 및 재생, 668x290): BMW 6WA Black-Panel Amber style
+//    Clean 2x4 segmented amber bars, NO top clutter strip below the regen button.
 static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t outMax) {
     static Canvas cv;
     cv.clear(C_BG);
 
-    // Top status strip (26 px): LIVE LED + Active/Req/Blocked badges + regen status text
-    cv.fillRect(0, 0, W, 24, C_CARD);
-    cv.fillRect(0, 24, W, 2, C_AMBER);
-    cv.drawText(10, 8, d.connected ? "LIVE" : "WAIT", 1, d.connected ? C_GREEN : C_AMBER);
-
-    // Status pills: ACTIVE / REQ / BLOCKED
-    cv.fillRect(54, 4, 66, 16, d.regen_active ? C_AMBER : C_TRACK);
-    cv.drawRect(54, 4, 66, 16, d.regen_active ? C_AMBER_HI : C_BORDER);
-    cv.drawText(62, 8, "ACTIVE", 1, d.regen_active ? C_BG : C_UNIT);
-
-    cv.fillRect(126, 4, 48, 16, d.regen_req ? C_AMBER : C_TRACK);
-    cv.drawRect(126, 4, 48, 16, d.regen_req ? C_AMBER_HI : C_BORDER);
-    cv.drawText(136, 8, "REQ", 1, d.regen_req ? C_BG : C_UNIT);
-
-    cv.fillRect(180, 4, 72, 16, d.regen_blocked ? C_RED : C_TRACK);
-    cv.drawRect(180, 4, 72, 16, d.regen_blocked ? C_RED : C_BORDER);
-    cv.drawText(188, 8, "BLOCKED", 1, d.regen_blocked ? C_VALUE : C_UNIT);
-
-    if (d.status_msg[0]) {
-        cv.drawText(264, 8, d.status_msg, 1, C_AMBER_HI);
-    } else {
-        cv.drawText(264, 8, "REQ: CLT >= 75C / SOOT <= 60G", 1, C_UNIT);
-    }
-
-    // 2 columns x 4 rows matching Vehicle Display card style
-    const int padX = 8, topY = 32, gapX = 10, gapY = 6;
-    const int cw = (W - padX * 2 - gapX) / 2;       // 367 px
-    const int ch = (DPF_H - topY - 6 - gapY * 3) / 4; // 58 px
+    const int padX = 8, topY = 8, gapX = 12, gapY = 6;
+    const int cw = (W - padX * 2 - gapX) / 2;       // 320 px
+    const int ch = (DPF_H - topY - 8 - gapY * 3) / 4; // 64 px
     const int col0 = padX;
     const int col1 = padX + cw + gapX;
 
@@ -584,55 +660,180 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
 
     // Row 0: SOOT MASS (0..60 g) | OIL ASH (0..80 g)
     snprintf(v, sizeof(v), "%.1f", d.soot_g);
-    cv.drawCell(col0, topY + 0 * (ch + gapY), cw, ch, 5,
-                "SOOT MASS", v, "g", true, d.soot_g / 60.0f,
-                d.soot_g >= 50.0f ? C_RED : (d.soot_g >= 35.0f ? C_AMBER : C_GREEN));
+    cv.draw6waCell(col0, topY + 0 * (ch + gapY), cw, ch, 5,
+                   "SOOT MASS", v, "g", true, d.soot_g / 60.0f,
+                   d.soot_g >= 50.0f ? C_RED : (d.soot_g >= 35.0f ? C_AMBER : C_GREEN));
 
     snprintf(v, sizeof(v), "%.1f", d.ash_g);
-    cv.drawCell(col1, topY + 0 * (ch + gapY), cw, ch, 5,
-                "OIL ASH", v, "g", true, d.ash_g / 80.0f,
-                d.ash_g >= 60.0f ? C_RED : C_AMBER);
+    cv.draw6waCell(col1, topY + 0 * (ch + gapY), cw, ch, 5,
+                   "OIL ASH", v, "g", true, d.ash_g / 80.0f,
+                   d.ash_g >= 60.0f ? C_RED : C_AMBER);
 
     // Row 1: COOLANT (20..120 C) | PRE-DPF EGT (0..700 C)
     snprintf(v, sizeof(v), "%.0f", d.coolant_c);
-    cv.drawCell(col0, topY + 1 * (ch + gapY), cw, ch, 2,
-                "COOLANT", v, "*C", true, (d.coolant_c - 20.0f) / 100.0f,
-                d.coolant_c < 75.0f ? C_BLUE : (d.coolant_c > 102.0f ? C_RED : C_GREEN));
+    cv.draw6waCell(col0, topY + 1 * (ch + gapY), cw, ch, 2,
+                   "COOLANT", v, "*C", true, (d.coolant_c - 20.0f) / 100.0f,
+                   d.coolant_c < 75.0f ? C_BLUE : (d.coolant_c > 102.0f ? C_RED : C_AMBER));
 
     snprintf(v, sizeof(v), "%.0f", d.egt_c);
-    cv.drawCell(col1, topY + 1 * (ch + gapY), cw, ch, 5,
-                "PRE-DPF EGT", v, "*C", true, d.egt_c / 700.0f,
-                d.egt_c >= 550.0f ? C_RED : C_AMBER);
+    cv.draw6waCell(col1, topY + 1 * (ch + gapY), cw, ch, 5,
+                   "PRE-DPF EGT", v, "*C", true, d.egt_c / 700.0f,
+                   d.egt_c >= 550.0f ? C_RED : C_AMBER);
 
     // Row 2: AVG REGEN INTERVAL | DIFF PRESSURE (hPa)
     snprintf(v, sizeof(v), "%u", d.avg_km);
-    cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 0,
-                "AVG REGEN", v, "km", false, 0.0f, C_WHITE_BAR);
+    cv.draw6waCell(col0, topY + 2 * (ch + gapY), cw, ch, 0,
+                   "AVG REGEN", v, "km", false, 0.0f, C_WHITE_BAR);
 
     const float diffp_hpa = d.diffp_bar * 1000.0f;
     snprintf(v, sizeof(v), "%.0f", diffp_hpa);
-    cv.drawCell(col1, topY + 2 * (ch + gapY), cw, ch, 1,
-                "DIFF PRESS", v, "hPa", true,
-                diffp_hpa > 0.0f ? (diffp_hpa / 300.0f) : 0.0f,
-                diffp_hpa >= 250.0f ? C_RED : C_AMBER);
+    cv.draw6waCell(col1, topY + 2 * (ch + gapY), cw, ch, 1,
+                   "DIFF PRESS", v, "hPa", true,
+                   diffp_hpa > 0.0f ? (diffp_hpa / 300.0f) : 0.0f,
+                   diffp_hpa >= 250.0f ? C_RED : C_AMBER);
 
     // Row 3: REGEN STATE | LAST REGEN (KM / TIME)
-    const char* rstate = d.regen_active ? "ACTIVE"
+    const char* rstate = !d.connected ? "WAIT"
+                       : (d.regen_active ? "ACTIVE"
                        : (d.regen_blocked ? "BLOCKED"
-                       : (d.regen_req ? "REQUEST" : "NORMAL"));
-    uint8_t rcol = d.regen_active ? C_AMBER
+                       : (d.regen_req ? "REQUEST" : "NORMAL")));
+    uint8_t rcol = !d.connected ? C_AMBER
+                 : (d.regen_active ? C_AMBER
                  : (d.regen_blocked ? C_RED
-                 : (d.regen_req ? C_AMBER_HI : C_GREEN));
-    cv.drawCell(col0, topY + 3 * (ch + gapY), cw, ch, 3,
-                "REGEN ST", rstate, "", false, 0.0f, rcol);
+                 : (d.regen_req ? C_AMBER_HI : C_GREEN)));
+    cv.draw6waCell(col0, topY + 3 * (ch + gapY), cw, ch, 3,
+                   "REGEN ST", rstate, "", false, 0.0f, rcol);
 
     unsigned hrs = d.time_s / 3600U;
     unsigned mins = (d.time_s % 3600U) / 60U;
     snprintf(v, sizeof(v), "%uKM %02u:%02u", d.since_km, hrs, mins);
-    cv.drawCell(col1, topY + 3 * (ch + gapY), cw, ch, 0,
-                "LAST RGN", v, "", false, 0.0f, C_WHITE_BAR);
+    cv.draw6waCell(col1, topY + 3 * (ch + gapY), cw, ch, 0,
+                   "LAST RGN", v, "", false, 0.0f, C_WHITE_BAR);
 
     return encodeCompressedRgb24Png(cv, DPF_H, outPng, outMax);
+}
+
+// 3) xDrive Torque Split (xDrive 구동력, 668x340): BMW NBT Sport Display + glowing 4-wheel chassis
+static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
+    static Canvas cv;
+    cv.clear(C_BG);
+
+    float frontNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
+    float engNm   = t.eng_trq_nm > 0.0f ? t.eng_trq_nm : 0.0f;
+    float rearNm  = engNm > frontNm ? (engNm - frontNm) : 0.0f;
+
+    float fFrac = frontNm / 220.0f;
+    if (fFrac > 1.0f) fFrac = 1.0f;
+    float rFrac = rearNm / 320.0f;
+    if (rFrac > 1.0f) rFrac = 1.0f;
+
+    int fPct = 0, rPct = 100;
+    if (frontNm + rearNm > 1.0f) {
+        fPct = (int)((frontNm * 100.0f) / (frontNm + rearNm) + 0.5f);
+        if (fPct < 0) fPct = 0;
+        if (fPct > 100) fPct = 100;
+        rPct = 100 - fPct;
+    }
+
+    // Left panel: 4-wheel glowing drivetrain wireframe (x=8..342, y=8..332)
+    const int lx = 8, ly = 8, lw = 334, lh = 324;
+    cv.fillRect(lx, ly, lw, lh, C_TRACK);
+    cv.drawRect(lx, ly, lw, lh, C_BORDER);
+
+    const int cx = lx + lw / 2;   // 175
+    const int cy = ly + lh / 2;   // 170
+    const int fy = cy - 76;       // front axle Y
+    const int ry = cy + 78;       // rear axle Y
+
+    // Subtle car chassis silhouette
+    cv.drawRect(cx - 88, cy - 122, 176, 244, C_CARD_TOP);
+    cv.drawRect(cx - 87, cy - 121, 174, 242, C_CARD);
+
+    uint8_t frontCol = frontNm > 15.0f ? C_BLUE : C_BLUE_DIM;
+    uint8_t rearCol  = rearNm  > 45.0f ? C_AMBER : C_AMBER_DIM;
+    uint8_t rearTip  = rearNm  > 120.0f ? (uint8_t)C_AMBER_HI : rearCol;
+
+    // Center driveshaft (transfer case -> rear diff)
+    cv.fillRect(cx - 4, cy - 28, 8, (ry - (cy - 28)), rearCol);
+    if (rearNm > 80.0f) cv.fillRect(cx - 2, cy - 28, 4, (ry - (cy - 28)), rearTip);
+
+    // Front propeller shaft (transfer case -> front axle)
+    cv.fillRect(cx - 3, fy, 6, (cy - 20) - fy, frontCol);
+
+    // Front axle bar
+    cv.fillRect(cx - 72, fy - 4, 144, 8, frontCol);
+    if (frontNm > 60.0f) cv.fillRect(cx - 72, fy - 2, 144, 4, C_VALUE);
+
+    // Rear axle bar
+    cv.fillRect(cx - 72, ry - 4, 144, 8, rearCol);
+    if (rearNm > 120.0f) cv.fillRect(cx - 72, ry - 2, 144, 4, C_AMBER_HI);
+
+    // Engine block (front center)
+    cv.fillRect(cx - 20, fy - 24, 40, 38, C_CARD_TOP);
+    cv.drawRect(cx - 20, fy - 24, 40, 38, C_UNIT);
+    cv.drawTextCenter(cx, fy - 9, "N47", 1, C_LABEL);
+
+    // Transfer case (center)
+    cv.fillRect(cx - 16, cy - 24, 32, 42, C_CARD_TOP);
+    cv.drawRect(cx - 16, cy - 24, 32, 42, frontNm > 15.0f ? C_BLUE : C_AMBER);
+    cv.drawTextCenter(cx, cy - 6, "VTG", 1, C_VALUE);
+
+    // Rear differential
+    cv.fillRect(cx - 14, ry - 12, 28, 24, C_CARD_TOP);
+    cv.drawRect(cx - 14, ry - 12, 28, 24, rearCol);
+
+    // Draw 4 wheels with live torque fill inside each tire
+    const int wx[4] = { cx - 76, cx + 76, cx - 76, cx + 76 };
+    const int wy[4] = { fy, fy, ry, ry };
+    for (int i = 0; i < 4; ++i) {
+        bool isFront = (i < 2);
+        float wf = isFront ? fFrac : rFrac;
+        uint8_t wc = isFront ? frontCol : rearCol;
+        uint8_t wFill = isFront ? (frontNm > 15.0f ? C_BLUE : C_BLUE_DIM)
+                                : (rearNm > 45.0f ? C_AMBER : C_AMBER_DIM);
+        int x0 = wx[i] - 16, y0 = wy[i] - 32;
+        cv.fillRect(x0, y0, 32, 64, C_CARD);
+        cv.drawRect(x0, y0, 32, 64, wc);
+        cv.drawRect(x0 + 1, y0 + 1, 30, 62, wc);
+        int fh = (int)(54.0f * wf + 0.5f);
+        if (fh > 54) fh = 54;
+        if (fh > 0) {
+            cv.fillRect(x0 + 5, y0 + 59 - fh, 22, fh, wFill);
+        }
+    }
+
+    cv.drawTextCenter(cx, ly + 10, "FRONT AXLE (VTG)", 1, frontNm > 15.0f ? C_BLUE : C_LABEL);
+    cv.drawTextCenter(cx, ly + lh - 18, "REAR AXLE (EST)", 1, rearNm > 45.0f ? C_AMBER_HI : C_LABEL);
+
+    // Right panel: Sport Arc Gauge (ENGINE TRQ) + FRONT/REAR bars + SPLIT ratio bar
+    const int rx = 352, rw = W - rx - 8; // 308 px
+    char v[32];
+
+    snprintf(v, sizeof(v), "%.0f", engNm);
+    cv.drawArcGauge(rx + rw / 2, 82, 58, engNm / 500.0f,
+                    t.connected ? "ENGINE TRQ" : "WAIT", v, "Nm", C_AMBER, false);
+
+    snprintf(v, sizeof(v), "%.0f", frontNm);
+    cv.drawCell(rx, 158, rw, 52, 0, "FRONT (XDRV)", v, "Nm", true, fFrac, C_BLUE);
+
+    snprintf(v, sizeof(v), "%.0f", rearNm);
+    cv.drawCell(rx, 216, rw, 52, 0, "REAR (EST)", v, "Nm", true, rFrac, C_AMBER);
+
+    // Split bar card (y = 274..332, h = 58)
+    const int by = 274, bh = 58;
+    cv.fillRect(rx, by, rw, bh, C_CARD);
+    cv.drawRect(rx, by, rw, bh, C_BORDER);
+    snprintf(v, sizeof(v), "SPLIT  F %d%% : R %d%%", fPct, rPct);
+    cv.drawText(rx + 10, by + 10, v, 1, C_VALUE);
+
+    const int bx = rx + 10, bw = rw - 20, barY = by + 30, barH = 16;
+    cv.fillRect(bx, barY, bw, barH, C_TRACK);
+    int fw = (bw * fPct) / 100;
+    if (fw > 0) cv.fillRect(bx, barY, fw, barH, C_BLUE);
+    if (bw - fw > 0) cv.fillRect(bx + fw, barY, bw - fw, barH, C_AMBER);
+    cv.drawRect(bx, barY, bw, barH, C_TRACK_BDR);
+
+    return encodeCompressedRgb24Png(cv, H, outPng, outMax);
 }
 
 } // namespace f11viz

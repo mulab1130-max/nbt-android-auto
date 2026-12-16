@@ -105,10 +105,10 @@ def make_dpf_xml() -> str:
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
-              <property id="9" value="760"/>
+              <property id="9" value="668"/>
               <property id="10" value="290"/>
               <property id="20" value="0"/>
-              <property id="21" value="46"/>
+              <property id="21" value="50"/>
             </properties>
           </image>
         </components>
@@ -204,7 +204,40 @@ def make_drive_xml() -> str:
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
-              <property id="9" value="760"/>
+              <property id="9" value="668"/>
+              <property id="10" value="340"/>
+              <property id="20" value="0"/>
+              <property id="21" value="0"/>
+            </properties>
+          </image>
+        </components>
+      </hmiState>
+    </hmiStates>
+  </pluginApp>
+</pluginApps>
+"""
+
+
+def make_xdrive_xml() -> str:
+    return """<?xml version="1.0" encoding="UTF-8"?>
+<pluginApps>
+  <pluginApp applicationType="VehicleInformation" applicationWeight="204" text="F11 xDrive Torque">
+    <entryButton id="1" action="2" model="3"/>
+    <actions>
+      <hmiAction id="2" target="10"/>
+    </actions>
+    <models>
+      <textIdModel id="3" textId="1" preinst="false"/>
+      <textIdModel id="11" textId="1" preinst="false"/>
+      <raImageModel id="301"/>
+    </models>
+    <hmiStates>
+      <hmiState id="10" textModel="11" text="F11 xDrive Torque">
+        <components>
+          <image id="401" model="301">
+            <properties>
+              <property id="3" value="true"/>
+              <property id="9" value="668"/>
               <property id="10" value="340"/>
               <property id="20" value="0"/>
               <property id="21" value="0"/>
@@ -231,7 +264,7 @@ SPECS = [
             5: "취소",
             6: "조건: 냉각수 75C+, 60km/h+ 주행",
         },
-        False,
+        True,
     ),
     (
         "NbtF11Dtc",
@@ -256,11 +289,20 @@ SPECS = [
         },
         True,
     ),
+    (
+        "NbtF11Xdrive",
+        224,
+        make_xdrive_xml(),
+        {
+            1: "xDrive 구동력",
+        },
+        True,
+    ),
 ]
 
 
 def build_resources(out_root: Path):
-    placeholder_png = make_placeholder_png(760, 340)
+    placeholder_png = make_placeholder_png(668, 340)
     for name, etch_id, xml_text, texts, has_image in SPECS:
         ET.fromstring(xml_text)
         manifest_text = make_manifest(name, etch_id)
