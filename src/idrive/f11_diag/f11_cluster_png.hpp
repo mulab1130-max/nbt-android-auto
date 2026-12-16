@@ -72,6 +72,9 @@ struct Telemetry {
     float egt_c;
     float batt_v;
     float batt_soc;
+    float eng_trq_nm;
+    float xdrv_front_nm;
+    int xdrv_ok;
 };
 
 class Canvas {
@@ -360,6 +363,7 @@ static size_t appendChunk(uint8_t* out, size_t pos, const char tag[4], const uin
 struct DpfTelemetry {
     int connected;
     int regen_active;
+    int regen_req;
     int regen_blocked;
     int regen_aborted;
     float soot_g;
@@ -510,13 +514,28 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
                 "EGT (DPF)", v, "*C", true, t.egt_c / 700.0f,
                 t.egt_c > 550.0f ? C_RED : C_AMBER);
 
-    // Row 4: LINK / TJA STATUS | BATTERY V / SOC
-    snprintf(v, sizeof(v), "%s", t.tja_active ? "TJA ON" : (t.connected ? "LIVE" : "WAIT"));
-    cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
-                "HSFZ / TJA", v, "", false, 0.0f,
-                t.connected ? C_GREEN : C_AMBER);
+    // Row 4: XDRIVE / ENGINE TORQUE | BATTERY V / SOC
+    if (!t.connected) {
+        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
+                    "XDRV / TRQ", "WAIT", "", false, 0.0f, C_AMBER);
+    } else if (t.xdrv_ok) {
+        snprintf(v, sizeof(v), "%.0f/%.0f", t.xdrv_front_nm, t.eng_trq_nm);
+        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
+                    "XDRV / TRQ", v, "Nm", true,
+                    t.xdrv_front_nm > 0.0f ? (t.xdrv_front_nm / 450.0f) : 0.0f,
+                    t.xdrv_front_nm > 10.0f ? C_BLUE : C_AMBER);
+    } else {
+        snprintf(v, sizeof(v), "%.0f", t.eng_trq_nm);
+        cv.drawCell(col0, padY + 4 * (ch + gapY), cw, ch, 3,
+                    "ENG TRQ", v, "Nm", true,
+                    t.eng_trq_nm > 0.0f ? (t.eng_trq_nm / 450.0f) : 0.0f, C_AMBER);
+    }
 
-    snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
+    if (t.batt_soc > 0.5f) {
+        snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
+    } else {
+        snprintf(v, sizeof(v), "%.1fV", t.batt_v);
+    }
     cv.drawCell(col1, padY + 4 * (ch + gapY), cw, ch, 4,
                 "BATTERY", v, "", false, 0.0f,
                 t.batt_v >= 12.2f ? C_GREEN : C_RED);
@@ -530,28 +549,28 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
-    // Top status strip (26 px): LIVE LED + Active/Blocked/Aborted badges + regen status text
+    // Top status strip (26 px): LIVE LED + Active/Req/Blocked badges + regen status text
     cv.fillRect(0, 0, W, 24, C_CARD);
     cv.fillRect(0, 24, W, 2, C_AMBER);
     cv.drawText(10, 8, d.connected ? "LIVE" : "WAIT", 1, d.connected ? C_GREEN : C_AMBER);
 
-    // Status pills: ACTIVE / BLOCKED / ABORTED
+    // Status pills: ACTIVE / REQ / BLOCKED
     cv.fillRect(54, 4, 66, 16, d.regen_active ? C_AMBER : C_TRACK);
     cv.drawRect(54, 4, 66, 16, d.regen_active ? C_AMBER_HI : C_BORDER);
     cv.drawText(62, 8, "ACTIVE", 1, d.regen_active ? C_BG : C_UNIT);
 
-    cv.fillRect(126, 4, 72, 16, d.regen_blocked ? C_RED : C_TRACK);
-    cv.drawRect(126, 4, 72, 16, d.regen_blocked ? C_RED : C_BORDER);
-    cv.drawText(134, 8, "BLOCKED", 1, d.regen_blocked ? C_VALUE : C_UNIT);
+    cv.fillRect(126, 4, 48, 16, d.regen_req ? C_AMBER : C_TRACK);
+    cv.drawRect(126, 4, 48, 16, d.regen_req ? C_AMBER_HI : C_BORDER);
+    cv.drawText(136, 8, "REQ", 1, d.regen_req ? C_BG : C_UNIT);
 
-    cv.fillRect(204, 4, 72, 16, d.regen_aborted ? C_RED : C_TRACK);
-    cv.drawRect(204, 4, 72, 16, d.regen_aborted ? C_RED : C_BORDER);
-    cv.drawText(212, 8, "ABORTED", 1, d.regen_aborted ? C_VALUE : C_UNIT);
+    cv.fillRect(180, 4, 72, 16, d.regen_blocked ? C_RED : C_TRACK);
+    cv.drawRect(180, 4, 72, 16, d.regen_blocked ? C_RED : C_BORDER);
+    cv.drawText(188, 8, "BLOCKED", 1, d.regen_blocked ? C_VALUE : C_UNIT);
 
     if (d.status_msg[0]) {
-        cv.drawText(288, 8, d.status_msg, 1, C_AMBER_HI);
+        cv.drawText(264, 8, d.status_msg, 1, C_AMBER_HI);
     } else {
-        cv.drawText(288, 8, "REQ: CLT >= 75C / SOOT <= 60G", 1, C_UNIT);
+        cv.drawText(264, 8, "REQ: CLT >= 75C / SOOT <= 60G", 1, C_UNIT);
     }
 
     // 2 columns x 4 rows matching Vehicle Display card style
@@ -585,20 +604,27 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
                 "PRE-DPF EGT", v, "*C", true, d.egt_c / 700.0f,
                 d.egt_c >= 550.0f ? C_RED : C_AMBER);
 
-    // Row 2: BACKPRESSURE (0..2.0 bar) | DIFF PRESSURE (0..0.5 bar)
-    snprintf(v, sizeof(v), "%.3f", d.backp_bar);
-    cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 1,
-                "BACKPRESS", v, "bar", true, d.backp_bar / 2.0f, C_AMBER);
+    // Row 2: AVG REGEN INTERVAL | DIFF PRESSURE (hPa)
+    snprintf(v, sizeof(v), "%u", d.avg_km);
+    cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 0,
+                "AVG REGEN", v, "km", false, 0.0f, C_WHITE_BAR);
 
-    snprintf(v, sizeof(v), "%.3f", d.diffp_bar);
+    const float diffp_hpa = d.diffp_bar * 1000.0f;
+    snprintf(v, sizeof(v), "%.0f", diffp_hpa);
     cv.drawCell(col1, topY + 2 * (ch + gapY), cw, ch, 1,
-                "DIFF PRESS", v, "bar", true, d.diffp_bar / 0.5f,
-                d.diffp_bar >= 0.30f ? C_RED : C_AMBER);
+                "DIFF PRESS", v, "hPa", true,
+                diffp_hpa > 0.0f ? (diffp_hpa / 300.0f) : 0.0f,
+                diffp_hpa >= 250.0f ? C_RED : C_AMBER);
 
-    // Row 3: REMAIN / AVG KM | SINCE REGEN (KM / TIME)
-    snprintf(v, sizeof(v), "%u/%u", d.rem_km, d.avg_km);
-    cv.drawCell(col0, topY + 3 * (ch + gapY), cw, ch, 0,
-                "REM / AVG", v, "km", false, 0.0f, C_WHITE_BAR);
+    // Row 3: REGEN STATE | LAST REGEN (KM / TIME)
+    const char* rstate = d.regen_active ? "ACTIVE"
+                       : (d.regen_blocked ? "BLOCKED"
+                       : (d.regen_req ? "REQUEST" : "NORMAL"));
+    uint8_t rcol = d.regen_active ? C_AMBER
+                 : (d.regen_blocked ? C_RED
+                 : (d.regen_req ? C_AMBER_HI : C_GREEN));
+    cv.drawCell(col0, topY + 3 * (ch + gapY), cw, ch, 3,
+                "REGEN ST", rstate, "", false, 0.0f, rcol);
 
     unsigned hrs = d.time_s / 3600U;
     unsigned mins = (d.time_s % 3600U) / 60U;

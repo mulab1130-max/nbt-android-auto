@@ -294,7 +294,7 @@ struct F11App {
 #if F11_PLUGIN_MODE == 1
         double soot = 0, ash = 0, cool = 0, egt = 0, backp = 0, diffp = 0;
         double rem = 0, avg = 0, skm = 0, fuel = 0, tsec = 0;
-        double act = 0, blk = 0, abt = 0;
+        double act = 0, blk = 0, abt = 0, req = 0;
         jsonNum(buf, "dpf_soot", &soot);
         jsonNum(buf, "dpf_ash", &ash);
         jsonNum(buf, "coolant", &cool);
@@ -307,11 +307,13 @@ struct F11App {
         jsonNum(buf, "dpf_fuel_l", &fuel);
         jsonNum(buf, "dpf_time_s", &tsec);
         jsonNum(buf, "dpf_active", &act);
+        jsonNum(buf, "dpf_req", &req);
         jsonNum(buf, "dpf_blocked", &blk);
         jsonNum(buf, "dpf_aborted", &abt);
 
         dpfViz.connected     = connected > 0.5 ? 1 : 0;
         dpfViz.regen_active  = act > 0.5 ? 1 : 0;
+        dpfViz.regen_req     = req > 0.5 ? 1 : 0;
         dpfViz.regen_blocked = blk > 0.5 ? 1 : 0;
         dpfViz.regen_aborted = abt > 0.5 ? 1 : 0;
         dpfViz.soot_g        = (float)soot;
@@ -342,6 +344,7 @@ struct F11App {
 #elif F11_PLUGIN_MODE == 3
         double rpm = 0, accel = 0, boost = 0, cool = 0, trans = 0, eoil = 0;
         double intake = 0, postic = 0, egt = 0, bv = 0, soc = 0, tja = 0;
+        double etrq = 0, xdrvf = 0, xdrvok = 0;
         jsonNum(buf, "rpm", &rpm);
         jsonNum(buf, "accel", &accel);
         jsonNum(buf, "boost", &boost);
@@ -354,20 +357,26 @@ struct F11App {
         jsonNum(buf, "batt_v", &bv);
         jsonNum(buf, "batt_soc", &soc);
         jsonNum(buf, "tja_active", &tja);
+        jsonNum(buf, "eng_trq", &etrq);
+        jsonNum(buf, "xdrv_f", &xdrvf);
+        jsonNum(buf, "xdrv_ok", &xdrvok);
 
-        viz.connected    = connected > 0.5 ? 1 : 0;
-        viz.tja_active   = tja > 0.5 ? 1 : 0;
-        viz.rpm          = (float)rpm;
-        viz.accel_pct    = (float)accel;
-        viz.boost_bar    = (float)boost;
-        viz.coolant_c    = (float)cool;
-        viz.trans_oil_c  = (float)trans;
-        viz.engine_oil_c = (float)eoil;
-        viz.intake_c     = (float)intake;
-        viz.post_ic_c    = (float)postic;
-        viz.egt_c        = (float)egt;
-        viz.batt_v       = (float)bv;
-        viz.batt_soc     = (float)soc;
+        viz.connected     = connected > 0.5 ? 1 : 0;
+        viz.tja_active    = tja > 0.5 ? 1 : 0;
+        viz.rpm           = (float)rpm;
+        viz.accel_pct     = (float)accel;
+        viz.boost_bar     = (float)boost;
+        viz.coolant_c     = (float)cool;
+        viz.trans_oil_c   = (float)trans;
+        viz.engine_oil_c  = (float)eoil;
+        viz.intake_c      = (float)intake;
+        viz.post_ic_c     = (float)postic;
+        viz.egt_c         = (float)egt;
+        viz.batt_v        = (float)bv;
+        viz.batt_soc      = (float)soc;
+        viz.eng_trq_nm    = (float)etrq;
+        viz.xdrv_front_nm = (float)xdrvf;
+        viz.xdrv_ok       = xdrvok > 0.5 ? 1 : 0;
 
         // Fill live coolant, engine oil, and battery SOC from BMW native CDS (/fs/ram3/nbt-aa-trip) when DDE DIDs are unmapped
         if (viz.coolant_c == 0.0f || viz.engine_oil_c == 0.0f || viz.batt_soc == 0.0f) {
