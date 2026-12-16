@@ -4,6 +4,7 @@
 #define F11_SPEEDCAM_HPP
 
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdint.h>
@@ -96,9 +97,17 @@ public:
           hasPrevFix_(false), prevLat_(0.0), prevLon_(0.0), prevMs_(0),
           hasGpsHeading_(false), gpsHeading_(0.0),
           hasCdsHeading_(false), cdsHeading_(0.0),
-          speedKmh_(0.0), loggedGps_(false) {}
+          speedKmh_(0.0), loggedGps_(false),
+          gpsDevPath_("/dev/nav/gps"), gpsFd_(-1), lastDevOpenMs_(0),
+          ubxLen_(0), ubxFixType_(3), ubxHasHeading_(false),
+          ubxHeading_(0.0), ubxSpeedKmh_(0.0) {}
+
+    ~SpeedCamEngine() {
+        if (gpsFd_ >= 0) { close(gpsFd_); gpsFd_ = -1; }
+    }
 
     void setDbPath(const std::string& p) { dbPath_ = p; }
+    void setGpsDevice(const std::string& p) { gpsDevPath_ = p; }
     uint32_t dbDate() const { return dbDate_; }
     size_t count() const { return recs_.size(); }
     bool hasGps() const { return hasFix_; }
@@ -247,7 +256,79 @@ public:
         gpsMs_ = nowMs;
     }
 
-    // Parse /fs/ram3/nbt-aa-trip written by aa_entry_plugin.cpp (navigation.GPSPosition / GPSExtendedInfo).
+    // Feed raw bytes from /dev/nav/gps (devc-navsens 8B header + standard u-blox UBX 0xB5 0x62 frames).
+    void feedUbxBytes(const uint8_t* data, size_t len, long long nowMs) {
+        size_t pos = 0;
+        while (pos < len) {
+            const size_t space = sizeof(ubxBuf_) - ubxLen_;
+            if (space == 0) {
+                // Keep tail in case sync starts near end
+                memmove(ubxBuf_, ubxBuf_ + sizeof(ubxBuf_) / 2, sizeof(ubxBuf_) / 2);
+                ubxLen_ = sizeof(ubxBuf_) / 2;
+                continue;
+            }
+            const size_t take = (len - pos < space) ? (len - pos) : space;
+            memcpy(ubxBuf_ + ubxLen_, data + pos, take);
+            ubxLen_ += take;
+            pos += take;
+
+            size_t i = 0;
+            while (i + 8 <= ubxLen_) {
+                if (ubxBuf_[i] == 0xB5 && ubxBuf_[i + 1] == 0x62) {
+                    const uint8_t cls = ubxBuf_[i + 2];
+                    const uint8_t mid = ubxBuf_[i + 3];
+                    const uint16_t plen = rdU16(ubxBuf_ + i + 4);
+                    if (plen > 1024u) { ++i; continue; }
+                    if (i + 6u + plen + 2u > ubxLen_) break; // wait for rest of frame
+                    uint8_t cka = 0, ckb = 0;
+                    for (size_t k = i + 2; k < i + 6u + plen; ++k) {
+                        cka = (uint8_t)(cka + ubxBuf_[k]);
+                        ckb = (uint8_t)(ckb + cka);
+                    }
+                    if (cka == ubxBuf_[i + 6u + plen] && ckb == ubxBuf_[i + 6u + plen + 1u]) {
+                        handleUbxFrame(cls, mid, ubxBuf_ + i + 6, plen, nowMs);
+                        i += 6u + plen + 2u;
+                        continue;
+                    }
+                }
+                ++i;
+            }
+            if (i > 0) {
+                memmove(ubxBuf_, ubxBuf_ + i, ubxLen_ - i);
+                ubxLen_ -= i;
+            }
+        }
+    }
+
+    // Non-blocking poll of HU_NBT native /dev/nav/gps (devc-navsens UBX stream).
+    void pollUbxDevice(long long nowMs) {
+        if (gpsFd_ < 0) {
+            if (lastDevOpenMs_ != 0 && nowMs - lastDevOpenMs_ < 5000) return;
+            lastDevOpenMs_ = nowMs;
+            gpsFd_ = open(gpsDevPath_.c_str(), O_RDONLY | O_NONBLOCK);
+            if (gpsFd_ >= 0) {
+                printf("[speedcam] opened native GPS %s (fd=%d)\n", gpsDevPath_.c_str(), gpsFd_);
+            }
+            return;
+        }
+        uint8_t tmp[1024];
+        for (int iter = 0; iter < 4; ++iter) {
+            const ssize_t n = read(gpsFd_, tmp, sizeof(tmp));
+            if (n > 0) {
+                feedUbxBytes(tmp, (size_t)n, nowMs);
+            } else if (n == 0) {
+                break;
+            } else {
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+                close(gpsFd_);
+                gpsFd_ = -1;
+                ubxLen_ = 0;
+                break;
+            }
+        }
+    }
+
+    // Parse /fs/ram3/nbt-aa-trip written by aa_entry_plugin.cpp (fallback if CDS ever provides GPS).
     void pollTripFile(const char* path, long long nowMs) {
         if (lastTripCheckMs_ != 0 && nowMs - lastTripCheckMs_ < 250) return;
         lastTripCheckMs_ = nowMs;
@@ -293,6 +374,9 @@ public:
         // Korea sanity bounds (avoids 0,0 before GPS lock)
         if (lat_ < 32.0 || lat_ > 40.0 || lon_ < 124.0 || lon_ > 132.0) return best;
 
+        const bool haveHdg = hasGpsHeading_ || hasCdsHeading_;
+        if (!haveHdg) return best;   // do not false-trigger while parked with unknown heading
+
         double alertM = speedKmh_ * 8.0;
         if (alertM < 450.0) alertM = 450.0;
         if (alertM > 700.0) alertM = 700.0;
@@ -302,7 +386,6 @@ public:
         const int32_t minLat = curLatE6 - dlatE6;
         const int32_t maxLat = curLatE6 + dlatE6;
 
-        const bool haveHdg = hasGpsHeading_ || hasCdsHeading_;
         const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
         const double cosLat = cos(lat_ * 0.017453292519943295);
 
@@ -316,15 +399,14 @@ public:
             const double dist = sqrt(dx * dx + dy * dy);
             if (dist < 15.0 || dist > alertM) continue;
 
-            if (haveHdg) {
-                if (it->heading <= 359u && angleDiff(carHdg, (double)it->heading) > 45.0) continue;
-                double brg = atan2(dx, dy) * 57.29577951308232;
-                if (brg < 0.0) brg += 360.0;
-                const double fwdDiff = angleDiff(carHdg, brg);
-                if (fwdDiff > 38.0) continue;
-                const double latOff = dist * sin(fwdDiff * 0.017453292519943295);
-                if (latOff > 45.0) continue;
-            }
+            if (it->heading <= 359u && angleDiff(carHdg, (double)it->heading) > 45.0) continue;
+            double brg = atan2(dx, dy) * 57.29577951308232;
+            if (brg < 0.0) brg += 360.0;
+            const double fwdDiff = angleDiff(carHdg, brg);
+            if (fwdDiff > 38.0) continue;
+            const double latOff = dist * sin(fwdDiff * 0.017453292519943295);
+            if (latOff > 45.0) continue;
+
             if (dist < bestDist) {
                 bestDist = dist;
                 best.active = true;
@@ -359,6 +441,48 @@ public:
     }
 
 private:
+    void handleUbxFrame(uint8_t cls, uint8_t mid, const uint8_t* pay, uint16_t len, long long nowMs) {
+        if (cls == 0x01 && mid == 0x03 && len >= 16) {          // UBX-NAV-STATUS
+            ubxFixType_ = pay[4];
+        } else if (cls == 0x01 && mid == 0x12 && len >= 36) {   // UBX-NAV-VELNED
+            const uint32_t gSpdCmS = rdU32(pay + 20);
+            const int32_t hdgE5 = rdI32(pay + 24);
+            ubxSpeedKmh_ = (double)gSpdCmS * 0.036;
+            if (ubxSpeedKmh_ >= 5.0) {
+                double h = (double)hdgE5 * 1e-5;
+                while (h < 0.0) h += 360.0;
+                ubxHeading_ = fmod(h, 360.0);
+                ubxHasHeading_ = true;
+            }
+        } else if (cls == 0x01 && mid == 0x02 && len >= 28) {   // UBX-NAV-POSLLH
+            const double lon = (double)rdI32(pay + 4) * 1e-7;
+            const double lat = (double)rdI32(pay + 8) * 1e-7;
+            const uint32_t hAccMm = rdU32(pay + 20);
+            if (ubxFixType_ >= 2 && hAccMm > 0 && hAccMm < 150000u) {
+                if (!loggedGps_) {
+                    printf("[speedcam] UBX GPS lock: lat=%.6f, lon=%.6f, hAcc=%.1fm\n", lat, lon, hAccMm / 1000.0);
+                    loggedGps_ = true;
+                }
+                setFix(lat, lon, ubxHeading_, ubxHasHeading_, ubxSpeedKmh_, nowMs);
+            }
+        } else if (cls == 0x01 && mid == 0x07 && len >= 92) {   // UBX-NAV-PVT
+            const uint8_t fix = pay[20];
+            if (fix >= 2) {
+                const double lon = (double)rdI32(pay + 24) * 1e-7;
+                const double lat = (double)rdI32(pay + 28) * 1e-7;
+                const double spd = (double)rdI32(pay + 60) * 0.0036;
+                double h = (double)rdI32(pay + 64) * 1e-5;
+                while (h < 0.0) h += 360.0;
+                const bool hasH = (spd >= 5.0);
+                if (!loggedGps_) {
+                    printf("[speedcam] UBX PVT lock: lat=%.6f, lon=%.6f, spd=%.1f\n", lat, lon, spd);
+                    loggedGps_ = true;
+                }
+                setFix(lat, lon, fmod(h, 360.0), hasH, spd, nowMs);
+            }
+        }
+    }
+
     std::string dbPath_;
     std::vector<CameraRec> recs_;
     uint32_t dbDate_;
@@ -379,6 +503,15 @@ private:
     double cdsHeading_;
     double speedKmh_;
     bool loggedGps_;
+    std::string gpsDevPath_;
+    int gpsFd_;
+    long long lastDevOpenMs_;
+    uint8_t ubxBuf_[4096];
+    size_t ubxLen_;
+    uint8_t ubxFixType_;
+    bool ubxHasHeading_;
+    double ubxHeading_;
+    double ubxSpeedKmh_;
 };
 
 }  // namespace f11cam

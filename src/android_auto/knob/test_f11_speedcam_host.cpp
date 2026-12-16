@@ -99,6 +99,57 @@ int main(int argc, char** argv) {
     const double ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
     printf("Test 6 (10,000 queries): %.2f ms total (%.4f ms/query, hits=%d)\n", ms, ms / 10000.0, hits);
     assert(hits == 10000);
+
+    // 7. Test UBX binary stream parsing (8B devc-navsens prefix + NAV-VELNED + NAV-POSLLH)
+    f11cam::SpeedCamEngine engUbx;
+    engUbx.setDbPath(argv[1]);
+    assert(engUbx.loadDb());
+    std::vector<uint8_t> stream;
+    // 8-byte devc-navsens prefix
+    const uint8_t pfx[8] = { 0x54, 0x9f, 0x05, 0x00, 0x00, 0x00, 0x01, 0x00 };
+    stream.insert(stream.end(), pfx, pfx + 8);
+    // Helper lambda-less C++98 UBX frame builder
+    {
+        // NAV-VELNED (01 12, len 36): gSpeed=1500 cm/s (54 km/h), heading=43.0 deg (4300000)
+        uint8_t pay[36]; memset(pay, 0, sizeof(pay));
+        const uint32_t gspd = 1500u;
+        const int32_t hdg = 4300000;
+        memcpy(pay + 20, &gspd, 4);
+        memcpy(pay + 24, &hdg, 4);
+        uint8_t hdr[6] = { 0xB5, 0x62, 0x01, 0x12, 36, 0 };
+        uint8_t cka = 0, ckb = 0;
+        for (int i = 2; i < 6; ++i) { cka = (uint8_t)(cka + hdr[i]); ckb = (uint8_t)(ckb + cka); }
+        for (int i = 0; i < 36; ++i) { cka = (uint8_t)(cka + pay[i]); ckb = (uint8_t)(ckb + cka); }
+        stream.insert(stream.end(), hdr, hdr + 6);
+        stream.insert(stream.end(), pay, pay + 36);
+        stream.push_back(cka); stream.push_back(ckb);
+    }
+    stream.insert(stream.end(), pfx, pfx + 8);
+    {
+        // NAV-POSLLH (01 02, len 28): carLat2, carLon2, hAcc=1800mm (1.8m)
+        uint8_t pay[28]; memset(pay, 0, sizeof(pay));
+        const int32_t lon7 = (int32_t)floor(carLon2 * 1e7 + 0.5);
+        const int32_t lat7 = (int32_t)floor(carLat2 * 1e7 + 0.5);
+        const uint32_t hacc = 1800u;
+        memcpy(pay + 4, &lon7, 4);
+        memcpy(pay + 8, &lat7, 4);
+        memcpy(pay + 20, &hacc, 4);
+        uint8_t hdr[6] = { 0xB5, 0x62, 0x01, 0x02, 28, 0 };
+        uint8_t cka = 0, ckb = 0;
+        for (int i = 2; i < 6; ++i) { cka = (uint8_t)(cka + hdr[i]); ckb = (uint8_t)(ckb + cka); }
+        for (int i = 0; i < 28; ++i) { cka = (uint8_t)(cka + pay[i]); ckb = (uint8_t)(ckb + cka); }
+        stream.insert(stream.end(), hdr, hdr + 6);
+        stream.insert(stream.end(), pay, pay + 28);
+        stream.push_back(cka); stream.push_back(ckb);
+    }
+    // Feed in fragmented chunks to test reassembly
+    engUbx.feedUbxBytes(&stream[0], 19, 3000);
+    engUbx.feedUbxBytes(&stream[19], stream.size() - 19, 3050);
+    f11cam::CameraHit ubxHit = engUbx.query(3100, false);
+    assert(ubxHit.active && ubxHit.cam_type == 1 && ubxHit.speed_kmh == 30);
+    printf("Test 7 (UBX /dev/nav/gps fragmented stream): OK -> %s\n",
+           f11cam::SpeedCamEngine::formatHudTopLine(ubxHit, true).c_str());
+
     printf("ALL SPEEDCAM TESTS PASSED!\n");
     return 0;
 }

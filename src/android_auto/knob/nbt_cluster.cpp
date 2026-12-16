@@ -905,6 +905,7 @@ int main(int argc, char** argv) {
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         camEngine.pollUsbSync(t);
+        camEngine.pollUbxDevice(t);
         camEngine.pollTripFile(kTripFile, t);
         Nav n;
         bool haveNav;
