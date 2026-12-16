@@ -23,6 +23,7 @@
 #include "cluster_text.hpp"
 #include "cluster_arrows.hpp"
 #include "cluster_detect.hpp"
+#include "f11_speedcam.hpp"
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -87,6 +88,8 @@ const uint8_t kLine = 0x06;                          // outline width (219): 0x1
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
 const char* const kF11Overlay = "/fs/ram3/nbt-f11-diag-overlay";
+const char* const kTripFile = "/fs/ram3/nbt-aa-trip";
+const char* const kCamIncludeC = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cam-include-c";
 
 nbt::most::Client g_most;
 
@@ -304,6 +307,35 @@ void drawTjaIcon6wa() {
     hub.push_back(P(82, 69)); hub.push_back(P(90, 69));
     hub.push_back(P(90, 77)); hub.push_back(P(82, 77));
     polyline(hub, 3);
+}
+void drawCamIcon6wa() {
+    // Camera body outline (x 56..116, y 56..94)
+    std::vector<Pt> body;
+    body.push_back(P(56, 56)); body.push_back(P(116, 56));
+    body.push_back(P(116, 94)); body.push_back(P(56, 94));
+    body.push_back(P(56, 56));
+    polyline(body, 2);
+
+    // Top viewfinder trapezoid
+    std::vector<Pt> top;
+    top.push_back(P(72, 56)); top.push_back(P(77, 45));
+    top.push_back(P(95, 45)); top.push_back(P(100, 56));
+    polyline(top, 2);
+
+    // Lens outer ring (centre 86,75, radius 12)
+    const double cx = 86.0, cy = 75.0, r = 12.0;
+    std::vector<Pt> lens;
+    for (int i = 0; i <= 16; ++i) {
+        const double a = (double)i * (2.0 * 3.141592653589793 / 16.0);
+        lens.push_back(P(cx + r * cos(a), cy + r * sin(a)));
+    }
+    polyline(lens, 2);
+
+    // Small filled lens centre dot
+    std::vector<Pt> dot;
+    dot.push_back(P(83, 72)); dot.push_back(P(89, 72));
+    dot.push_back(P(89, 78)); dot.push_back(P(83, 78));
+    polyline(dot, 3);
 }
 void detectCluster() {
     nbt::most::Msg q;
@@ -850,6 +882,10 @@ int main(int argc, char** argv) {
         printf("[bmp] done\n"); fflush(stdout); _exit(0);
     }
 
+    f11cam::SpeedCamEngine camEngine;
+    camEngine.loadDb();
+    const bool camIncludeC = (access(kCamIncludeC, F_OK) == 0);
+
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     unsigned cur6waBuf = layout.drawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
@@ -868,6 +904,8 @@ int main(int argc, char** argv) {
     long long lastArrowDraw = 0;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
+        camEngine.pollUsbSync(t);
+        camEngine.pollTripFile(kTripFile, t);
         Nav n;
         bool haveNav;
         if (demo) {                                       // keep right onto the motorway, 2 of 4 lanes, counting down
@@ -882,11 +920,15 @@ int main(int argc, char** argv) {
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool tja = !bmw && readTjaActive();
+        const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
+        const std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
         const bool wantNav = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
         const bool wantTjaOnly = !wantNav && tja && g_6wa && g_hud;
-        const bool want = wantNav || wantTjaOnly;
+        const bool wantCamOnly = !wantNav && !wantTjaOnly && (cam.active || !camToast.empty()) && g_6wa && g_hud;
+        const bool want = wantNav || wantTjaOnly || wantCamOnly;
         if (want && !shown) {
-            printf("[cluster] show (%s %s)\n", g_6wa ? "6WA" : "6WB", wantTjaOnly ? "TJA HUD active" : "navigation active");
+            printf("[cluster] show (%s %s)\n", g_6wa ? "6WA" : "6WB",
+                   wantTjaOnly ? "TJA HUD active" : (wantCamOnly ? "speed camera HUD active" : "navigation active"));
             if (g_6wa) {
                 clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
@@ -907,9 +949,9 @@ int main(int argc, char** argv) {
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
         }
         if (want && shown) {
-            const int big = wantTjaOnly ? -2000 : n.type; // -2000 sentinel = F11 6WA HUD TJA icon
-            const long long ang = (!wantTjaOnly && n.hasAngle) ? n.angle : -999;
-            const std::string exits = wantTjaOnly ? std::string() : n.exits;
+            const int big = wantTjaOnly ? -2000 : (wantCamOnly ? -2001 : n.type); // -2000 = TJA icon, -2001 = speed camera icon
+            const long long ang = (!wantTjaOnly && !wantCamOnly && n.hasAngle) ? n.angle : -999;
+            const std::string exits = (wantTjaOnly || wantCamOnly) ? std::string() : n.exits;
             if (g_6wa) {
                 const bool changed = big != drawn || ang != drawnAngle || exits != drawnExits;
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
@@ -925,12 +967,14 @@ int main(int argc, char** argv) {
                     const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
                     if (changed) {
                         if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
+                        else if (wantCamOnly) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, nextBuf);
                         else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     }
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
                     colour(nextBuf, kColour);
                     if (wantTjaOnly) drawTjaIcon6wa();
+                    else if (wantCamOnly) drawCamIcon6wa();
                     else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
                     usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
@@ -940,10 +984,22 @@ int main(int argc, char** argv) {
                     drawn = big; drawnAngle = ang; drawnExits = exits;
                     lastArrowDraw = t;
                 }
-                std::string dist = wantTjaOnly ? "TJA" : n.distText;
-                for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
-                if (dist.size() > 4) dist = dist.substr(0, 4);
-                std::string unit = wantTjaOnly ? "ON" : unitText(n.unit);
+                std::string dist;
+                std::string unit;
+                if (wantTjaOnly) {
+                    dist = "TJA"; unit = "ON";
+                } else if (wantCamOnly) {
+                    if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
+                    else {
+                        char dbuf[16]; snprintf(dbuf, sizeof(dbuf), "%d", cam.dist_m);
+                        dist = dbuf; unit = "m";
+                    }
+                } else {
+                    dist = n.distText;
+                    for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
+                    if (dist.size() > 4) dist = dist.substr(0, 4);
+                    unit = unitText(n.unit);
+                }
                 if (dist != shownDist) {
                     if (layout.street) hudText(layout.dist, dist);
                     else text(layout.dist, dist);
@@ -954,7 +1010,19 @@ int main(int argc, char** argv) {
                     else text(layout.unit, unit);
                     shownUnit = unit;
                 }
-                const std::string roadText = wantTjaOnly ? "TJA ACTIVE" : (tja ? ("[TJA] " + n.road) : n.road);
+                std::string roadText;
+                if (!camToast.empty()) {
+                    roadText = camToast;
+                } else if (wantTjaOnly) {
+                    roadText = "TJA ACTIVE";
+                } else if (wantCamOnly) {
+                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false);
+                } else if (cam.active && (n.dist < 0 || n.dist > 200)) {
+                    // During AA nav, show speed camera on top line when next turn is >200m away; turn arrow/dist stay intact.
+                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true);
+                } else {
+                    roadText = tja ? ("[TJA] " + n.road) : n.road;
+                }
                 if (layout.street) {   // F15 HUD layout: the street in its own top line
                     if (roadText != shownStreet) { hudText(layout.street, roadText); shownStreet = roadText; }
                 } else if (g_hud) {   // F11 6WA+HUD: send Korean/UTF-16BE street to both 0x0C and 0x02 (observed in F11 boot log)
@@ -966,7 +1034,7 @@ int main(int argc, char** argv) {
                     }
                 }
                 if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)
-                    const int v = wantTjaOnly ? -1 : carrow::barValue(n.dist);
+                    const int v = (wantTjaOnly || wantCamOnly) ? -1 : carrow::barValue(n.dist);
                     if (v >= 0) {
                         if (lastBar < 0 || abs(v - lastBar) >= 4 || (v == 0 && lastBar != 0)) { bar(v, layout.bar); lastBar = v; }
                         if (!barShown) { visible(layout.bar, true); barShown = true; }

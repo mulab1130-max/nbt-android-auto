@@ -447,6 +447,17 @@ class AllInOneApp:
                     if rc != 0:
                         raise RuntimeError(f"hud-6wa 설정 실패: {err}")
                     self.log(f"✔ F11 6WA+HUD 옵션 활성화 완료 ({F11_HUD_FLAG}, 기존 cluster-f15-hud 제거)")
+                    cam_bin = ROOT / "local" / "cameras.bin"
+                    cam_zip = ROOT / "local" / "cameras.zip"
+                    if not cam_bin.is_file() and cam_zip.is_file():
+                        import zipfile
+                        with zipfile.ZipFile(cam_zip, "r") as zf:
+                            if "cameras.bin" in zf.namelist():
+                                cam_bin.write_bytes(zf.read("cameras.bin"))
+                    if cam_bin.is_file():
+                        self.log("▶ 과속카메라 DB (local/cameras.bin) 업로드 & SHA-256 검증 중...")
+                        ssh_upload_verified(client, cam_bin, "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cameras.bin", mode="644")
+                        self.log("✔ 과속카메라 DB 설치 완료! (추후 업데이트는 USB 루트에 cameras.bin 넣기만 하면 자동 동기화)")
 
                 if self.do_diag.get():
                     diag_dir = Path(self.diag_var.get().strip())
