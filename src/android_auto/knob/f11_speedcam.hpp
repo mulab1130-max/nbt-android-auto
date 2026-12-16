@@ -7,17 +7,25 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <algorithm>
 #include <string>
 #include <vector>
 
 namespace f11cam {
+
+inline long long monoMs() {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000LL + (long long)(t.tv_nsec / 1000000L);
+}
 
 struct CameraRec {
     int32_t lat_e6;
@@ -97,13 +105,16 @@ public:
           hasPrevFix_(false), prevLat_(0.0), prevLon_(0.0), prevMs_(0),
           hasGpsHeading_(false), gpsHeading_(0.0),
           hasCdsHeading_(false), cdsHeading_(0.0),
-          speedKmh_(0.0), loggedGps_(false),
-          gpsDevPath_("/dev/nav/gps"), gpsFd_(-1), lastDevOpenMs_(0),
+          speedKmh_(0.0), loggedGps_(false), loggedRead_(false),
+          gpsDevPath_("/dev/nav/gps"), gpsThreadStarted_(false), gpsStop_(0),
           ubxLen_(0), ubxFixType_(3), ubxHasHeading_(false),
-          ubxHeading_(0.0), ubxSpeedKmh_(0.0) {}
+          ubxHeading_(0.0), ubxSpeedKmh_(0.0) {
+        pthread_mutex_init(&gpsMx_, 0);
+    }
 
     ~SpeedCamEngine() {
-        if (gpsFd_ >= 0) { close(gpsFd_); gpsFd_ = -1; }
+        gpsStop_ = 1;
+        pthread_mutex_destroy(&gpsMx_);
     }
 
     void setDbPath(const std::string& p) { dbPath_ = p; }
@@ -223,6 +234,7 @@ public:
         if (latDeg < -90.0 || latDeg > 90.0 || lonDeg < -180.0 || lonDeg > 180.0) return;
         if (fabs(latDeg) < 0.001 && fabs(lonDeg) < 0.001) return;
 
+        pthread_mutex_lock(&gpsMx_);
         if (hasPrevFix_) {
             const double dy = (latDeg - prevLat_) * 111320.0;
             const double dx = (lonDeg - prevLon_) * 111320.0 * cos(latDeg * 0.017453292519943295);
@@ -254,6 +266,7 @@ public:
         lon_ = lonDeg;
         hasFix_ = true;
         gpsMs_ = nowMs;
+        pthread_mutex_unlock(&gpsMx_);
     }
 
     // Feed raw bytes from /dev/nav/gps (devc-navsens 8B header + standard u-blox UBX 0xB5 0x62 frames).
@@ -300,32 +313,18 @@ public:
         }
     }
 
-    // Non-blocking poll of HU_NBT native /dev/nav/gps (devc-navsens UBX stream).
-    void pollUbxDevice(long long nowMs) {
-        if (gpsFd_ < 0) {
-            if (lastDevOpenMs_ != 0 && nowMs - lastDevOpenMs_ < 5000) return;
-            lastDevOpenMs_ = nowMs;
-            gpsFd_ = open(gpsDevPath_.c_str(), O_RDONLY | O_NONBLOCK);
-            if (gpsFd_ >= 0) {
-                printf("[speedcam] opened native GPS %s (fd=%d)\n", gpsDevPath_.c_str(), gpsFd_);
-            }
-            return;
+    // Start detached blocking reader thread for HU_NBT /dev/nav/gps (QNX devc-navsens requires blocking read()).
+    void pollUbxDevice(long long /*nowMs*/) {
+        if (gpsThreadStarted_) return;
+        gpsThreadStarted_ = true;
+        pthread_t th;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&th, &attr, &SpeedCamEngine::ubxThreadEntry, this) != 0) {
+            gpsThreadStarted_ = false;
         }
-        uint8_t tmp[1024];
-        for (int iter = 0; iter < 4; ++iter) {
-            const ssize_t n = read(gpsFd_, tmp, sizeof(tmp));
-            if (n > 0) {
-                feedUbxBytes(tmp, (size_t)n, nowMs);
-            } else if (n == 0) {
-                break;
-            } else {
-                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
-                close(gpsFd_);
-                gpsFd_ = -1;
-                ubxLen_ = 0;
-                break;
-            }
-        }
+        pthread_attr_destroy(&attr);
     }
 
     // Parse /fs/ram3/nbt-aa-trip written by aa_entry_plugin.cpp (fallback if CDS ever provides GPS).
@@ -369,33 +368,42 @@ public:
     // Query nearest matching speed camera ahead within dynamic alert range.
     CameraHit query(long long nowMs, bool includeMobileC) const {
         CameraHit best;
-        if (recs_.empty() || !hasFix_) return best;
-        if (nowMs - gpsMs_ > 15000) return best;
-        // Korea sanity bounds (avoids 0,0 before GPS lock)
-        if (lat_ < 32.0 || lat_ > 40.0 || lon_ < 124.0 || lon_ > 132.0) return best;
+        if (recs_.empty()) return best;
 
+        pthread_mutex_lock(&gpsMx_);
+        const bool fix = hasFix_;
+        const long long gMs = gpsMs_;
+        const double curLat = lat_;
+        const double curLon = lon_;
         const bool haveHdg = hasGpsHeading_ || hasCdsHeading_;
+        const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
+        const double curSpd = speedKmh_;
+        pthread_mutex_unlock(&gpsMx_);
+
+        if (!fix) return best;
+        if (nowMs - gMs > 15000) return best;
+        // Korea sanity bounds (avoids 0,0 before GPS lock)
+        if (curLat < 32.0 || curLat > 40.0 || curLon < 124.0 || curLon > 132.0) return best;
         if (!haveHdg) return best;   // do not false-trigger while parked with unknown heading
 
-        double alertM = speedKmh_ * 8.0;
+        double alertM = curSpd * 8.0;
         if (alertM < 450.0) alertM = 450.0;
         if (alertM > 700.0) alertM = 700.0;
 
-        const int32_t curLatE6 = (int32_t)floor(lat_ * 1e6 + 0.5);
+        const int32_t curLatE6 = (int32_t)floor(curLat * 1e6 + 0.5);
         const int32_t dlatE6 = (int32_t)ceil((alertM / 111320.0) * 1e6) + 500;
         const int32_t minLat = curLatE6 - dlatE6;
         const int32_t maxLat = curLatE6 + dlatE6;
 
-        const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
-        const double cosLat = cos(lat_ * 0.017453292519943295);
+        const double cosLat = cos(curLat * 0.017453292519943295);
 
         std::vector<CameraRec>::const_iterator it =
             std::lower_bound(recs_.begin(), recs_.end(), minLat, LatLess());
         double bestDist = 1e9;
         for (; it != recs_.end() && it->lat_e6 <= maxLat; ++it) {
             if (it->cam_type == 5 && !includeMobileC) continue;
-            const double dy = (it->lat_e6 * 1e-6 - lat_) * 111320.0;
-            const double dx = (it->lon_e6 * 1e-6 - lon_) * 111320.0 * cosLat;
+            const double dy = (it->lat_e6 * 1e-6 - curLat) * 111320.0;
+            const double dx = (it->lon_e6 * 1e-6 - curLon) * 111320.0 * cosLat;
             const double dist = sqrt(dx * dx + dy * dy);
             if (dist < 15.0 || dist > alertM) continue;
 
@@ -483,6 +491,40 @@ private:
         }
     }
 
+    static void* ubxThreadEntry(void* arg) {
+        static_cast<SpeedCamEngine*>(arg)->ubxThreadLoop();
+        return 0;
+    }
+
+    void ubxThreadLoop() {
+        uint8_t tmp[512];
+        while (!gpsStop_) {
+            const int fd = open(gpsDevPath_.c_str(), O_RDONLY);
+            if (fd < 0) {
+                usleep(2000000);
+                continue;
+            }
+            printf("[speedcam] opened native GPS %s (blocking fd=%d)\n", gpsDevPath_.c_str(), fd);
+            ubxLen_ = 0;
+            while (!gpsStop_) {
+                const ssize_t n = read(fd, tmp, sizeof(tmp));
+                if (n > 0) {
+                    if (!loggedRead_) {
+                        printf("[speedcam] native GPS first read: %d bytes\n", (int)n);
+                        loggedRead_ = true;
+                    }
+                    feedUbxBytes(tmp, (size_t)n, monoMs());
+                } else if (n < 0 && errno == EINTR) {
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            close(fd);
+            if (!gpsStop_) usleep(1000000);
+        }
+    }
+
     std::string dbPath_;
     std::vector<CameraRec> recs_;
     uint32_t dbDate_;
@@ -491,6 +533,7 @@ private:
     uint32_t lastSyncDate_;
     long long lastTripCheckMs_;
     time_t lastTripMtime_;
+    mutable pthread_mutex_t gpsMx_;
     bool hasFix_;
     long long gpsMs_;
     double lat_, lon_;
@@ -503,9 +546,10 @@ private:
     double cdsHeading_;
     double speedKmh_;
     bool loggedGps_;
+    bool loggedRead_;
     std::string gpsDevPath_;
-    int gpsFd_;
-    long long lastDevOpenMs_;
+    bool gpsThreadStarted_;
+    volatile int gpsStop_;
     uint8_t ubxBuf_[4096];
     size_t ubxLen_;
     uint8_t ubxFixType_;
