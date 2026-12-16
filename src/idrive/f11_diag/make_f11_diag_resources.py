@@ -70,7 +70,7 @@ def make_manifest(name: str, etch_id: int) -> str:
 def make_dpf_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="201" text="F11 DPF Diag &amp; Regen">
+  <pluginApp applicationType="VehicleInformation" applicationWeight="201" text="DPF Diag &amp; Regen">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
@@ -99,7 +99,7 @@ def make_dpf_xml() -> str:
       <raImageModel id="301"/>
     </models>
     <hmiStates>
-      <hmiState id="10" textModel="11" text="F11 DPF Diag &amp; Regen">
+      <hmiState id="10" textModel="11" text="DPF Diag &amp; Regen">
         <components>
           <button id="410" action="201" model="21" text="Request Forced DPF Regen"/>
           <image id="401" model="301">
@@ -135,7 +135,7 @@ def make_dtc_xml() -> str:
     )
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="F11 Fault Codes (DTC)">
+  <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="Fault Codes (DTC)">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
@@ -165,9 +165,9 @@ def make_dtc_xml() -> str:
 {models_xml}
     </models>
     <hmiStates>
-      <hmiState id="10" textModel="11" text="F11 Fault Codes (DTC)">
+      <hmiState id="10" textModel="11" text="Fault Codes (DTC)">
         <components>
-          <button id="430" action="201" model="21" text="Scan 9 F11 ECUs"/>
+          <button id="430" action="201" model="21" text="Scan Vehicle ECUs"/>
           <button id="431" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
 {labels_xml}
         </components>
@@ -188,7 +188,7 @@ def make_dtc_xml() -> str:
 def make_drive_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="203" text="F11 Vehicle Display">
+  <pluginApp applicationType="VehicleInformation" applicationWeight="203" text="Vehicle Display">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
@@ -199,7 +199,7 @@ def make_drive_xml() -> str:
       <raImageModel id="301"/>
     </models>
     <hmiStates>
-      <hmiState id="10" textModel="11" text="F11 Vehicle Display">
+      <hmiState id="10" textModel="11" text="Vehicle Display">
         <components>
           <image id="401" model="301">
             <properties>

@@ -191,9 +191,9 @@ def run_subprocess_stream(cmd, cwd: Path, log):
 class AllInOneApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("BMW F11 525d 통합 빌더 & 설치기 (AA + 진단 데몬)")
-        self.root.geometry("820x660")
-        self.root.minsize(720, 560)
+        self.root.title("BMW HU_NBT (ID4) 통합 설치기 — Android Auto + HUD + 차량진단")
+        self.root.geometry("820x690")
+        self.root.minsize(720, 580)
 
         self.log_q = queue.Queue()
         self.busy = False
@@ -207,10 +207,18 @@ class AllInOneApp:
 
         title = ttk.Label(
             self.root,
-            text="BMW F11 525d (N47D20D) — Android Auto + 진단 데몬 원클릭 설치기",
+            text="BMW HU_NBT (ID4) — Android Auto + HUD + 차량진단 원클릭 설치기",
             font=("Malgun Gothic", 13, "bold"),
         )
-        title.pack(anchor="w", padx=14, pady=(12, 4))
+        title.pack(anchor="w", padx=14, pady=(12, 2))
+
+        notice = ttk.Label(
+            self.root,
+            text="※ 이 프로그램은 비영리 목적 무료배포판입니다. 유료작업금지",
+            font=("Malgun Gothic", 10, "bold"),
+            foreground="#B71C1C",
+        )
+        notice.pack(anchor="w", padx=14, pady=(0, 4))
 
         sub = ttk.Label(
             self.root,
@@ -231,7 +239,7 @@ class AllInOneApp:
         self.pass_var = tk.StringVar(value="")
         ttk.Entry(conn_f, textvariable=self.pass_var, show="*", width=22).grid(row=0, column=3, sticky="w", padx=4, pady=6)
 
-        ttk.Label(conn_f, text="nbt-f11-diag 경로:").grid(row=1, column=0, sticky="w", padx=8, pady=4)
+        ttk.Label(conn_f, text="진단 데몬 경로:").grid(row=1, column=0, sticky="w", padx=8, pady=4)
         self.diag_var = tk.StringVar(value=str(DIAG_ROOT_DEFAULT))
         ttk.Entry(conn_f, textvariable=self.diag_var, width=62).grid(row=1, column=1, columnspan=3, sticky="ew", padx=4, pady=4)
         conn_f.columnconfigure(3, weight=1)
@@ -248,22 +256,22 @@ class AllInOneApp:
 
         ttk.Checkbutton(
             opt_f,
-            text="Android Auto F11 패치판 빌드 & A/B 슬롯 안전 설치 (HUD 한글/TJA, 3정보 오버레이, RVC 복귀, 라디오/이그니션)",
+            text="Android Auto 빌드 & A/B 슬롯 안전 설치 (HUD 한글/과속카메라, 우측 오버레이, RVC 복귀, 라디오/이그니션)",
             variable=self.do_aa,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
-            text="F11 6WA+HUD 옵션 파일 자동 활성화 (hud-6wa: 화살표·거리·한글 도로명·TJA 아이콘)",
+            text="6WA+HUD 옵션 파일 자동 활성화 (hud-6wa: 화살표·거리·한글 도로명·과속카메라 HUD)",
             variable=self.do_hud,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
-            text="nbt-f11-diag 진단 데몬 빌드 & 설치 (/var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86)",
+            text="차량 진단 데몬 빌드 & 설치 (/var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86)",
             variable=self.do_diag,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(
             opt_f,
-            text="[선택/고급] iDrive '차량 정보' 3개 네이티브 메뉴 플러그인 설치 (DPF / 고장코드 / 구동계정보)",
+            text="iDrive '차량 정보' 4개 네이티브 메뉴 플러그인 설치 (DPF / 고장코드 / 구동계정보 / xDrive 구동력)",
             variable=self.do_idrive_plugins,
         ).pack(anchor="w", padx=10, pady=3)
         ttk.Checkbutton(

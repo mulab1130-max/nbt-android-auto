@@ -458,7 +458,7 @@ void* cmdWorker(void* p) {
         if (ok < 0.5) {
             app->setLineLocked(0, "Scan failed: check ZGW connection");
         } else if ((int)count == 0) {
-            app->setLineLocked(0, "All 9 F11 ECUs OK (0 DTCs)");
+            app->setLineLocked(0, "All ECUs OK (0 DTCs)");
         } else {
             char hdr[96];
             snprintf(hdr, sizeof(hdr), "Found %d DTC(s) (showing top %d):",
@@ -550,7 +550,7 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
 #if F11_PLUGIN_MODE == 2
         pthread_mutex_lock(&app->mx);
         if (app->lines[0][0] == '\0') {
-            app->setLineLocked(0, "Press 'Scan 9 F11 ECUs' to read fault codes.");
+            app->setLineLocked(0, "Press 'Scan Vehicle ECUs' to read fault codes.");
         }
         pthread_mutex_unlock(&app->mx);
 #endif
@@ -567,7 +567,7 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
 bool onActRun1(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 2
-    spawnCmd(app, 2, "Scanning 9 F11 ECUs...");
+    spawnCmd(app, 2, "Scanning Vehicle ECUs...");
 #else
     (void)app;
 #endif

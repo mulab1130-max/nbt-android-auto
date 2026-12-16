@@ -90,6 +90,38 @@ const char* const kAaState = "/fs/ram3/nbt-aa-state";
 const char* const kF11Overlay = "/fs/ram3/nbt-f11-diag-overlay";
 const char* const kTripFile = "/fs/ram3/nbt-aa-trip";
 const char* const kCamIncludeC = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cam-include-c";
+const char* const kNoticeTsPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice.ts";
+
+// Periodic non-commercial freeware notice: fires once every 90-150 days (randomized) for 8 s when HUD is idle.
+bool freewareNoticeActive(long long nowMs) {
+    static bool checked = false;
+    static long long showUntil = 0;
+    if (!checked && nowMs > 30000) {
+        checked = true;
+        const long long nowSec = (long long)time(0);
+        if (nowSec > 1700000000LL) {
+            long long dueSec = 0;
+            FILE* f = fopen(kNoticeTsPath, "r");
+            if (f) {
+                if (fscanf(f, "%lld", &dueSec) != 1) dueSec = 0;
+                fclose(f);
+            }
+            srand((unsigned)(nowSec ^ (long long)getpid()));
+            if (dueSec <= 0) {
+                // First run: schedule first notice 60..120 days from now
+                const long long nextDue = nowSec + (long long)(60 + (rand() % 61)) * 86400LL;
+                FILE* out = fopen(kNoticeTsPath, "w");
+                if (out) { fprintf(out, "%lld\n", nextDue); fclose(out); }
+            } else if (nowSec >= dueSec) {
+                showUntil = nowMs + 8000;
+                const long long nextDue = nowSec + (long long)(90 + (rand() % 61)) * 86400LL;
+                FILE* out = fopen(kNoticeTsPath, "w");
+                if (out) { fprintf(out, "%lld\n", nextDue); fclose(out); }
+            }
+        }
+    }
+    return showUntil > 0 && nowMs < showUntil;
+}
 
 nbt::most::Client g_most;
 
@@ -922,7 +954,10 @@ int main(int argc, char** argv) {
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool tja = !bmw && readTjaActive();
         const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
-        const std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
+        std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
+        if (camToast.empty() && !bmw && !cam.active && freewareNoticeActive(t)) {
+            camToast = "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC\xED\x8C\x90-\xEC\x9C\xA0\xEB\xA3\x8C\xEC\x9E\x91\xEC\x97\x85\xEA\xB8\x88\xEC\xA7\x80"; // 무료배포판-유료작업금지
+        }
         const bool wantNav = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
         const bool wantTjaOnly = !wantNav && tja && g_6wa && g_hud;
         const bool wantCamOnly = !wantNav && !wantTjaOnly && (cam.active || !camToast.empty()) && g_6wa && g_hud;

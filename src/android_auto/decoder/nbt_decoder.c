@@ -871,7 +871,7 @@ static void panel_compose(void)
             if ((p = strstr(f11, "tja="))) tja = atoi(p + 4);
 
             memset(g_panel.draw, PANEL_BG, (size_t)g_panel.w * (size_t)g_panel.h);
-            const char* title = conn ? "F11 525d LIVE" : "F11 525d WAIT";
+            const char* title = conn ? "BMW LIVE" : "BMW WAIT";
             panel_text_at(title, R, PANEL_PAD_Y, 0);
             const char* tag = tja ? "[TJA]" : "xDrive";
             panel_text_at(tag, L, PANEL_PAD_Y, 2);

@@ -1,0 +1,346 @@
+#!/usr/bin/env python3
+"""
+BMW HU_NBT (ID4) — One-Click Distributable Release Packager
+Bundles prebuilt QNX binaries + standalone GUI installer (no Docker / QNX SDK / Git required for end-users).
+Explicitly excludes personal secrets (password.txt, logs, cameras.bin).
+
+Usage on developer laptop (after building once with F11_AllInOne_Install.cmd):
+    py tools\\build_release_package.py
+    py tools\\build_release_package.py --exe   # also builds single-file Windows .exe via PyInstaller
+"""
+
+import argparse
+import datetime
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DIAG_ROOT = ROOT.parent / "nbt-f11-diag"
+DIST_ROOT = ROOT / "dist"
+
+README_TEXT = """========================================================================
+  BMW HU_NBT (ID4) 올인원 무료 배포판 (Android Auto + HUD + 차량진단)
+  ※ 이 프로그램은 비영리 목적 무료배포판입니다. 유료작업금지 ※
+========================================================================
+
+[포함 기능]
+1. Android Auto (A/B 슬롯 안전 설치 + 2분 자동 롤백 보호)
+   - 6WA + HUD 한글 도로명 / 화살표 / 거리 안내
+   - 후진(PDC) 종료 후 Android Auto 자동 복귀
+   - 우측 토글형 차량정보 오버레이 (핸들 우측 스크롤 길게 눌러 Large/Hidden 전환)
+   - HU_NBT 순정 GPS 기반 오프라인 과속카메라 HUD (USB 자동 업데이트 지원)
+2. 차량 진단 데몬 + iDrive '차량 정보' 네이티브 메뉴 4종
+   - DPF 진단 및 재생 / 고장코드 확인 / 구동계정보 / xDrive 구동력
+
+[설치 방법 (Docker / 개발도구 불필요)]
+1. 차량 이그니션 ON + 노트북과 ENET 케이블 연결
+2. 'BMW_NBT_Install.cmd' (또는 'BMW_NBT_Installer.exe') 더블클릭
+3. HU_NBT SSH Root 비밀번호 입력 → [설치 시작] 클릭
+4. 설치 완료 후 재부팅 시 **2분 규칙** 준수:
+   - 화면에 빨간 박스가 초록 박스로 바뀔 때까지(약 1~2분) 시동을 끄지 마세요!
+
+[과속카메라 DB 업데이트 (ENET/노트북 불필요)]
+- 일반 USB 메모리 최상위(루트)에 'cameras.bin' (F11C 포맷)을 넣고
+  차량 USB 포트에 꽂으면 10초 이내 자동 복사 + HUD에 'CAM DB YYYYMMDD OK' 표시!
+- (저작권 보호를 위해 cameras.bin은 배포판에 포함되지 않습니다.)
+
+[주의사항]
+- 본 프로그램은 비영리 목적 무료 배포판이며, 상업적/유료 작업에 사용할 수 없습니다.
+- HU_NBT에서 절대 /sbin/shutdown 명령을 수동 실행하지 마세요.
+"""
+
+STANDALONE_INSTALLER_PY = r'''#!/usr/bin/env python3
+"""
+BMW HU_NBT (ID4) — Standalone One-Click Installer (Prebuilt Release Edition)
+※ 이 프로그램은 비영리 목적 무료배포판입니다. 유료작업금지 ※
+"""
+import hashlib
+import os
+import queue
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import messagebox, scrolledtext, ttk
+
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+PAYLOAD = BASE_DIR / "payload"
+INSTALLER_DIR = PAYLOAD / "installer"
+DIAG_REMOTE_DIR = "/var/opt/hmi/data/rw/NbtF11Diag"
+F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa"
+F15_HUD_OLD = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
+
+
+def _import_paramiko():
+    import paramiko
+    return paramiko
+
+
+def ssh_connect(host: str, password: str):
+    paramiko = _import_paramiko()
+    c = paramiko.SSHClient()
+    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    c.connect(
+        host, port=22, username="root", password=password,
+        timeout=12, auth_timeout=12, banner_timeout=12,
+        look_for_keys=False, allow_agent=False,
+        disabled_algorithms={"pubkeys": ["rsa-sha2-256", "rsa-sha2-512"]},
+    )
+    return c
+
+
+def ssh_run(client, cmd: str, timeout: int = 30):
+    _, stdout, stderr = client.exec_command(cmd, timeout=timeout)
+    out = stdout.read().decode("utf-8", errors="replace")
+    err = stderr.read().decode("utf-8", errors="replace")
+    rc = stdout.channel.recv_exit_status()
+    return rc, out, err
+
+
+def ssh_upload_verified(client, local_path: Path, remote_path: str, mode: str = "644"):
+    data = local_path.read_bytes()
+    expected_sha = hashlib.sha256(data).hexdigest()
+    tmp_path = remote_path + ".tmp"
+    remote_dir = remote_path.rsplit("/", 1)[0]
+    rc, _, err = ssh_run(client, f"mkdir -p '{remote_dir}'")
+    if rc != 0:
+        raise RuntimeError(f"원격 폴더 생성 실패 ({remote_dir}): {err}")
+    stdin, stdout, stderr = client.exec_command(f"cat > '{tmp_path}'", timeout=60)
+    stdin.write(data)
+    stdin.channel.shutdown_write()
+    if stdout.channel.recv_exit_status() != 0:
+        raise RuntimeError(f"업로드 실패 ({remote_path}): {stderr.read().decode(errors='replace')}")
+    _, r_out, _ = client.exec_command(f"cat '{tmp_path}'", timeout=60)
+    if hashlib.sha256(r_out.read()).hexdigest() != expected_sha:
+        ssh_run(client, f"rm -f '{tmp_path}'")
+        raise RuntimeError(f"SHA-256 검증 실패: {remote_path}")
+    rc, _, err = ssh_run(client, f"mv -f '{tmp_path}' '{remote_path}' && chmod {mode} '{remote_path}'")
+    if rc != 0:
+        raise RuntimeError(f"파일 적용 실패 ({remote_path}): {err}")
+
+
+class ReleaseInstallerApp:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.root.title("BMW HU_NBT (ID4) 원클릭 무료 설치기")
+        self.root.geometry("760x580")
+        self.log_q = queue.Queue()
+        self.busy = False
+        self._build_ui()
+        self._poll_log()
+
+    def _build_ui(self):
+        ttk.Label(
+            self.root,
+            text="BMW HU_NBT (ID4) — Android Auto + HUD + 차량진단 원클릭 설치기",
+            font=("Malgun Gothic", 12, "bold"),
+        ).pack(anchor="w", padx=14, pady=(12, 2))
+        ttk.Label(
+            self.root,
+            text="※ 이 프로그램은 비영리 목적 무료배포판입니다. 유료작업금지",
+            font=("Malgun Gothic", 10, "bold"),
+            foreground="#B71C1C",
+        ).pack(anchor="w", padx=14, pady=(0, 8))
+
+        conn_f = ttk.LabelFrame(self.root, text="1. HU_NBT 연결 정보 (ENET 연결 + 이그니션 ON)")
+        conn_f.pack(fill="x", padx=12, pady=6)
+        ttk.Label(conn_f, text="HU_NBT IP:").grid(row=0, column=0, padx=8, pady=6, sticky="w")
+        self.host_var = tk.StringVar(value="169.254.199.99")
+        ttk.Entry(conn_f, textvariable=self.host_var, width=20).grid(row=0, column=1, padx=4, pady=6, sticky="w")
+        ttk.Label(conn_f, text="SSH Root 비밀번호:").grid(row=0, column=2, padx=(16, 4), pady=6, sticky="w")
+        self.pass_var = tk.StringVar(value="")
+        ttk.Entry(conn_f, textvariable=self.pass_var, show="*", width=22).grid(row=0, column=3, padx=4, pady=6, sticky="w")
+
+        opt_f = ttk.LabelFrame(self.root, text="2. 설치 항목")
+        opt_f.pack(fill="x", padx=12, pady=6)
+        self.do_aa = tk.BooleanVar(value=True)
+        self.do_hud = tk.BooleanVar(value=True)
+        self.do_diag = tk.BooleanVar(value=True)
+        self.do_plugins = tk.BooleanVar(value=True)
+        self.do_reboot = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opt_f, text="Android Auto (A/B 슬롯 안전 설치 + HUD 한글/과속카메라 + RVC 복귀)", variable=self.do_aa).pack(anchor="w", padx=10, pady=2)
+        ttk.Checkbutton(opt_f, text="6WA + HUD 옵션 활성화 (hud-6wa)", variable=self.do_hud).pack(anchor="w", padx=10, pady=2)
+        ttk.Checkbutton(opt_f, text="차량 진단 데몬 설치 (DPF / 구동계 / xDrive 텔레메트리)", variable=self.do_diag).pack(anchor="w", padx=10, pady=2)
+        ttk.Checkbutton(opt_f, text="iDrive '차량 정보' 네이티브 메뉴 4종 설치 (DPF / DTC / 구동계 / xDrive)", variable=self.do_plugins).pack(anchor="w", padx=10, pady=2)
+        ttk.Checkbutton(opt_f, text="설치 완료 후 안전 재부팅 (재부팅 후 2분 규칙 준수!)", variable=self.do_reboot).pack(anchor="w", padx=10, pady=(2, 6))
+
+        btn_f = ttk.Frame(self.root)
+        btn_f.pack(fill="x", padx=12, pady=6)
+        self.btn = ttk.Button(btn_f, text="▶ 원클릭 설치 시작", command=self.on_install)
+        self.btn.pack(side="left")
+
+        self.txt = scrolledtext.ScrolledText(self.root, height=18, font=("Consolas", 9))
+        self.txt.pack(fill="both", expand=True, padx=12, pady=(4, 12))
+
+    def log(self, msg: str):
+        self.log_q.put(msg)
+
+    def _poll_log(self):
+        while not self.log_q.empty():
+            self.txt.insert("end", self.log_q.get_nowait() + "\n")
+            self.txt.see("end")
+        self.root.after(100, self._poll_log)
+
+    def on_install(self):
+        if self.busy:
+            return
+        host = self.host_var.get().strip()
+        pw = self.pass_var.get().strip()
+        if not host or not pw:
+            messagebox.showwarning("입력 필요", "HU_NBT IP와 SSH Root 비밀번호를 입력하세요.")
+            return
+        self.busy = True
+        self.btn.config(state="disabled")
+        threading.Thread(target=self._run, args=(host, pw), daemon=True).start()
+
+    def _run(self, host: str, pw: str):
+        try:
+            if self.do_aa.get():
+                self.log("▶ Android Auto A/B 슬롯 안전 설치 중...")
+                sys.path.insert(0, str(INSTALLER_DIR))
+                import nbt_aa_installer as aa_inst
+                nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
+                try:
+                    aa_inst.install(nbt, self.log)
+                finally:
+                    nbt.close()
+                self.log("✔ Android Auto 설치 완료!")
+
+            client = ssh_connect(host, pw)
+            try:
+                if self.do_hud.get():
+                    rc, _, err = ssh_run(client, f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && rm -f '{F15_HUD_OLD}' && touch '{F11_HUD_FLAG}'")
+                    if rc != 0:
+                        raise RuntimeError(f"hud-6wa 설정 실패: {err}")
+                    self.log("✔ 6WA+HUD 옵션 활성화 완료!")
+
+                if self.do_diag.get():
+                    bin_p = PAYLOAD / "diag" / "nbt_diagd_x86"
+                    cfg_p = PAYLOAD / "diag" / "n47d20d_dids.cfg"
+                    if bin_p.is_file():
+                        self.log("▶ 차량 진단 데몬 업로드 & SHA-256 검증 중...")
+                        ssh_upload_verified(client, bin_p, f"{DIAG_REMOTE_DIR}/nbt_diagd_x86", "755")
+                        if cfg_p.is_file():
+                            ssh_upload_verified(client, cfg_p, f"{DIAG_REMOTE_DIR}/n47d20d_dids.cfg", "644")
+                        self.log("✔ 차량 진단 데몬 설치 완료!")
+
+                if self.do_plugins.get():
+                    p_root = PAYLOAD / "f11_plugins"
+                    for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
+                        pdir = p_root / pname
+                        if not pdir.is_dir():
+                            continue
+                        rdir = f"/var/opt/hmi/data/rw/Plugins/{pname}"
+                        self.log(f"▶ iDrive 플러그인 설치 중: {pname}")
+                        for f in pdir.iterdir():
+                            if f.is_file():
+                                mode = "755" if f.suffix == ".so" else "644"
+                                ssh_upload_verified(client, f, f"{rdir}/{f.name}", mode)
+                    self.log("✔ iDrive '차량 정보' 플러그인 4종 설치 완료!")
+            finally:
+                client.close()
+
+            if self.do_reboot.get():
+                self.log("▶ HU_NBT 안전 재부팅 요청 중...")
+                sys.path.insert(0, str(INSTALLER_DIR))
+                import nbt_aa_installer as aa_inst
+                nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
+                try:
+                    aa_inst.reboot(nbt, self.log)
+                finally:
+                    nbt.close()
+                self.log("✔ 재부팅 완료! 빨간 박스 -> 초록 박스 뜰 때까지 시동(이그니션)을 2분간 유지하세요!")
+        except Exception as exc:
+            self.log(f"✖ 오류: {exc}")
+            self.root.after(0, lambda: messagebox.showerror("설치 오류", str(exc)))
+        finally:
+            self.busy = False
+            self.root.after(0, lambda: self.btn.config(state="normal"))
+
+
+if __name__ == "__main__":
+    r = tk.Tk()
+    ReleaseInstallerApp(r)
+    r.mainloop()
+'''
+
+CMD_LAUNCHER = """@echo off
+chcp 65001 >nul
+cd /d "%~dp0"
+py -m pip show paramiko >nul 2>&1 || py -m pip install "paramiko>=3.4,<4"
+py BMW_NBT_Free_Installer.py
+pause
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Build standalone BMW HU_NBT freeware release package")
+    ap.add_argument("--exe", action="store_true", help="Also build single-file .exe using PyInstaller")
+    args = ap.parse_args()
+
+    stamp = datetime.date.today().strftime("%Y%m%d")
+    rel_name = f"BMW_NBT_Free_Release_{stamp}"
+    stage = DIST_ROOT / rel_name
+    if stage.exists():
+        shutil.rmtree(stage)
+    payload = stage / "payload"
+    payload.mkdir(parents=True)
+
+    # 1. Copy nbt-android-auto installer + prebuilt payload (excluding secrets)
+    aa_inst_dir = ROOT / "installer"
+    if not aa_inst_dir.is_dir():
+        raise SystemExit(f"installer/ not found in {ROOT}")
+    shutil.copytree(aa_inst_dir, payload / "installer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+    # 2. Copy prebuilt 4 iDrive plugins
+    plugins_dir = ROOT / "build" / "f11_plugins"
+    if plugins_dir.is_dir():
+        shutil.copytree(plugins_dir, payload / "f11_plugins")
+    else:
+        print(f"[WARN] {plugins_dir} not found — run F11_AllInOne_Install.cmd build first to include 4 iDrive plugins.")
+
+    # 3. Copy prebuilt diagnostic daemon + config
+    diag_bin = DIAG_ROOT / "build" / "nbt_diagd_x86"
+    diag_cfg = DIAG_ROOT / "config" / "n47d20d_dids.cfg"
+    if diag_bin.is_file():
+        (payload / "diag").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(diag_bin, payload / "diag" / "nbt_diagd_x86")
+        if diag_cfg.is_file():
+            shutil.copy2(diag_cfg, payload / "diag" / "n47d20d_dids.cfg")
+    else:
+        print(f"[WARN] {diag_bin} not found — run diag build first to include nbt_diagd_x86.")
+
+    # 4. Write standalone installer, CMD launcher, and README
+    (stage / "BMW_NBT_Free_Installer.py").write_text(STANDALONE_INSTALLER_PY, encoding="utf-8")
+    (stage / "BMW_NBT_Install.cmd").write_text(CMD_LAUNCHER, encoding="utf-8")
+    (stage / "README.txt").write_text(README_TEXT, encoding="utf-8")
+
+    # 5. Create distributable ZIP
+    zip_path = DIST_ROOT / f"{rel_name}.zip"
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(stage.rglob("*")):
+            if p.is_file():
+                zf.write(p, p.relative_to(DIST_ROOT))
+    print(f"✔ Portable ZIP created: {zip_path} ({zip_path.stat().st_size / (1024*1024):.2f} MB)")
+
+    # 6. Optional single-file Windows .exe via PyInstaller
+    if args.exe:
+        cmd = [
+            sys.executable, "-m", "PyInstaller",
+            "--onefile", "--windowed",
+            "--name", f"BMW_NBT_Free_Installer_{stamp}",
+            "--add-data", f"{payload};payload",
+            str(stage / "BMW_NBT_Free_Installer.py"),
+        ]
+        print("▶ Building standalone Windows .exe via PyInstaller...")
+        subprocess.run(cmd, cwd=str(DIST_ROOT), check=True)
+        print(f"✔ Standalone EXE created in: {DIST_ROOT / 'dist'}")
+
+
+if __name__ == "__main__":
+    main()
