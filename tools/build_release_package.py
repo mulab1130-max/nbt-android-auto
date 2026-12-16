@@ -279,11 +279,15 @@ pause
 def main():
     ap = argparse.ArgumentParser(description="Build standalone BMW HU_NBT freeware release package")
     ap.add_argument("--exe", action="store_true", help="Also build single-file .exe using PyInstaller")
+    ap.add_argument("--out", type=str, default=str(DIST_ROOT), help="Output directory path (e.g. C:\\Users\\me\\Desktop\\release)")
     args = ap.parse_args()
+
+    out_root = Path(args.out).expanduser().resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
 
     stamp = datetime.date.today().strftime("%Y%m%d")
     rel_name = f"BMW_NBT_Free_Release_{stamp}"
-    stage = DIST_ROOT / rel_name
+    stage = out_root / rel_name
     if stage.exists():
         shutil.rmtree(stage)
     payload = stage / "payload"
@@ -319,13 +323,13 @@ def main():
     (stage / "README.txt").write_text(README_TEXT, encoding="utf-8")
 
     # 5. Create distributable ZIP
-    zip_path = DIST_ROOT / f"{rel_name}.zip"
+    zip_path = out_root / f"{rel_name}.zip"
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(stage.rglob("*")):
             if p.is_file():
-                zf.write(p, p.relative_to(DIST_ROOT))
+                zf.write(p, p.relative_to(out_root))
     print(f"✔ Portable ZIP created: {zip_path} ({zip_path.stat().st_size / (1024*1024):.2f} MB)")
 
     # 6. Optional single-file Windows .exe via PyInstaller
@@ -333,13 +337,14 @@ def main():
         cmd = [
             sys.executable, "-m", "PyInstaller",
             "--onefile", "--windowed",
+            "--distpath", str(out_root),
             "--name", f"BMW_NBT_Free_Installer_{stamp}",
             "--add-data", f"{payload};payload",
             str(stage / "BMW_NBT_Free_Installer.py"),
         ]
         print("▶ Building standalone Windows .exe via PyInstaller...")
-        subprocess.run(cmd, cwd=str(DIST_ROOT), check=True)
-        print(f"✔ Standalone EXE created in: {DIST_ROOT / 'dist'}")
+        subprocess.run(cmd, cwd=str(out_root), check=True)
+        print(f"✔ Standalone EXE created: {out_root / f'BMW_NBT_Free_Installer_{stamp}.exe'}")
 
 
 if __name__ == "__main__":
