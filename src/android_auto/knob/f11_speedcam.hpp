@@ -128,8 +128,9 @@ public:
           secEndLat_(0.0), secEndLon_(0.0), secTotalM_(0.0),
           secMinRemM_(999999.0), secLimitKmh_(0), secHasEnd_(false),
           secStartLatE6_(0), secStartLonE6_(0),
-          lastGpsLogMs_(0), lastMissLogMs_(0),
-          lastHitLatE6_(0), lastHitLonE6_(0), lastHitType_(0) {
+          lastGpsLogMs_(0), lastMissLogMs_(0), lastStatLogMs_(0),
+          lastHitLatE6_(0), lastHitLonE6_(0), lastHitType_(0),
+          readCount_(0), posCount_(0), velCount_(0) {
         pthread_mutex_init(&gpsMx_, 0);
     }
 
@@ -444,6 +445,14 @@ public:
         const long long secStartMs = secStartMs_;
         pthread_mutex_unlock(&gpsMx_);
 
+        if (lastStatLogMs_ == 0 || nowMs - lastStatLogMs_ >= 10000) {
+            lastStatLogMs_ = nowMs;
+            printf("[speedcam] STAT: fix=%d age=%lldms spd=%.0f hdgOk=%d hdg=%.0f lat=%.5f lon=%.5f fixT=%u r=%u p=%u v=%u\n",
+                   (int)fix, fix ? (nowMs - gMs) : -1LL, curSpd, (int)haveHdg, carHdg,
+                   curLat, curLon, (unsigned)ubxFixType_, (unsigned)readCount_,
+                   (unsigned)posCount_, (unsigned)velCount_);
+        }
+
         if (!fix) return best;
         if (nowMs - gMs > 15000) return best;
         // Korea sanity bounds (avoids 0,0 before GPS lock)
@@ -630,6 +639,7 @@ private:
         if (cls == 0x01 && mid == 0x03 && len >= 16) {          // UBX-NAV-STATUS
             ubxFixType_ = pay[4];
         } else if (cls == 0x01 && mid == 0x12 && len >= 36) {   // UBX-NAV-VELNED
+            ++velCount_;
             const uint32_t gSpdCmS = rdU32(pay + 20);
             const int32_t hdgE5 = rdI32(pay + 24);
             ubxSpeedKmh_ = (double)gSpdCmS * 0.036;
@@ -640,6 +650,7 @@ private:
                 ubxHasHeading_ = true;
             }
         } else if (cls == 0x01 && mid == 0x02 && len >= 28) {   // UBX-NAV-POSLLH
+            ++posCount_;
             const double lon = (double)rdI32(pay + 4) * 1e-7;
             const double lat = (double)rdI32(pay + 8) * 1e-7;
             const uint32_t hAccMm = rdU32(pay + 20);
@@ -691,6 +702,7 @@ private:
             while (!gpsStop_) {
                 const ssize_t n = read(fd, tmp, sizeof(tmp));
                 if (n > 0) {
+                    ++readCount_;
                     if (!loggedRead_) {
                         printf("[speedcam] native GPS first read: %d bytes (%02X %02X %02X %02X %02X %02X %02X %02X)\n",
                                (int)n,
@@ -871,8 +883,12 @@ private:
     int32_t secStartLatE6_, secStartLonE6_;
     long long lastGpsLogMs_;
     long long lastMissLogMs_;
+    long long lastStatLogMs_;
     int32_t lastHitLatE6_, lastHitLonE6_;
     uint8_t lastHitType_;
+    volatile uint32_t readCount_;
+    volatile uint32_t posCount_;
+    volatile uint32_t velCount_;
 };
 
 }  // namespace f11cam

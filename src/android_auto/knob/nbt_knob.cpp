@@ -3705,7 +3705,7 @@ void step(nbt::most::Client& most) {
             return;
         }
     }
-    if (g_cur.kind != kMedia && hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
+    if ((g_cur.kind != kMedia || now < g_cur.until - (kMediaMs - 1000)) && hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
     if (g_cur.againAt && now >= g_cur.againAt) { g_cur.againAt = 0; show(most, "again, after the HMI's own"); return; }
     if (g_cur.lateAt && now >= g_cur.lateAt) { g_cur.lateAt = 0; show(most, "again, after the HMI's close"); }
 }
