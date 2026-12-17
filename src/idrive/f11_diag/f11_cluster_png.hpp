@@ -781,13 +781,15 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     cv.drawRect(cx - 102, cy - 122, 204, 244, C_BORDER);
     cv.drawRect(cx - 101, cy - 121, 202, 242, C_CARD_TOP);
 
-    uint8_t frontCol = frontNm > 15.0f ? C_BLUE : C_BLUE_DIM;
-    uint8_t rearCol  = rearNm  > 45.0f ? C_AMBER : C_AMBER_DIM;
-    uint8_t rearTip  = rearNm  > 120.0f ? (uint8_t)C_AMBER_HI : rearCol;
+    const bool frontOn = frontNm > 15.0f;
+    const bool rearOn  = rearNm  > 15.0f;
+    uint8_t frontCol = frontOn ? C_BLUE : C_BLUE_DIM;
+    uint8_t rearCol  = rearOn  ? C_AMBER : C_AMBER_DIM;
+    uint8_t rearTip  = rearNm  > 60.0f ? (uint8_t)C_AMBER_HI : rearCol;
 
     // Thick center driveshaft (transfer case -> rear diff)
     cv.fillRect(cx - 6, cy - 26, 12, (ry - (cy - 26)), rearCol);
-    if (rearNm > 80.0f) cv.fillRect(cx - 3, cy - 26, 6, (ry - (cy - 26)), rearTip);
+    if (rearNm > 60.0f) cv.fillRect(cx - 3, cy - 26, 6, (ry - (cy - 26)), rearTip);
 
     // Front propeller shaft
     cv.fillRect(cx - 4, fy, 8, (cy - 20) - fy, frontCol);
@@ -798,7 +800,7 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
 
     // Thick rear axle bar
     cv.fillRect(cx - 84, ry - 6, 168, 12, rearCol);
-    if (rearNm > 120.0f) cv.fillRect(cx - 84, ry - 2, 168, 4, C_AMBER_HI);
+    if (rearNm > 60.0f) cv.fillRect(cx - 84, ry - 2, 168, 4, C_AMBER_HI);
 
     // Engine block (front center)
     cv.fillRect(cx - 26, fy - 26, 52, 42, C_CARD_TOP);
@@ -807,8 +809,8 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
 
     // Transfer case (center)
     cv.fillRect(cx - 24, cy - 22, 48, 44, C_CARD_TOP);
-    cv.drawRect(cx - 24, cy - 22, 48, 44, frontNm > 15.0f ? C_BLUE : C_AMBER);
-    cv.drawRect(cx - 23, cy - 21, 46, 42, frontNm > 15.0f ? C_BLUE : C_AMBER);
+    cv.drawRect(cx - 24, cy - 22, 48, 44, frontOn ? C_BLUE : (rearOn ? C_AMBER : C_BORDER));
+    cv.drawRect(cx - 23, cy - 21, 46, 42, frontOn ? C_BLUE : (rearOn ? C_AMBER : C_BORDER));
     cv.drawTextCenter(cx, cy - 7, "VTG", 2, C_VALUE);
 
     // Rear differential
@@ -822,8 +824,7 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
         bool isFront = (i < 2);
         float wf = isFront ? fFrac : rFrac;
         uint8_t wc = isFront ? frontCol : rearCol;
-        uint8_t wFill = isFront ? (frontNm > 15.0f ? C_BLUE : C_BLUE_DIM)
-                                : (rearNm > 45.0f ? C_AMBER : C_AMBER_DIM);
+        uint8_t wFill = isFront ? frontCol : rearCol;
         int x0 = wx[i] - 21, y0 = wy[i] - 38;
         cv.fillRect(x0, y0, 42, 76, C_CARD);
         cv.drawRect(x0, y0, 42, 76, wc);
@@ -836,8 +837,8 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
         }
     }
 
-    cv.drawTextCenter(cx, ly + 10, "FRONT", 2, frontNm > 15.0f ? C_BLUE : C_LABEL);
-    cv.drawTextCenter(cx, ly + lh - 22, "REAR", 2, rearNm > 45.0f ? C_AMBER_HI : C_LABEL);
+    cv.drawTextCenter(cx, ly + 10, "FRONT", 2, frontOn ? C_BLUE : C_LABEL);
+    cv.drawTextCenter(cx, ly + lh - 22, "REAR", 2, rearOn ? C_AMBER_HI : C_LABEL);
 
     // Right panel: Large Sport Arc Gauge (TORQUE) + FRONT/REAR bars + SPLIT ratio bar
     const int rx = 352, rw = W - rx - 8; // 308 px
