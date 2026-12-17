@@ -41,11 +41,14 @@ struct CameraHit {
     bool active;
     int dist_m;
     uint8_t speed_kmh;
-    uint8_t cam_type;
+    uint8_t cam_type;    // 1..5 spot camera, 6 = active section-average zone
     uint16_t heading;
     int32_t lat_e6;
     int32_t lon_e6;
-    CameraHit() : active(false), dist_m(0), speed_kmh(0), cam_type(0), heading(0), lat_e6(0), lon_e6(0) {}
+    int avg_kmh;         // >0 when inside section enforcement zone
+    bool over_limit;     // true when avg_kmh > speed_kmh
+    CameraHit() : active(false), dist_m(0), speed_kmh(0), cam_type(0), heading(0),
+                  lat_e6(0), lon_e6(0), avg_kmh(0), over_limit(false) {}
 };
 
 struct LatLess {
@@ -65,6 +68,15 @@ inline int32_t rdI32(const uint8_t* p) {
 inline double angleDiff(double a, double b) {
     double d = fmod(a - b + 540.0, 360.0) - 180.0;
     return d < 0.0 ? -d : d;
+}
+
+inline void geoDistBrg(double lat1, double lon1, double lat2, double lon2, double& distM, double& brgDeg) {
+    const double dy = (lat2 - lat1) * 111320.0;
+    const double dx = (lon2 - lon1) * 111320.0 * cos(lat1 * 0.017453292519943295);
+    distM = sqrt(dx * dx + dy * dy);
+    double b = atan2(dx, dy) * 57.29577951308232;
+    if (b < 0.0) b += 360.0;
+    brgDeg = b;
 }
 
 inline bool parseJsonNumber(const char* s, const char* key, double& out) {
@@ -108,7 +120,14 @@ public:
           speedKmh_(0.0), loggedGps_(false), loggedRead_(false),
           gpsDevPath_("/dev/nav/gps"), gpsThreadStarted_(false), gpsStop_(0),
           ubxLen_(0), ubxFixType_(3), ubxHasHeading_(false),
-          ubxHeading_(0.0), ubxSpeedKmh_(0.0) {
+          ubxHeading_(0.0), ubxSpeedKmh_(0.0),
+          armedStart_(false), armedLat_(0.0), armedLon_(0.0), armedHdg_(0.0),
+          armedSpd_(0), armedDistM_(9999.0), armedMs_(0),
+          secActive_(false), secStartMs_(0), secLastMs_(0),
+          secLastLat_(0.0), secLastLon_(0.0), secDistM_(0.0),
+          secEndLat_(0.0), secEndLon_(0.0), secTotalM_(0.0),
+          secMinRemM_(999999.0), secLimitKmh_(0), secHasEnd_(false),
+          secStartLatE6_(0), secStartLonE6_(0) {
         pthread_mutex_init(&gpsMx_, 0);
     }
 
@@ -179,6 +198,10 @@ public:
             std::sort(tmp.begin(), tmp.end(), RecLatCmp());
         }
         recs_.swap(tmp);
+        sectionEnds_.clear();
+        for (size_t i = 0; i < recs_.size(); ++i) {
+            if (recs_[i].cam_type == 4) sectionEnds_.push_back(i);
+        }
         dbDate_ = dt;
         printf("[speedcam] loaded %u cameras (date %u) from %s\n",
                (unsigned)recs_.size(), (unsigned)dbDate_, dbPath_.c_str());
@@ -288,6 +311,19 @@ public:
         lon_ = lonDeg;
         hasFix_ = true;
         gpsMs_ = nowMs;
+        if (secActive_) {
+            const double dtS = (double)(nowMs - secLastMs_) / 1000.0;
+            if (dtS > 0.05) {
+                double stepM = 0.0, dummyBrg = 0.0;
+                geoDistBrg(secLastLat_, secLastLon_, latDeg, lonDeg, stepM, dummyBrg);
+                if (stepM >= 2.0 && (stepM / dtS) <= 65.0) {
+                    secDistM_ += stepM;
+                    secLastLat_ = latDeg;
+                    secLastLon_ = lonDeg;
+                    secLastMs_ = nowMs;
+                }
+            }
+        }
         pthread_mutex_unlock(&gpsMx_);
     }
 
@@ -387,8 +423,9 @@ public:
         if (gotPos) setFix(latV, lonV, hdgV, gotHdg, spdV, nowMs);
     }
 
-    // Query nearest matching speed camera ahead within dynamic alert range.
-    CameraHit query(long long nowMs, bool includeMobileC) const {
+    // Query nearest matching speed camera ahead within dynamic alert range,
+    // and track section-average speed enforcement zones (type 3 start -> type 4 end).
+    CameraHit query(long long nowMs, bool includeMobileC) {
         CameraHit best;
         if (recs_.empty()) return best;
 
@@ -400,6 +437,9 @@ public:
         const bool haveHdg = hasGpsHeading_ || hasCdsHeading_;
         const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
         const double curSpd = speedKmh_;
+        const bool inSec = secActive_;
+        const double secDist = secDistM_;
+        const long long secStartMs = secStartMs_;
         pthread_mutex_unlock(&gpsMx_);
 
         if (!fix) return best;
@@ -449,17 +489,94 @@ public:
                 best.lon_e6 = it->lon_e6;
             }
         }
+
+        // Update section-average state machine
+        updateSection(nowMs, curLat, curLon, curSpd, best, inSec, secDist, secStartMs);
+
+        // Compute live average speed if inside a section
+        if (secActive_) {
+            const double elapsedS = (double)(nowMs - secStartMs_) / 1000.0;
+            const int avgKmh = (elapsedS >= 3.0) ? (int)((secDist / elapsedS) * 3.6 + 0.5) : (int)(curSpd + 0.5);
+            const bool over = (secLimitKmh_ > 0 && avgKmh > (int)secLimitKmh_);
+            if (best.active) {
+                // Attach live average when approaching the section exit camera
+                if (best.cam_type == 4) {
+                    best.avg_kmh = avgKmh;
+                    best.over_limit = over;
+                }
+            } else {
+                best.active = true;
+                best.cam_type = 6;
+                best.speed_kmh = secLimitKmh_;
+                best.avg_kmh = avgKmh;
+                best.over_limit = over;
+                if (secHasEnd_) {
+                    double remM = 0.0, dummyB = 0.0;
+                    geoDistBrg(curLat, curLon, secEndLat_, secEndLon_, remM, dummyB);
+                    best.dist_m = (remM >= 1000.0)
+                        ? (((int)((remM + 50.0) / 100.0)) * 100)
+                        : (((int)((remM + 5.0) / 10.0)) * 10);
+                    if (best.dist_m < 10) best.dist_m = 10;
+                } else {
+                    best.dist_m = 0;
+                }
+            }
+        }
         return best;
     }
 
+    static void formatDist(int distM, std::string& distOut, std::string& unitOut) {
+        char buf[16];
+        if (distM >= 1000) {
+            snprintf(buf, sizeof(buf), "%.1f", (double)distM / 1000.0);
+            distOut = buf;
+            unitOut = "km";
+        } else if (distM > 0) {
+            snprintf(buf, sizeof(buf), "%d", distM);
+            distOut = buf;
+            unitOut = "m";
+        } else {
+            distOut = "--";
+            unitOut = "";
+        }
+    }
+
     static std::string formatHudTopLine(const CameraHit& h, bool withDist) {
+        char buf[64];
+        const char* warn = h.over_limit ? "!" : " ";
+        if (h.cam_type == 6) {
+            // Active section-average cruising
+            if (withDist) {
+                if (h.dist_m >= 1000) {
+                    snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89%d %.1fkm",
+                             (unsigned)h.speed_kmh, warn, h.avg_kmh, (double)h.dist_m / 1000.0);
+                } else {
+                    snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89%d %dm",
+                             (unsigned)h.speed_kmh, warn, h.avg_kmh, h.dist_m);
+                }
+            } else {
+                snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89\xEA\xB7\xA0 %dkm/h",
+                         (unsigned)h.speed_kmh, warn, h.avg_kmh);
+            }
+            return std::string(buf);
+        }
+        if (h.cam_type == 4 && h.avg_kmh > 0) {
+            // Approaching section exit gate while tracking average
+            if (withDist) {
+                snprintf(buf, sizeof(buf), "[%u]%s\xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d %dm",
+                         (unsigned)h.speed_kmh, warn, h.avg_kmh, h.dist_m);
+            } else {
+                snprintf(buf, sizeof(buf), "[%u]%s\xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d",
+                         (unsigned)h.speed_kmh, warn, h.avg_kmh);
+            }
+            return std::string(buf);
+        }
         const char* kind = "\xEB\x8B\xA8\xEC\x86\x8D"; // 단속
         if (h.cam_type == 1) kind = "\xEA\xB3\xA0\xEC\xA0\x95\xEC\x8B\x9D";       // 고정식
         else if (h.cam_type == 2) kind = "\xEC\x8B\xA0\xED\x98\xB8\xEA\xB3\xBC\xEC\x86\x8D"; // 신호과속
         else if (h.cam_type == 3) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\x8B\x9C\xEC\x9E\x91"; // 구간시작
         else if (h.cam_type == 4) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\xA2\x85\xEB\xA3\x8C"; // 구간종료
         else if (h.cam_type == 5) kind = "\xEC\x9D\xB4\xEB\x8F\x99\xEC\x8B\x9D";             // 이동식
-        char buf[64];
         if (withDist) {
             if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s %dm", (unsigned)h.speed_kmh, kind, h.dist_m);
             else snprintf(buf, sizeof(buf), "%s %dm", kind, h.dist_m);
@@ -585,8 +702,135 @@ private:
     size_t ubxLen_;
     uint8_t ubxFixType_;
     bool ubxHasHeading_;
+    void enterSection(long long nowMs, double curLat, double curLon,
+                      int32_t startLatE6, int32_t startLonE6, double startHdg, uint8_t limitKmh) {
+        // Find nearest matching section-end camera (type 4) within 300m..25km ahead
+        const double sLat = startLatE6 * 1e-6;
+        const double sLon = startLonE6 * 1e-6;
+        bool found = false;
+        double bestD = 1e9;
+        double eLat = 0.0, eLon = 0.0;
+        for (size_t i = 0; i < sectionEnds_.size(); ++i) {
+            const CameraRec& e = recs_[sectionEnds_[i]];
+            if (limitKmh > 0 && e.speed_kmh > 0 && e.speed_kmh != limitKmh) continue;
+            double d = 0.0, brg = 0.0;
+            geoDistBrg(sLat, sLon, e.lat_e6 * 1e-6, e.lon_e6 * 1e-6, d, brg);
+            if (d < 300.0 || d > 25000.0) continue;
+            if (startHdg <= 359.0 && angleDiff(startHdg, brg) > 75.0) continue;
+            if (e.heading <= 359u && startHdg <= 359.0 && angleDiff(startHdg, (double)e.heading) > 85.0) continue;
+            if (d < bestD) {
+                bestD = d;
+                eLat = e.lat_e6 * 1e-6;
+                eLon = e.lon_e6 * 1e-6;
+                found = true;
+            }
+        }
+        pthread_mutex_lock(&gpsMx_);
+        secActive_ = true;
+        secStartMs_ = nowMs;
+        secLastMs_ = nowMs;
+        secLastLat_ = curLat;
+        secLastLon_ = curLon;
+        secDistM_ = 0.0;
+        secLimitKmh_ = limitKmh;
+        secHasEnd_ = found;
+        secEndLat_ = eLat;
+        secEndLon_ = eLon;
+        secTotalM_ = found ? bestD : 15000.0;
+        secMinRemM_ = secTotalM_;
+        secStartLatE6_ = startLatE6;
+        secStartLonE6_ = startLonE6;
+        pthread_mutex_unlock(&gpsMx_);
+        printf("[speedcam] SECTION ENTER: limit=%u km/h, end=%s (%.0fm)\n",
+               (unsigned)limitKmh, found ? "matched" : "timeout-only", secTotalM_);
+    }
+
+    void clearSection(const char* reason) {
+        if (!secActive_) return;
+        pthread_mutex_lock(&gpsMx_);
+        secActive_ = false;
+        secDistM_ = 0.0;
+        secHasEnd_ = false;
+        pthread_mutex_unlock(&gpsMx_);
+        printf("[speedcam] SECTION EXIT (%s)\n", reason);
+    }
+
+    void updateSection(long long nowMs, double curLat, double curLon, double curSpd,
+                       const CameraHit& spot, bool inSec, double secDist, long long secStartMs) {
+        // 1. Arm / trigger on approaching or passing a section-start camera (type 3)
+        if (spot.active && spot.cam_type == 3) {
+            const bool sameAsActive = inSec && spot.lat_e6 == secStartLatE6_ && spot.lon_e6 == secStartLonE6_;
+            if (!sameAsActive) {
+                armedStart_ = true;
+                armedLat_ = spot.lat_e6 * 1e-6;
+                armedLon_ = spot.lon_e6 * 1e-6;
+                armedHdg_ = (double)spot.heading;
+                armedSpd_ = spot.speed_kmh;
+                armedDistM_ = (double)spot.dist_m;
+                armedMs_ = nowMs;
+                if (spot.dist_m <= 65 && curSpd >= 10.0) {
+                    armedStart_ = false;
+                    enterSection(nowMs, curLat, curLon, spot.lat_e6, spot.lon_e6,
+                                 (double)spot.heading, spot.speed_kmh);
+                }
+            }
+        } else if (armedStart_) {
+            // If we were <=120m ahead of a section start and it just dropped behind us within 4s -> entered!
+            if (armedDistM_ <= 120.0 && (nowMs - armedMs_) <= 4000 && curSpd >= 10.0) {
+                const int32_t sLatE6 = (int32_t)floor(armedLat_ * 1e6 + 0.5);
+                const int32_t sLonE6 = (int32_t)floor(armedLon_ * 1e6 + 0.5);
+                armedStart_ = false;
+                enterSection(nowMs, curLat, curLon, sLatE6, sLonE6, armedHdg_, armedSpd_);
+            } else if ((nowMs - armedMs_) > 6000) {
+                armedStart_ = false;
+            }
+        }
+
+        // 2. Check exit conditions when active
+        if (secActive_) {
+            const double elapsedS = (double)(nowMs - secStartMs) / 1000.0;
+            if (elapsedS > 1800.0) { clearSection("30min timeout"); return; }
+            if (spot.active && spot.cam_type == 4 && spot.dist_m <= 65) {
+                clearSection("passed exit gate");
+                return;
+            }
+            if (secHasEnd_) {
+                double remM = 0.0, dummyB = 0.0;
+                geoDistBrg(curLat, curLon, secEndLat_, secEndLon_, remM, dummyB);
+                if (remM < secMinRemM_) secMinRemM_ = remM;
+                if (remM <= 65.0) { clearSection("reached exit"); return; }
+                if (secMinRemM_ <= 250.0 && remM > secMinRemM_ + 60.0) {
+                    clearSection("passed exit");
+                    return;
+                }
+                if (remM > secTotalM_ + 3000.0) { clearSection("off-route"); return; }
+            }
+            if (secDist > secTotalM_ * 1.45 + 1000.0) {
+                clearSection("distance exceeded");
+                return;
+            }
+        }
+    }
+
+    std::vector<size_t> sectionEnds_;
     double ubxHeading_;
     double ubxSpeedKmh_;
+    bool armedStart_;
+    double armedLat_, armedLon_, armedHdg_;
+    uint8_t armedSpd_;
+    double armedDistM_;
+    long long armedMs_;
+    bool secActive_;
+    long long secStartMs_;
+    long long secLastMs_;
+    double secLastLat_, secLastLon_;
+    double secDistM_;
+    double secEndLat_, secEndLon_;
+    double secTotalM_;
+    double secMinRemM_;
+    uint8_t secLimitKmh_;
+    bool secHasEnd_;
+    int32_t secStartLatE6_, secStartLonE6_;
 };
 
 }  // namespace f11cam

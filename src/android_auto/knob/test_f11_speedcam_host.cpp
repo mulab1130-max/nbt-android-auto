@@ -150,6 +150,39 @@ int main(int argc, char** argv) {
     printf("Test 7 (UBX /dev/nav/gps fragmented stream): OK -> %s\n",
            f11cam::SpeedCamEngine::formatHudTopLine(ubxHit, true).c_str());
 
+    // 8. Test real section-average speed zone (type 3 start -> mid-section + tunnel gap -> type 4 exit)
+    // Real pair from cameras.bin: start (33.260750, 126.517320, hdg=83, spd=50), end ~3379m along brg 83.9 deg
+    f11cam::SpeedCamEngine engSec;
+    engSec.setDbPath(argv[1]);
+    assert(engSec.loadDb());
+    const double sLat = 33.260750, sLon = 126.517320, sRad = 83.9 * 3.141592653589793 / 180.0;
+    const double sCos = cos(sLat * 3.141592653589793 / 180.0);
+    // 8a. Approach start gate (200m before) at 60 km/h
+    engSec.setFix(sLat - (220.0 * cos(sRad)) / 111320.0, sLon - (220.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 60.0, 10000);
+    engSec.setFix(sLat - (200.0 * cos(sRad)) / 111320.0, sLon - (200.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 60.0, 11200);
+    f11cam::CameraHit hApp = engSec.query(11200, false);
+    assert(hApp.active && hApp.cam_type == 3 && hApp.speed_kmh == 50);
+    // 8b. Cross start gate (40m before -> triggers enterSection at t=20000)
+    engSec.setFix(sLat - (40.0 * cos(sRad)) / 111320.0, sLon - (40.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 60.0, 20000);
+    engSec.query(20000, false);
+    // 8c. Drive 1500m in 100s (simulated tunnel/normal -> avg = 54 km/h > 50 km/h limit!)
+    engSec.setFix(sLat + (1460.0 * cos(sRad)) / 111320.0, sLon + (1460.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 54.0, 120000);
+    f11cam::CameraHit hMid = engSec.query(120000, false);
+    assert(hMid.active && hMid.cam_type == 6 && hMid.speed_kmh == 50);
+    assert(hMid.avg_kmh >= 52 && hMid.avg_kmh <= 56);
+    assert(hMid.over_limit);
+    assert(hMid.dist_m >= 1500 && hMid.dist_m <= 2200);
+    printf("Test 8 (section-avg mid, over limit): OK -> '%s' | AA: '%s'\n",
+           f11cam::SpeedCamEngine::formatHudTopLine(hMid, false).c_str(),
+           f11cam::SpeedCamEngine::formatHudTopLine(hMid, true).c_str());
+    // 8d. Reach exit gate (~3379m from start) and move 50m past it (3430m) -> must exit section cleanly
+    engSec.setFix(sLat + (3360.0 * cos(sRad)) / 111320.0, sLon + (3360.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 50.0, 250000);
+    engSec.query(250000, false);
+    engSec.setFix(sLat + (3430.0 * cos(sRad)) / 111320.0, sLon + (3430.0 * sin(sRad)) / (111320.0 * sCos), 83.0, true, 50.0, 255000);
+    f11cam::CameraHit hEnd = engSec.query(255000, false);
+    assert(!hEnd.active || hEnd.cam_type != 6);
+    printf("Test 8 (section-avg exit): OK (active=%d, type=%u)\n", (int)hEnd.active, (unsigned)hEnd.cam_type);
+
     printf("ALL SPEEDCAM TESTS PASSED!\n");
     return 0;
 }

@@ -1027,10 +1027,7 @@ int main(int argc, char** argv) {
                     dist = "TJA"; unit = "ON";
                 } else if (wantCamOnly) {
                     if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
-                    else {
-                        char dbuf[16]; snprintf(dbuf, sizeof(dbuf), "%d", cam.dist_m);
-                        dist = dbuf; unit = "m";
-                    }
+                    else { f11cam::SpeedCamEngine::formatDist(cam.dist_m, dist, unit); }
                 } else {
                     dist = n.distText;
                     for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
