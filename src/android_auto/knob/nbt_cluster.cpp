@@ -91,6 +91,7 @@ const char* const kF11Overlay = "/fs/ram3/nbt-f11-diag-overlay";
 const char* const kTripFile = "/fs/ram3/nbt-aa-trip";
 const char* const kCamIncludeC = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cam-include-c";
 const char* const kNoticeTsPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice.ts";
+const char* const kNoticeOffPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice-off";
 
 // Periodic non-commercial freeware notice: fires once every 90-150 days (randomized) for 8 s when HUD is idle.
 bool freewareNoticeActive(long long nowMs) {
@@ -98,6 +99,7 @@ bool freewareNoticeActive(long long nowMs) {
     static long long showUntil = 0;
     if (!checked && nowMs > 30000) {
         checked = true;
+        if (access(kNoticeOffPath, F_OK) == 0) return false;
         const long long nowSec = (long long)time(0);
         if (nowSec > 1700000000LL) {
             long long dueSec = 0;
