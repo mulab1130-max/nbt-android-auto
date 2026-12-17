@@ -899,22 +899,26 @@ static void panel_compose(void)
             panel_text_at(a, R, y0 + 2 * PANEL_LINE, 0);
             panel_text_at(b, L, y0 + 2 * PANEL_LINE, 2);
 
-            /* Section 2: xDrive Torque + visual bar (2 lines) */
-            if (xdrv_ok)
-                snprintf(a, sizeof(a), "FRT %.0fNm", xdrv_f > 0 ? xdrv_f : 0.0);
-            else
-                snprintf(a, sizeof(a), "FRT --");
-            snprintf(b, sizeof(b), "TRQ %.0fNm", eng_trq > 0 ? eng_trq : 0.0);
-            panel_text_at(a, R, y0 + 3 * PANEL_LINE, 0);
-            panel_text_at(b, L, y0 + 3 * PANEL_LINE, 2);
-
-            /* xDrive front torque bar inside line 4 */
+            /* Section 2: xDrive Torque split (0..50% front max on RWD-biased ATC350) + visual bar */
             {
+                const double et = (rpm >= 100.0 && eng_trq > 0.0) ? eng_trq : 0.0;
+                const double cf = (xdrv_ok && xdrv_f > 0.0) ? xdrv_f : 0.0;
+                const double ef = (cf < et * 0.5) ? cf : (et * 0.5);
+                int fp = (et > 1.0) ? (int)((ef * 100.0) / et + 0.5) : 0;
+                if (fp < 0) fp = 0;
+                if (fp > 50) fp = 50;
+                if (xdrv_ok)
+                    snprintf(a, sizeof(a), "F%d R%d%%", fp, 100 - fp);
+                else
+                    snprintf(a, sizeof(a), "xDrive --");
+                snprintf(b, sizeof(b), "TRQ %.0fNm", et);
+                panel_text_at(a, R, y0 + 3 * PANEL_LINE, 0);
+                panel_text_at(b, L, y0 + 3 * PANEL_LINE, 2);
+
                 const int by = y0 + 4 * PANEL_LINE + 7;
                 const int bh = 12;
                 const int bw = L - R;
-                double frac = (xdrv_ok && xdrv_f > 0.0) ? (xdrv_f / 220.0) : 0.0;
-                if (frac > 1.0) frac = 1.0;
+                double frac = (double)fp / 100.0;
                 const int fw = (int)(bw * frac + 0.5);
                 for (int r = by; r < by + bh && r < g_panel.h; ++r) {
                     for (int c = R; c < R + bw && c < g_panel.w; ++c) {

@@ -727,20 +727,24 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
-    float frontNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
-    float engNm   = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
-    float rearNm  = engNm > frontNm ? (engNm - frontNm) : 0.0f;
+    // VTG 22 40 03 reports post-gearbox transfer-case clutch torque (Nm).
+    // BMW xDrive (ATC 350) is RWD-biased with a direct-coupled rear axle, so on normal pavement
+    // the physical split ranges from 0:100 (clutch open) to 50:50 max (clutch fully locked).
+    float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
+    float engNm    = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
+    float frontNm  = (clutchNm < engNm * 0.5f) ? clutchNm : (engNm * 0.5f);
+    float rearNm   = engNm > frontNm ? (engNm - frontNm) : 0.0f;
 
-    float fFrac = frontNm / 220.0f;
+    float fFrac = frontNm / 225.0f;
     if (fFrac > 1.0f) fFrac = 1.0f;
-    float rFrac = rearNm / 320.0f;
+    float rFrac = rearNm / 225.0f;
     if (rFrac > 1.0f) rFrac = 1.0f;
 
     int fPct = 0, rPct = 100;
-    if (frontNm + rearNm > 1.0f) {
-        fPct = (int)((frontNm * 100.0f) / (frontNm + rearNm) + 0.5f);
+    if (engNm > 1.0f) {
+        fPct = (int)((frontNm * 100.0f) / engNm + 0.5f);
         if (fPct < 0) fPct = 0;
-        if (fPct > 100) fPct = 100;
+        if (fPct > 50) fPct = 50;
         rPct = 100 - fPct;
     }
 
