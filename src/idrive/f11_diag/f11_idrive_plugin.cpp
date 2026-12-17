@@ -291,9 +291,40 @@ struct F11App {
             if (++missCount >= 3) {
 #if F11_PLUGIN_MODE == 1
                 dpfViz.connected = 0;
+                snprintf(dpfViz.status_msg, sizeof(dpfViz.status_msg), "nbt_diagd offline (CDS only)");
+                if (dpfViz.coolant_c == 0.0f) {
+                    FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
+                    if (tf) {
+                        char tbuf[2048];
+                        size_t tn = fread(tbuf, 1, sizeof(tbuf) - 1, tf);
+                        fclose(tf);
+                        tbuf[tn] = '\0';
+                        const char* et = strstr(tbuf, "engine.temperature ");
+                        double v = 0;
+                        if (et && jsonNum(et, "engine", &v)) dpfViz.coolant_c = (float)v;
+                    }
+                }
                 vizDirty = true;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                 viz.connected = 0;
+                FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
+                if (tf) {
+                    char tbuf[2048];
+                    size_t tn = fread(tbuf, 1, sizeof(tbuf) - 1, tf);
+                    fclose(tf);
+                    tbuf[tn] = '\0';
+                    const char* et = strstr(tbuf, "engine.temperature ");
+                    if (et) {
+                        double v = 0;
+                        if (jsonNum(et, "engine", &v)) viz.coolant_c = (float)v;
+                        if (jsonNum(et, "oil", &v)) viz.engine_oil_c = (float)v;
+                    }
+                    const char* bt = strstr(tbuf, "sensors.battery ");
+                    if (bt) {
+                        double v = 0;
+                        if (jsonNum(bt, "battery", &v) && v >= 0.0 && v < 255.0) viz.batt_soc = (float)v;
+                    }
+                }
                 vizDirty = true;
 #endif
             }

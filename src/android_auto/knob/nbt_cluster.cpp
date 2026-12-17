@@ -1008,7 +1008,6 @@ int main(int argc, char** argv) {
                     }
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
-                    colour(nextBuf, kColour);
                     if (wantTjaOnly) drawTjaIcon6wa();
                     else if (wantCamOnly) drawCamIcon6wa();
                     else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
@@ -1053,8 +1052,8 @@ int main(int argc, char** argv) {
                     roadText = "TJA ACTIVE";
                 } else if (wantCamOnly) {
                     roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false);
-                } else if (cam.active && (n.dist < 0 || n.dist > 200)) {
-                    // During AA nav, show speed camera on top line when next turn is >200m away; turn arrow/dist stay intact.
+                } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
+                    // During AA nav, show speed camera on top line when next turn is >80m away; turn arrow/dist stay intact.
                     roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true);
                 } else {
                     roadText = tja ? ("[TJA] " + n.road) : n.road;

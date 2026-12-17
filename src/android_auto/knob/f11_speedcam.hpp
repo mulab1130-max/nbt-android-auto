@@ -126,19 +126,35 @@ public:
     double lon() const { return lon_; }
     double speedKmh() const { return speedKmh_; }
 
+    struct RecLatCmp {
+        bool operator()(const CameraRec& a, const CameraRec& b) const { return a.lat_e6 < b.lat_e6; }
+    };
+
     bool loadDb() {
         struct stat st;
-        if (stat(dbPath_.c_str(), &st) != 0) return false;
+        if (stat(dbPath_.c_str(), &st) != 0) {
+            printf("[speedcam] DB not found: %s\n", dbPath_.c_str());
+            return false;
+        }
         FILE* f = fopen(dbPath_.c_str(), "rb");
-        if (!f) return false;
+        if (!f) {
+            printf("[speedcam] failed to open DB: %s\n", dbPath_.c_str());
+            return false;
+        }
         uint8_t hdr[16];
         if (fread(hdr, 1, 16, f) != 16) { fclose(f); return false; }
         uint32_t cnt = 0, dt = 0;
-        if (!validateHeader(hdr, st.st_size, cnt, dt)) { fclose(f); return false; }
+        if (!validateHeader(hdr, st.st_size, cnt, dt)) {
+            printf("[speedcam] invalid DB header/size: %s (%ld bytes)\n", dbPath_.c_str(), (long)st.st_size);
+            fclose(f);
+            return false;
+        }
         std::vector<CameraRec> tmp;
         tmp.resize(cnt);
         uint8_t buf[16 * 256];
         uint32_t idx = 0;
+        bool sorted = true;
+        int32_t prevLat = -2147483647;
         while (idx < cnt) {
             const uint32_t chunk = (cnt - idx > 256u) ? 256u : (cnt - idx);
             if (fread(buf, 16, chunk, f) != chunk) { fclose(f); return false; }
@@ -152,10 +168,16 @@ public:
                 r.cam_type = p[11];
                 r.reserved1 = rdU16(p + 12);
                 r.reserved2 = rdU16(p + 14);
+                if (r.lat_e6 < prevLat) sorted = false;
+                prevLat = r.lat_e6;
             }
             idx += chunk;
         }
         fclose(f);
+        if (!sorted) {
+            printf("[speedcam] DB unsorted by lat_e6, sorting %u records\n", (unsigned)tmp.size());
+            std::sort(tmp.begin(), tmp.end(), RecLatCmp());
+        }
         recs_.swap(tmp);
         dbDate_ = dt;
         printf("[speedcam] loaded %u cameras (date %u) from %s\n",
@@ -466,16 +488,18 @@ private:
             const double lon = (double)rdI32(pay + 4) * 1e-7;
             const double lat = (double)rdI32(pay + 8) * 1e-7;
             const uint32_t hAccMm = rdU32(pay + 20);
-            if (ubxFixType_ >= 2 && hAccMm > 0 && hAccMm < 150000u) {
+            if (ubxFixType_ >= 1 && hAccMm < 200000u &&
+                lat >= 32.0 && lat <= 40.0 && lon >= 124.0 && lon <= 132.0) {
                 if (!loggedGps_) {
-                    printf("[speedcam] UBX GPS lock: lat=%.6f, lon=%.6f, hAcc=%.1fm\n", lat, lon, hAccMm / 1000.0);
+                    printf("[speedcam] UBX GPS lock: lat=%.6f, lon=%.6f, hAcc=%.1fm, fix=%u\n",
+                           lat, lon, hAccMm / 1000.0, (unsigned)ubxFixType_);
                     loggedGps_ = true;
                 }
                 setFix(lat, lon, ubxHeading_, ubxHasHeading_, ubxSpeedKmh_, nowMs);
             }
         } else if (cls == 0x01 && mid == 0x07 && len >= 92) {   // UBX-NAV-PVT
             const uint8_t fix = pay[20];
-            if (fix >= 2) {
+            if (fix >= 1) {
                 const double lon = (double)rdI32(pay + 24) * 1e-7;
                 const double lat = (double)rdI32(pay + 28) * 1e-7;
                 const double spd = (double)rdI32(pay + 60) * 0.0036;
@@ -501,6 +525,9 @@ private:
         while (!gpsStop_) {
             const int fd = open(gpsDevPath_.c_str(), O_RDONLY);
             if (fd < 0) {
+                if (!loggedRead_) {
+                    printf("[speedcam] open %s failed (errno=%d)\n", gpsDevPath_.c_str(), errno);
+                }
                 usleep(2000000);
                 continue;
             }
@@ -510,13 +537,17 @@ private:
                 const ssize_t n = read(fd, tmp, sizeof(tmp));
                 if (n > 0) {
                     if (!loggedRead_) {
-                        printf("[speedcam] native GPS first read: %d bytes\n", (int)n);
+                        printf("[speedcam] native GPS first read: %d bytes (%02X %02X %02X %02X %02X %02X %02X %02X)\n",
+                               (int)n,
+                               n > 0 ? tmp[0] : 0, n > 1 ? tmp[1] : 0, n > 2 ? tmp[2] : 0, n > 3 ? tmp[3] : 0,
+                               n > 4 ? tmp[4] : 0, n > 5 ? tmp[5] : 0, n > 6 ? tmp[6] : 0, n > 7 ? tmp[7] : 0);
                         loggedRead_ = true;
                     }
                     feedUbxBytes(tmp, (size_t)n, monoMs());
                 } else if (n < 0 && errno == EINTR) {
                     continue;
                 } else {
+                    printf("[speedcam] native GPS read ended (n=%d, errno=%d)\n", (int)n, errno);
                     break;
                 }
             }
