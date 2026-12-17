@@ -901,40 +901,22 @@ static void panel_compose(void)
 
             /* Section 2: xDrive Torque split (0..50% front max on RWD-biased ATC350) + visual bar */
             {
-                int in_pn = 0, gcode = 0;
+                int in_pn = 0;
                 char gb[32];
                 if (panel_read("/fs/ram3/nbt-aa-gear", gb, sizeof(gb))) {
                     const char* gp = gb;
                     while (*gp && (*gp < '0' || *gp > '9')) ++gp;
                     if (*gp) {
-                        gcode = atoi(gp);
+                        int gcode = atoi(gp);
                         if (gcode == 1 || gcode == 3 || gcode == 15) in_pn = 1;
-                    }
-                }
-                double gr = (gcode == 2) ? 3.295 : 4.714;
-                if (!in_pn && rpm >= 500.0) {
-                    char tb[2048];
-                    if (panel_read("/fs/ram3/nbt-aa-trip", tb, sizeof(tb))) {
-                        const char* sp = strstr(tb, "speedActual\":");
-                        if (sp) {
-                            double kmh = atof(sp + 13);
-                            if (kmh >= 5.0) {
-                                double r = rpm / (kmh * 24.62);
-                                if (r < 0.667) r = 0.667;
-                                if (r > 5.5) r = 5.5;
-                                gr = r;
-                            }
-                        }
                     }
                 }
                 const double et = (rpm >= 100.0 && eng_trq > 0.0) ? eng_trq : 0.0;
                 const double cf = (!in_pn && xdrv_ok && xdrv_f > 0.0) ? xdrv_f : 0.0;
-                const double dt = in_pn ? 0.0 : et;
-                const double ot = dt * gr;
-                double fr = (ot > 1.0) ? (cf / ot) : 0.0;
-                if (fr < 0.0) fr = 0.0;
-                if (fr > 0.5) fr = 0.5;
-                int fp = (dt > 1.0) ? (int)(fr * 100.0 + 0.5) : 0;
+                double lf = in_pn ? 0.0 : (cf / 1000.0);
+                if (lf < 0.0) lf = 0.0;
+                if (lf > 1.0) lf = 1.0;
+                int fp = (!in_pn && (et > 1.0 || cf > 1.0)) ? (int)(lf * 50.0 + 0.5) : 0;
                 if (in_pn)
                     snprintf(a, sizeof(a), "xDrive P/N");
                 else if (xdrv_ok)

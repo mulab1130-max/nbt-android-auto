@@ -727,12 +727,11 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
-    // VTG 22 40 03 reports post-gearbox transfer-case clutch torque (Nm).
-    // BMW xDrive (ATC 350) is RWD-biased with a direct-coupled rear axle, so on normal pavement
-    // the physical split ranges from 0:100 (clutch open) to 50:50 max (clutch fully locked).
+    // VTG 22 40 03 (STATUS_ISTMOMENT) is the ATC35L multi-plate clutch clamping capacity (Nm),
+    // NOT axle torque: car-verified 0 Nm (P), 23 Nm (coast), 146 Nm (creep), 406-485 Nm (light accel), ~1000 Nm (full lock).
+    // Map clutch lockup (0..1000 Nm = 0..100%) to BMW xDrive's physical front/rear split (0:100 .. 50:50).
     // In P/N gears (CDS /fs/ram3/nbt-aa-gear: 1=N, 3=P, 15=P), transmission clutches are open -> 0 Nm at wheels.
     bool inParkOrNeutral = false;
-    int gearCode = 0;
     {
         FILE* gf = fopen("/fs/ram3/nbt-aa-gear", "r");
         if (gf) {
@@ -743,34 +742,8 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
             const char* p = gb;
             while (*p && (*p < '0' || *p > '9')) ++p;
             if (*p) {
-                gearCode = atoi(p);
+                int gearCode = atoi(p);
                 if (gearCode == 1 || gearCode == 3 || gearCode == 15) inParkOrNeutral = true;
-            }
-        }
-    }
-
-    // Estimate active ZF 8HP gear ratio from engine RPM and CDS speedActual
-    // (fallback to 1st gear 4.714 on launch / R 3.295 in reverse).
-    float gearRatio = (gearCode == 2) ? 3.295f : 4.714f;
-    if (!inParkOrNeutral && t.rpm >= 500.0f) {
-        FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
-        if (tf) {
-            char tb[2048];
-            size_t tn = fread(tb, 1, sizeof(tb) - 1, tf);
-            fclose(tf);
-            tb[tn] = '\0';
-            const char* sp = strstr(tb, "driving.speedActual ");
-            if (sp) {
-                const char* num = strstr(sp, "speedActual\":");
-                if (num) {
-                    float kmh = (float)atof(num + 13);
-                    if (kmh >= 5.0f) {
-                        float r = t.rpm / (kmh * 24.62f);
-                        if (r < 0.667f) r = 0.667f;
-                        if (r > 5.5f) r = 5.5f;
-                        gearRatio = r;
-                    }
-                }
             }
         }
     }
@@ -778,10 +751,10 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
     float engNm    = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
     float driveNm  = inParkOrNeutral ? 0.0f : engNm;
-    float outNm    = driveNm * gearRatio;
-    float fRatio   = (outNm > 1.0f) ? (clutchNm / outNm) : 0.0f;
-    if (fRatio < 0.0f) fRatio = 0.0f;
-    if (fRatio > 0.5f) fRatio = 0.5f;   // physical 50:50 max on normal pavement
+    float lockFrac = inParkOrNeutral ? 0.0f : (clutchNm / 1000.0f);
+    if (lockFrac < 0.0f) lockFrac = 0.0f;
+    if (lockFrac > 1.0f) lockFrac = 1.0f;
+    float fRatio   = lockFrac * 0.5f;   // 0..50% front (physical 50:50 max on normal pavement)
     float frontNm  = driveNm * fRatio;
     float rearNm   = driveNm - frontNm;
 
@@ -790,8 +763,8 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     float rFrac = rearNm / 225.0f;
     if (rFrac > 1.0f) rFrac = 1.0f;
 
-    int fPct = 0, rPct = (inParkOrNeutral || driveNm <= 1.0f) ? 0 : 100;
-    if (driveNm > 1.0f) {
+    int fPct = 0, rPct = inParkOrNeutral ? 0 : 100;
+    if (!inParkOrNeutral && (driveNm > 1.0f || clutchNm > 1.0f)) {
         fPct = (int)(fRatio * 100.0f + 0.5f);
         if (fPct < 0) fPct = 0;
         if (fPct > 50) fPct = 50;
