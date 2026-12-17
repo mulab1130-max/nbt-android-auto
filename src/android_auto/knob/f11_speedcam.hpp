@@ -127,7 +127,9 @@ public:
           secLastLat_(0.0), secLastLon_(0.0), secDistM_(0.0),
           secEndLat_(0.0), secEndLon_(0.0), secTotalM_(0.0),
           secMinRemM_(999999.0), secLimitKmh_(0), secHasEnd_(false),
-          secStartLatE6_(0), secStartLonE6_(0) {
+          secStartLatE6_(0), secStartLonE6_(0),
+          lastGpsLogMs_(0), lastMissLogMs_(0),
+          lastHitLatE6_(0), lastHitLonE6_(0), lastHitType_(0) {
         pthread_mutex_init(&gpsMx_, 0);
     }
 
@@ -448,6 +450,11 @@ public:
         if (curLat < 32.0 || curLat > 40.0 || curLon < 124.0 || curLon > 132.0) return best;
         if (!haveHdg) return best;   // do not false-trigger while parked with unknown heading
 
+        if (curSpd >= 3.0 && (lastGpsLogMs_ == 0 || nowMs - lastGpsLogMs_ >= 10000)) {
+            lastGpsLogMs_ = nowMs;
+            printf("[speedcam] GPS: lat=%.6f lon=%.6f spd=%.0f hdg=%.0f\n", curLat, curLon, curSpd, carHdg);
+        }
+
         double alertM = curSpd * 8.0;
         if (alertM < 450.0) alertM = 450.0;
         if (alertM > 700.0) alertM = 700.0;
@@ -462,6 +469,10 @@ public:
         std::vector<CameraRec>::const_iterator it =
             std::lower_bound(recs_.begin(), recs_.end(), minLat, LatLess());
         double bestDist = 1e9;
+        double missDist = 1e9;
+        uint8_t missType = 0, missSpd = 0;
+        uint16_t missCamHdg = 0;
+        double missFwd = 0.0, missLat = 0.0;
         for (; it != recs_.end() && it->lat_e6 <= maxLat; ++it) {
             if (it->cam_type == 5 && !includeMobileC) continue;
             const double dy = (it->lat_e6 * 1e-6 - curLat) * 111320.0;
@@ -469,13 +480,22 @@ public:
             const double dist = sqrt(dx * dx + dy * dy);
             if (dist < 15.0 || dist > alertM) continue;
 
-            if (it->heading <= 359u && angleDiff(carHdg, (double)it->heading) > 45.0) continue;
             double brg = atan2(dx, dy) * 57.29577951308232;
             if (brg < 0.0) brg += 360.0;
             const double fwdDiff = angleDiff(carHdg, brg);
-            if (fwdDiff > 38.0) continue;
             const double latOff = dist * sin(fwdDiff * 0.017453292519943295);
-            if (latOff > 45.0) continue;
+            const bool hdgOk = (it->heading > 359u) || (angleDiff(carHdg, (double)it->heading) <= 60.0);
+            if (!hdgOk || fwdDiff > 45.0 || latOff > 60.0) {
+                if (dist < 450.0 && fwdDiff <= 80.0 && dist < missDist) {
+                    missDist = dist;
+                    missType = it->cam_type;
+                    missSpd = it->speed_kmh;
+                    missCamHdg = it->heading;
+                    missFwd = fwdDiff;
+                    missLat = latOff;
+                }
+                continue;
+            }
 
             if (dist < bestDist) {
                 bestDist = dist;
@@ -487,6 +507,24 @@ public:
                 best.heading = it->heading;
                 best.lat_e6 = it->lat_e6;
                 best.lon_e6 = it->lon_e6;
+            }
+        }
+        if (best.active) {
+            if (best.lat_e6 != lastHitLatE6_ || best.lon_e6 != lastHitLonE6_ || best.cam_type != lastHitType_) {
+                lastHitLatE6_ = best.lat_e6;
+                lastHitLonE6_ = best.lon_e6;
+                lastHitType_ = best.cam_type;
+                printf("[speedcam] HIT: type=%u spd=%u dist=%dm camHdg=%u carHdg=%.0f\n",
+                       (unsigned)best.cam_type, (unsigned)best.speed_kmh, best.dist_m,
+                       (unsigned)best.heading, carHdg);
+            }
+        } else {
+            lastHitType_ = 0;
+            if (missDist < 450.0 && (lastMissLogMs_ == 0 || nowMs - lastMissLogMs_ >= 5000)) {
+                lastMissLogMs_ = nowMs;
+                printf("[speedcam] NEAR-MISS: d=%.0fm type=%u spd=%u camHdg=%u carHdg=%.0f fwd=%.0f lat=%.0fm\n",
+                       missDist, (unsigned)missType, (unsigned)missSpd, (unsigned)missCamHdg,
+                       carHdg, missFwd, missLat);
             }
         }
 
@@ -831,6 +869,10 @@ private:
     uint8_t secLimitKmh_;
     bool secHasEnd_;
     int32_t secStartLatE6_, secStartLonE6_;
+    long long lastGpsLogMs_;
+    long long lastMissLogMs_;
+    int32_t lastHitLatE6_, lastHitLonE6_;
+    uint8_t lastHitType_;
 };
 
 }  // namespace f11cam

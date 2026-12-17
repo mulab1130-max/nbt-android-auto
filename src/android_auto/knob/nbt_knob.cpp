@@ -3215,7 +3215,7 @@ const char* const kRt = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 enum Kind { kNone, kRecents, kFavs, kRing, kDial, kCall, kEnded, kMedia, kMenu };
 const char* const kKindName[] = { "none", "recent calls", "favourites", "incoming call", "dialling", "call",
                                   "call ended", "track", "overlay menu" };
-enum { kTimeoutMs = 5000, kMediaMs = 10000, kEndedMs = 3000, kMaxRows = 30, kHmiAfterMs = 40, kAgainMs = 250,
+enum { kTimeoutMs = 5000, kMediaMs = 4500, kEndedMs = 3000, kMaxRows = 30, kHmiAfterMs = 40, kAgainMs = 250,
        kLateMs = 3400, kSubscribeMs = 10000 };
 
 pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
@@ -3705,7 +3705,7 @@ void step(nbt::most::Client& most) {
             return;
         }
     }
-    if (hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
+    if (g_cur.kind != kMedia && hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
     if (g_cur.againAt && now >= g_cur.againAt) { g_cur.againAt = 0; show(most, "again, after the HMI's own"); return; }
     if (g_cur.lateAt && now >= g_cur.lateAt) { g_cur.lateAt = 0; show(most, "again, after the HMI's close"); }
 }

@@ -249,7 +249,7 @@ class ReleaseInstallerApp:
                 import nbt_aa_installer as aa_inst
                 nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
                 try:
-                    aa_inst.reboot(nbt, self.log)
+                    aa_inst.reboot(nbt, self.log, host=host)
                 finally:
                     nbt.close()
                 self.log("✔ 재부팅 완료! 빨간 박스 -> 초록 박스 뜰 때까지 시동(이그니션)을 2분간 유지하세요!")

@@ -1062,6 +1062,9 @@ int main(int argc, char** argv) {
                 } else if (g_hud) {   // F11 6WA+HUD: send Korean/UTF-16BE street to both 0x0C and 0x02 (observed in F11 boot log)
                     const std::string street = ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
+                        if (wantNav && cam.active && (n.dist < 0 || n.dist > 80)) {
+                            printf("[cluster] 6WA CAM nav top-line: %s (nav dist=%lld)\n", roadText.c_str(), n.dist);
+                        }
                         streetText(k6waHudStreet, street);
                         streetText(0x02, street);
                         shownStreet = street;
