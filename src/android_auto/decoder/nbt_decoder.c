@@ -901,13 +901,26 @@ static void panel_compose(void)
 
             /* Section 2: xDrive Torque split (0..50% front max on RWD-biased ATC350) + visual bar */
             {
+                int in_pn = 0;
+                char gb[32];
+                if (panel_read("/fs/ram3/nbt-aa-gear", gb, sizeof(gb))) {
+                    const char* gp = gb;
+                    while (*gp && (*gp < '0' || *gp > '9')) ++gp;
+                    if (*gp) {
+                        int g = atoi(gp);
+                        if (g == 1 || g == 3 || g == 15) in_pn = 1;
+                    }
+                }
                 const double et = (rpm >= 100.0 && eng_trq > 0.0) ? eng_trq : 0.0;
-                const double cf = (xdrv_ok && xdrv_f > 0.0) ? xdrv_f : 0.0;
-                const double ef = (cf < et * 0.5) ? cf : (et * 0.5);
-                int fp = (et > 1.0) ? (int)((ef * 100.0) / et + 0.5) : 0;
+                const double cf = (!in_pn && xdrv_ok && xdrv_f > 0.0) ? xdrv_f : 0.0;
+                const double dt = in_pn ? 0.0 : et;
+                const double ef = (cf < dt * 0.5) ? cf : (dt * 0.5);
+                int fp = (dt > 1.0) ? (int)((ef * 100.0) / dt + 0.5) : 0;
                 if (fp < 0) fp = 0;
                 if (fp > 50) fp = 50;
-                if (xdrv_ok)
+                if (in_pn)
+                    snprintf(a, sizeof(a), "xDrive P/N");
+                else if (xdrv_ok)
                     snprintf(a, sizeof(a), "F%d R%d%%", fp, 100 - fp);
                 else
                     snprintf(a, sizeof(a), "xDrive --");

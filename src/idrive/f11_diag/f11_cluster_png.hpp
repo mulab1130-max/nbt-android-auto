@@ -730,19 +730,38 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     // VTG 22 40 03 reports post-gearbox transfer-case clutch torque (Nm).
     // BMW xDrive (ATC 350) is RWD-biased with a direct-coupled rear axle, so on normal pavement
     // the physical split ranges from 0:100 (clutch open) to 50:50 max (clutch fully locked).
+    // In P/N gears (CDS /fs/ram3/nbt-aa-gear: 1=N, 3=P, 15=P), transmission clutches are open -> 0 Nm at wheels.
+    bool inParkOrNeutral = false;
+    {
+        FILE* gf = fopen("/fs/ram3/nbt-aa-gear", "r");
+        if (gf) {
+            char gb[32];
+            size_t gn = fread(gb, 1, sizeof(gb) - 1, gf);
+            fclose(gf);
+            gb[gn] = '\0';
+            const char* p = gb;
+            while (*p && (*p < '0' || *p > '9')) ++p;
+            if (*p) {
+                int g = atoi(p);
+                if (g == 1 || g == 3 || g == 15) inParkOrNeutral = true;
+            }
+        }
+    }
+
     float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
     float engNm    = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
-    float frontNm  = (clutchNm < engNm * 0.5f) ? clutchNm : (engNm * 0.5f);
-    float rearNm   = engNm > frontNm ? (engNm - frontNm) : 0.0f;
+    float driveNm  = inParkOrNeutral ? 0.0f : engNm;
+    float frontNm  = (!inParkOrNeutral && clutchNm < driveNm * 0.5f) ? clutchNm : (driveNm * 0.5f);
+    float rearNm   = driveNm > frontNm ? (driveNm - frontNm) : 0.0f;
 
     float fFrac = frontNm / 225.0f;
     if (fFrac > 1.0f) fFrac = 1.0f;
     float rFrac = rearNm / 225.0f;
     if (rFrac > 1.0f) rFrac = 1.0f;
 
-    int fPct = 0, rPct = 100;
-    if (engNm > 1.0f) {
-        fPct = (int)((frontNm * 100.0f) / engNm + 0.5f);
+    int fPct = 0, rPct = inParkOrNeutral ? 0 : 100;
+    if (driveNm > 1.0f) {
+        fPct = (int)((frontNm * 100.0f) / driveNm + 0.5f);
         if (fPct < 0) fPct = 0;
         if (fPct > 50) fPct = 50;
         rPct = 100 - fPct;
