@@ -342,34 +342,30 @@ void drawTjaIcon6wa() {
     hub.push_back(P(90, 77)); hub.push_back(P(82, 77));
     polyline(hub, 3);
 }
+void fillRect(int x0, int y0, int x1, int y1) {
+    std::vector<Pt> r;
+    r.push_back(P(x0, y0)); r.push_back(P(x1, y0)); r.push_back(P(x1, y1)); r.push_back(P(x0, y1));
+    polyline(r, 3);
+}
+// Speed camera icon from FILLED polygons only (type 3): thin type-2 outlines vanish on the 6WA HUD mirror, the
+// arrows there are all thick/filled shapes. Cluster box x 48..124, y 37..107.
 void drawCamIcon6wa() {
-    // Camera body outline (x 56..116, y 56..94)
-    std::vector<Pt> body;
-    body.push_back(P(56, 56)); body.push_back(P(116, 56));
-    body.push_back(P(116, 94)); body.push_back(P(56, 94));
-    body.push_back(P(56, 56));
-    polyline(body, 2);
-
-    // Top viewfinder trapezoid
+    // body frame, 6 px thick: top, bottom, left, right bars (x 52..120, y 56..98)
+    fillRect(52, 56, 120, 62);
+    fillRect(52, 92, 120, 98);
+    fillRect(52, 56, 58, 98);
+    fillRect(114, 56, 120, 98);
+    // viewfinder hump on top
     std::vector<Pt> top;
-    top.push_back(P(72, 56)); top.push_back(P(77, 45));
-    top.push_back(P(95, 45)); top.push_back(P(100, 56));
-    polyline(top, 2);
-
-    // Lens outer ring (centre 86,75, radius 12)
-    const double cx = 86.0, cy = 75.0, r = 12.0;
+    top.push_back(P(68, 56)); top.push_back(P(74, 44)); top.push_back(P(98, 44)); top.push_back(P(104, 56));
+    polyline(top, 3);
+    // lens: filled octagon, centre 86,77
     std::vector<Pt> lens;
-    for (int i = 0; i <= 16; ++i) {
-        const double a = (double)i * (2.0 * 3.141592653589793 / 16.0);
-        lens.push_back(P(cx + r * cos(a), cy + r * sin(a)));
+    for (int i = 0; i < 8; ++i) {
+        const double a = (double)i * (2.0 * 3.141592653589793 / 8.0) + 0.3926990817;
+        lens.push_back(P(86.0 + 14.0 * cos(a), 77.0 + 14.0 * sin(a)));
     }
-    polyline(lens, 2);
-
-    // Small filled lens centre dot
-    std::vector<Pt> dot;
-    dot.push_back(P(83, 72)); dot.push_back(P(89, 72));
-    dot.push_back(P(89, 78)); dot.push_back(P(83, 78));
-    polyline(dot, 3);
+    polyline(lens, 3);
 }
 void detectCluster() {
     nbt::most::Msg q;
@@ -1051,9 +1047,17 @@ int main(int argc, char** argv) {
                     roadText = "TJA ACTIVE";
                 } else if (wantCamOnly) {
                     roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false);
+                    if (cam.over_limit && ((t / 1000) & 1)) roadText = "!! \xEA\xB3\xBC\xEC\x86\x8D !!";   // flash 1 Hz: 과속
                 } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
-                    // During AA nav, show speed camera on top line when next turn is >80m away; turn arrow/dist stay intact.
-                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true);
+                    // During AA nav: camera 300..80 m fixed on the top line; farther out it alternates with the street (3 s each).
+                    // Turn arrow/dist stay intact; a turn within 80 m always gets the street line back.
+                    const bool altStreet = cam.dist_m > 300 && !cam.over_limit && (((t / 3000) & 1) == 0);
+                    if (altStreet) {
+                        roadText = tja ? ("[TJA] " + n.road) : n.road;
+                    } else {
+                        roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true);
+                        if (cam.over_limit && ((t / 1000) & 1)) roadText = "!! \xEA\xB3\xBC\xEC\x86\x8D !!";   // flash 1 Hz: 과속
+                    }
                 } else {
                     roadText = tja ? ("[TJA] " + n.road) : n.road;
                 }

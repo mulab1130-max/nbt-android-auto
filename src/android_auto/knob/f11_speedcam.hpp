@@ -467,9 +467,9 @@ public:
             printf("[speedcam] GPS: lat=%.6f lon=%.6f spd=%.0f hdg=%.0f\n", curLat, curLon, curSpd, carHdg);
         }
 
-        double alertM = curSpd * 8.0;
-        if (alertM < 450.0) alertM = 450.0;
-        if (alertM > 700.0) alertM = 700.0;
+        double alertM = curSpd * 10.0;   // 50 km/h -> 500 m ... 90 km/h+ -> 900 m
+        if (alertM < 500.0) alertM = 500.0;
+        if (alertM > 900.0) alertM = 900.0;
 
         const int32_t curLatE6 = (int32_t)floor(curLat * 1e6 + 0.5);
         const int32_t dlatE6 = (int32_t)ceil((alertM / 111320.0) * 1e6) + 500;
@@ -539,6 +539,9 @@ public:
                        carHdg, missFwd, missLat);
             }
         }
+
+        // Spot camera over the limit (section zones set over_limit below from the running average)
+        if (best.active && best.speed_kmh > 0 && curSpd > (double)best.speed_kmh) best.over_limit = true;
 
         // Update section-average state machine
         updateSection(nowMs, curLat, curLon, curSpd, best, inSec, secDist, secStartMs);
@@ -628,10 +631,10 @@ public:
         else if (h.cam_type == 4) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\xA2\x85\xEB\xA3\x8C"; // 구간종료
         else if (h.cam_type == 5) kind = "\xEC\x9D\xB4\xEB\x8F\x99\xEC\x8B\x9D";             // 이동식
         if (withDist) {
-            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s %dm", (unsigned)h.speed_kmh, kind, h.dist_m);
+            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u]%s%s %dm", (unsigned)h.speed_kmh, warn, kind, h.dist_m);
             else snprintf(buf, sizeof(buf), "%s %dm", kind, h.dist_m);
         } else {
-            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s", (unsigned)h.speed_kmh, kind);
+            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u]%s%s", (unsigned)h.speed_kmh, warn, kind);
             else snprintf(buf, sizeof(buf), "%s", kind);
         }
         return std::string(buf);
