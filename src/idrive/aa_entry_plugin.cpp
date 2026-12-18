@@ -26,6 +26,7 @@
 // TextID(unsigned) = ID(id, 0x28) (libCoreFramework.A.so); focusEvent/parentId are known to this HmiMain3D.
 #include "nbt_image_abi.hpp"
 #include "pdc_state.hpp"
+#include "call_focus.hpp"
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -761,7 +762,8 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     return true;
 }
 // iDrive's call screens (user 2026-11-20: during calls iDrive takes the screen from Android Auto; NAV brought it back).
-// A call that starts (connection 090 in the 100E table; nbt_knob: /fs/ram3/nbt-aa-call while it is up) with Android
+// For Android try one direct open event on early focus loss before resorting to MENU.
+// A call that starts (093 ring or 090 call in 100E; nbt_knob: /fs/ram3/nbt-aa-call while it is up) with Android
 // Auto on screen, or left less than 3 s before (the call screen can come first), is "over Android Auto" until 6 s after
 // it ends. Meanwhile our page losing the focus for 2.5 s without an iDrive key is one of iDrive's call screens (car
 // 2026-11-20: one when the call is made, another ~8 s after the other party answered, which the Checker's hold did not
@@ -777,7 +779,9 @@ const char* const kCall="/fs/ram3/nbt-aa-call";
 // how long our page must have been off screen before the MENU (car 2026-12-01: after 1 s the first MENU came while
 // iDrive was still bringing its call screen up, ~0.8 s after the call connection; iDrive put the call screen back over
 // its menu and only the retry 3 s later worked; 2.5 s car-tested)
-const long long kCallMenuAfterMs=2500;
+// Keep the car-tested MENU fallback delay in callfocus::decide.
+long long g_callDirectMs=-100000;
+bool g_callDirectTried=false;
 // The phone button during a call only over CarPlay (2026-12-01; nbt_knob: /fs/ram3/nbt-aa-phone-back): iDrive, without a
 // phone of its own, opens its Bluetooth connections page (user 2026-11-30). 1.2 s later, if our page has lost the
 // focus: MENU, then the show request, as for the call screens.
@@ -1609,10 +1613,13 @@ void TargetPoll::run() {
         const bool up=access(kCall,F_OK)==0;
         if(up!=g_callUp){
             g_callUp=up;
-            plog(up?"call: connection 090 up":"call: connection 090 gone",0);
+            plog(up?"call: BMW ring/call up":"call: BMW ring/call gone",0);
             if(up){
                 g_callStartMs=now;
+                g_callDirectTried=false;
+                g_callShowAtMs=0;
                 g_callOverAa=running&&(access(kHidden,F_OK)!=0||now-g_aaLeftMs<3000);
+                if(!e->holdFocused()&&g_driverLeftMs>=g_aaLeftMs)g_callOverAa=false;
                 if(g_callOverAa)plog("call over Android Auto: iDrive's call screens are sent back until 6 s after it",0);
             }
             else g_callEndMs=now;
@@ -1677,14 +1684,35 @@ void TargetPoll::run() {
             g_ownBackMs=now;
             plog("BACK to iDrive (nbt_knob sends it)",0);
         }
-        if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the MENU",0);}
         if(g_callOverAa){
-            if(g_driverLeftMs>g_callStartMs){g_callOverAa=false;g_callShowAtMs=0;plog("call screen: the driver chose iDrive",0);}
-            else if(!g_callUp&&now-g_callEndMs>6000){g_callOverAa=false;plog("call screens: over",0);}
-            else if(running&&!g_pdcActive&&g_lostSinceMs&&now-g_lostSinceMs>=kCallMenuAfterMs&&now-g_callShowMs>=3000){
+            const bool focused=e->holdFocused();
+            const bool parking=g_pdcActive||g_gear==kGearReverse||g_pdcReturnUntil||now-g_pdcOffMs<1000;
+            const bool left=g_driverLeftMs>g_callStartMs||access(kLeave,F_OK)==0;
+            const bool expired=!g_callUp&&now-g_callEndMs>6000;
+            const bool direct=g_phoneKind==1&&g_callUp&&!g_callDirectTried&&
+                now-g_callStartMs<=3000&&now-e->lastHoldMs>=1000&&!g_cs.on;
+            const callfocus::Action action=callfocus::decide(running&&!expired,left,parking,focused,
+                g_callShowAtMs!=0,now>=g_callShowAtMs,direct,g_lostSinceMs?now-g_lostSinceMs:0,
+                now-g_callShowMs,now-g_callDirectMs);
+            if(action==callfocus::Cancel){
+                g_callOverAa=false;g_callShowAtMs=0;
+                plog("call screen: recovery cancelled (driver, parking or session end)",0);
+            }else if(focused){
+                g_callShowAtMs=0;
+            }else if(action==callfocus::Direct){
+                // One normal open event. Do not simulate ANSWER, BACK or MENU.
+                g_callDirectTried=true;
+                g_callDirectMs=now;
+                e->hold("call screen: direct AA return",true);
+            }else if(action==callfocus::Restore){
+                g_callShowAtMs=0;
+                // Avoid the generic show's four-second focus grab and delayed retry
+                // for Android. Further attempts must pass the parking/driver gates.
+                if(g_phoneKind==1)e->showHold("call screen: AA return after MENU",false);
+                else touch(kShowRequest);
+            }else if(action==callfocus::Menu){
                 g_callShowMs=now;
                 touch(kHidden);   // the call screen is on screen
-                unlink(kLeave);
                 int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
                 if(fd>=0){write(fd,"01\n",3);close(fd);}
                 g_callShowAtMs=now+900;
