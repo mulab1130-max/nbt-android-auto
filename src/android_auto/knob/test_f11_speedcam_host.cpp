@@ -73,7 +73,11 @@ int main(int argc, char** argv) {
     printf("Test 4 (type-5 C filter toggle): OK\n");
 
     // 5. Test USB auto-sync into fresh DB path + toast
+#ifdef __QNXNTO__
+    const char* dstDb = "/fs/ram3/test_f11_usb_dst.bin";
+#else
     const char* dstDb = "/tmp/test_f11_usb_dst.bin";
+#endif
     unlink(dstDb);
     f11cam::SpeedCamEngine engUsb;
     engUsb.setDbPath(dstDb);
@@ -147,6 +151,9 @@ int main(int argc, char** argv) {
     engUbx.feedUbxBytes(&stream[19], stream.size() - 19, 3050);
     f11cam::CameraHit ubxHit = engUbx.query(3100, false);
     assert(ubxHit.active && ubxHit.cam_type == 1 && ubxHit.speed_kmh == 30);
+    // A reopened GPS fd replaying the same iTOW must not refresh the fix.
+    engUbx.feedUbxBytes(&stream[0], stream.size(), 19000);
+    assert(!engUbx.query(19010, false).active);
     printf("Test 7 (UBX /dev/nav/gps fragmented stream): OK -> %s\n",
            f11cam::SpeedCamEngine::formatHudTopLine(ubxHit, true).c_str());
 

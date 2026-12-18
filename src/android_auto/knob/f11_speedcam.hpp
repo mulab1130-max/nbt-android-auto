@@ -13,6 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __QNXNTO__
+#include <sys/neutrino.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #include <algorithm>
@@ -119,7 +122,7 @@ public:
           hasCdsHeading_(false), cdsHeading_(0.0),
           speedKmh_(0.0), loggedGps_(false), loggedRead_(false),
           gpsDevPath_("/dev/nav/gps"), gpsThreadStarted_(false), gpsStop_(0),
-          ubxLen_(0), ubxFixType_(3), ubxHasHeading_(false),
+          ubxLen_(0), lastTow_(0xffffffffu), ubxFixType_(3), ubxHasHeading_(false),
           ubxHeading_(0.0), ubxSpeedKmh_(0.0),
           armedStart_(false), armedLat_(0.0), armedLon_(0.0), armedHdg_(0.0),
           armedSpd_(0), armedDistM_(9999.0), armedMs_(0),
@@ -635,6 +638,20 @@ public:
     }
 
 private:
+    // Reopening devc-navsens can replay a buffered position. Only advance
+    // gpsMs_ on a newer GPS epoch, including the Sunday week rollover.
+    bool newPosition(const uint8_t* pay) {
+        const uint32_t week = 604800000u;
+        const uint32_t tow = rdU32(pay);
+        if (tow >= week) return false;
+        if (lastTow_ != 0xffffffffu) {
+            const uint32_t delta = (tow + week - lastTow_) % week;
+            if (!delta || delta > week / 2) return false;
+        }
+        lastTow_ = tow;
+        return true;
+    }
+
     void handleUbxFrame(uint8_t cls, uint8_t mid, const uint8_t* pay, uint16_t len, long long nowMs) {
         if (cls == 0x01 && mid == 0x03 && len >= 16) {          // UBX-NAV-STATUS
             ubxFixType_ = pay[4];
@@ -655,7 +672,7 @@ private:
             const double lat = (double)rdI32(pay + 8) * 1e-7;
             const uint32_t hAccMm = rdU32(pay + 20);
             if (ubxFixType_ >= 1 && hAccMm < 200000u &&
-                lat >= 32.0 && lat <= 40.0 && lon >= 124.0 && lon <= 132.0) {
+                lat >= 32.0 && lat <= 40.0 && lon >= 124.0 && lon <= 132.0 && newPosition(pay)) {
                 if (!loggedGps_) {
                     printf("[speedcam] UBX GPS lock: lat=%.6f, lon=%.6f, hAcc=%.1fm, fix=%u\n",
                            lat, lon, hAccMm / 1000.0, (unsigned)ubxFixType_);
@@ -665,7 +682,7 @@ private:
             }
         } else if (cls == 0x01 && mid == 0x07 && len >= 92) {   // UBX-NAV-PVT
             const uint8_t fix = pay[20];
-            if (fix >= 1) {
+            if (fix >= 1 && newPosition(pay)) {
                 const double lon = (double)rdI32(pay + 24) * 1e-7;
                 const double lat = (double)rdI32(pay + 28) * 1e-7;
                 const double spd = (double)rdI32(pay + 60) * 0.0036;
@@ -688,6 +705,7 @@ private:
 
     void ubxThreadLoop() {
         uint8_t tmp[512];
+        unsigned opened = 0;
         while (!gpsStop_) {
             const int fd = open(gpsDevPath_.c_str(), O_RDONLY);
             if (fd < 0) {
@@ -697,11 +715,25 @@ private:
                 usleep(2000000);
                 continue;
             }
-            printf("[speedcam] opened native GPS %s (blocking fd=%d)\n", gpsDevPath_.c_str(), fd);
+            ++opened;
+            if (opened <= 2 || opened % 100 == 0)
+                printf("[speedcam] native GPS open #%u (bounded read fd=%d)\n", opened, fd);
             ubxLen_ = 0;
+            bool received = false;
             while (!gpsStop_) {
+#ifdef __QNXNTO__
+                // The F11 driver stalls in REPLY after two epochs. Its timed
+                // read can return EINTR instead of ETIMEDOUT. Reopen on both.
+                const _Uint64t ns = 1400000000ULL;
+                if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY,
+                                 NULL, &ns, NULL) < 0) {
+                    if (opened <= 2) printf("[speedcam] GPS timer failed errno=%d\n", errno);
+                    break;
+                }
+#endif
                 const ssize_t n = read(fd, tmp, sizeof(tmp));
                 if (n > 0) {
+                    received = true;
                     ++readCount_;
                     if (!loggedRead_) {
                         printf("[speedcam] native GPS first read: %d bytes (%02X %02X %02X %02X %02X %02X %02X %02X)\n",
@@ -711,15 +743,14 @@ private:
                         loggedRead_ = true;
                     }
                     feedUbxBytes(tmp, (size_t)n, monoMs());
-                } else if (n < 0 && errno == EINTR) {
-                    continue;
                 } else {
-                    printf("[speedcam] native GPS read ended (n=%d, errno=%d)\n", (int)n, errno);
+                    if (opened <= 2 || opened % 100 == 0)
+                        printf("[speedcam] GPS reopen (n=%d, errno=%d)\n", (int)n, errno);
                     break;
                 }
             }
             close(fd);
-            if (!gpsStop_) usleep(1000000);
+            if (!gpsStop_) usleep(received ? 150000 : 1000000);
         }
     }
 
@@ -750,6 +781,7 @@ private:
     volatile int gpsStop_;
     uint8_t ubxBuf_[4096];
     size_t ubxLen_;
+    uint32_t lastTow_;
     uint8_t ubxFixType_;
     bool ubxHasHeading_;
     void enterSection(long long nowMs, double curLat, double curLon,
