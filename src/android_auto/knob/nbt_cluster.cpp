@@ -933,6 +933,8 @@ int main(int argc, char** argv) {
     long long lastRefresh = 0;
     long long lastArrowDraw = 0;
     long long warningStart = -1;
+    std::string pagedRoad;
+    long long pageStart = 0;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         camEngine.pollUsbSync(t);
@@ -1045,28 +1047,40 @@ int main(int argc, char** argv) {
                     shownUnit = unit;
                 }
                 std::string roadText;
+                bool roadVisible = false;
                 if (!camToast.empty()) {
                     roadText = camToast;
                 } else if (wantTjaOnly) {
                     roadText = "TJA ACTIVE";
                 } else if (wantCamOnly) {
-                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false, warningPhase);
+                    // The distance is already in the large field below.
+                    f11cam::CameraHit label = cam;
+                    if (!warningPhase) label.over_limit = false;
+                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(label, false, warningPhase);
                 } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
                     // During AA nav: camera 300..80 m fixed on the top line; farther out it alternates with the street (3 s each).
                     // Turn arrow/dist stay intact; a turn within 80 m always gets the street line back.
                     const bool altStreet = cam.dist_m > 300 && !cam.over_limit && (((t / 3000) & 1) == 0);
                     if (altStreet) {
+                        roadVisible = true;
                         roadText = tja ? ("[TJA] " + n.road) : n.road;
                     } else {
                         roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true, warningPhase);
                     }
                 } else {
+                    roadVisible = true;
                     roadText = tja ? ("[TJA] " + n.road) : n.road;
                 }
                 if (layout.street) {   // F15 HUD layout: the street in its own top line
                     if (roadText != shownStreet) { hudText(layout.street, roadText); shownStreet = roadText; }
                 } else if (g_hud) {   // F11 6WA+HUD: send Korean/UTF-16BE street to both 0x0C and 0x02 (observed in F11 boot log)
-                    const std::string street = ctext::street(roadText, k6waHudCols);
+                    if (roadVisible && pagedRoad != roadText) {
+                        pagedRoad = roadText;
+                        pageStart = t;
+                    }
+                    const std::string street = roadVisible
+                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1500))
+                        : ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
                         if (wantNav && cam.active && (n.dist < 0 || n.dist > 80)) {
                             printf("[cluster] 6WA CAM nav top-line: %s (nav dist=%lld)\n", roadText.c_str(), n.dist);

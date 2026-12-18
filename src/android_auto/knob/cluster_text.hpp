@@ -115,6 +115,28 @@ inline std::string coded(const std::vector<unsigned>& s) {
 }
 inline bool wide(const std::string& codedText) { return !codedText.empty() && codedText[0] == '\0'; }
 
+// Older F11 HUD: seven Hangul glyphs. Keep the final page readable by
+// overlapping short final pages instead of leaving a single trailing glyph.
+inline std::string roadPage(const std::string& utf8, unsigned page) {
+    const std::vector<unsigned> s = codePoints(utf8);
+    const int cols = width(s, s.size());
+    if (cols <= 14 || cols == (int)s.size()) return coded(fitStreet(s, 21));
+    std::vector<size_t> cuts(1, 0);
+    for (size_t i = 0; i < s.size();) {
+        int used = 0;
+        while (i < s.size() && used + width(s[i]) <= 14) used += width(s[i++]);
+        cuts.push_back(i);
+    }
+    const size_t k = page % (cuts.size() - 1);
+    size_t first = cuts[k], end = cuts[k+1];
+    if (k && end == s.size() && end-first <= 2) {
+        int used = 0;
+        for (size_t i = first; i < end; ++i) used += width(s[i]);
+        while (first && used + width(s[first-1]) <= 14) used += width(s[--first]);
+    }
+    return coded(std::vector<unsigned>(s.begin()+first, s.begin()+end));
+}
+
 // a street from the phone (UTF-8) for the top line (maxCols: 15 on the 6WB, 21 on the 6WA HUD)
 inline std::string street(const std::string& utf8, int maxCols = 15) { return coded(fitStreet(codePoints(utf8), maxCols)); }
 

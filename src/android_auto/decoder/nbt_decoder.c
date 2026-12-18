@@ -843,6 +843,10 @@ static void panel_compose(void)
      * Touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/f11-overlay-off to revert to the stock Trip computer box. */
     {
         char f11[1024];
+        struct stat diag_stat;
+        const int paused = access("/fs/ram3/f11-commute.lock/owner", F_OK) == 0;
+        const int stale = stat("/fs/ram3/nbt-f11-diag-overlay", &diag_stat) != 0 ||
+                          difftime(time(NULL), diag_stat.st_mtime) > 15;
         if (access(RT_DIR "/f11-overlay-off", F_OK) != 0 &&
             panel_read("/fs/ram3/nbt-f11-diag-overlay", f11, sizeof(f11))) {
             double rpm = 0, boost = 0, clt = 0, atf = 0, eoil = 0, egt = 0, batt = 0;
@@ -871,6 +875,11 @@ static void panel_compose(void)
             if ((p = strstr(f11, "tja="))) tja = atoi(p + 4);
 
             memset(g_panel.draw, PANEL_BG, (size_t)g_panel.w * (size_t)g_panel.h);
+            if (paused || stale || !conn) {
+                panel_text_at(paused ? "DIAG PAUSED" : "BMW WAIT", R, PANEL_PAD_Y, 0);
+                g_panel.have = 1;
+                return;
+            }
             const char* title = conn ? "BMW LIVE" : "BMW WAIT";
             panel_text_at(title, R, PANEL_PAD_Y, 0);
             const char* tag = tja ? "[TJA]" : "xDrive";
@@ -2129,6 +2138,7 @@ static volatile int g_stream_primed;   /* WalServer has received at least one fr
 static long long g_notice_refresh_at;   /* next WAL place/viewport/order/visible refresh while alone over iDrive */
 
 static int camera_coming(long long now);
+static volatile int parking_inhibit;
 
 /* the display thread: presenting for the box alone or not, and a present now */
 static void notice_window(int on, int kick)
@@ -2433,6 +2443,11 @@ static void* display_thread(void* arg)
         }
         /* the stability notice only (g_notice_started): a present now, presents for it alone, priming its stream */
         int kick = 0, notice = 0, prime = 0;
+        if (parking_inhibit) {
+            pthread_mutex_unlock(&g_box.lock);
+            usleep(16000);
+            continue;
+        }
         if (g_notice_started) {
             kick = g_notice_kick;
             notice = g_notice_window;
@@ -2441,6 +2456,12 @@ static void* display_thread(void* arg)
         }
         const int show = g_box.showing;
         pthread_mutex_unlock(&g_box.lock);
+        /* Includes the first-boot notice and priming frames, even when
+         * the phone window is already hidden. Never prime over reverse. */
+        if (parking_inhibit) {
+            if (prime > 0) usleep(16000);
+            continue;
+        }
         if (g_win.shown == 1) {
             car_present(&g_box.pic[show], repeat);
             if (g_notice_started)
@@ -2576,32 +2597,33 @@ static int car_value(const char* path)
     return *d ? atoi(d) : -1;
 }
 
-/* 2: reverse just engaged (for 1 s), 1: parking assistant on, 0: neither.
+/* 2: reverse or release guard, 1: parking assistant on, 0: neither.
  * Our picture has to stop at once: the window server needs about 0.25 s of silence from our stream before the
  * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). */
 static int camera_coming(long long now)
 {
-    static long long read_at, reverse_until, pdc_settle_until;
+    static long long read_at, release_at;
     static int gear = -1, pdc = -1;
     if (now >= read_at) {
         read_at = now + 20;
         /* the plugin empties the file before writing: no number keeps the last value */
         const int g = car_value(GEAR_FILE), p = car_value(PDC_FILE);
-        if (g >= 0) {
-            if (g == GEAR_REVERSE && gear != GEAR_REVERSE)
-                reverse_until = now + 1000;
-            gear = g;
+        const int was_active = gear == GEAR_REVERSE || pdc == PDC_ON || pdc == 3;
+        if (g >= 0) gear = g;
+        if (p == 1 || p == 2 || p == 3) pdc = p;
+        const int active = gear == GEAR_REVERSE || pdc == PDC_ON || pdc == 3;
+        if (active) {
+            parking_inhibit = 1;
+            if (!was_active) say("parking: inhibit AA gear=%d pdc=%d", gear, pdc);
+        } else if (was_active) {
+            release_at = now + 1000;
+            say("parking: reverse and PDC clear, waiting 1000 ms");
+        } else if (parking_inhibit && now >= release_at) {
+            parking_inhibit = 0;
+            say("parking: AA presentation allowed");
         }
-        if ((pdc == PDC_ON || pdc == 3) && p == 2) {
-            /* Allow the parking surface to retire before revealing AA.
-             * Only the edge arms the delay, never repeated close reports. */
-            pdc_settle_until = now + 350;
-            printf("[decoder] PDC close: holding video for 350ms\n");
-        }
-        if (p >= 0)
-            pdc = p;
     }
-    return (now < reverse_until || now < pdc_settle_until) ? 2 : (pdc == PDC_ON || pdc == 3);
+    return gear == GEAR_REVERSE || now < release_at ? 2 : (pdc == PDC_ON || pdc == 3);
 }
 
 static void window_policy_locked(void);
@@ -2618,7 +2640,7 @@ static void window_policy_locked(void)
     const int camera = camera_coming(now);   /* 2: reverse just engaged, 1: parking assistant on */
     /* a picture of this session first: the stream still holds the previous session's last one */
     const int page = access(HIDDEN_FILE, F_OK) != 0;
-    int show = g_win.last_picture && page && session_running(now) && !debug_interaction(now) && camera != 2;
+    int show = g_win.last_picture && page && session_running(now) && !debug_interaction(now) && !camera && !parking_inhibit;
     if (!page)
         g_win.away_at = now;
     if (show && picture_stale(now, g_win.last_picture, g_win.away_at, g_opt.stale_ms)) {

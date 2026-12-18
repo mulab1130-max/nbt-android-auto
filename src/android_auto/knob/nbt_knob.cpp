@@ -3430,7 +3430,12 @@ std::string nowTitle() {
 // the title as the track list shows it: "|| " before it while paused (user 2026-12-04; the cluster's font has no
 // play / pause signs, car 2026-12-04: ASCII is safe), nothing while playing; /fs/ram3/nbt-aa-media (2 playing,
 // 3 paused) comes from either phone. A change of either redraws the list (step).
-std::string shownTitle() { return (mediaState() == 3 ? "|| " : "") + nowTitle(); }
+std::string shownTitle() {
+    const std::string title = nowTitle();
+    if (title.find_first_not_of(" \t\r\n") == std::string::npos)
+        return g_cur.kind == kMedia && !g_title.empty() ? g_title : "MEDIA";
+    return (mediaState() == 3 ? "|| " : "") + title;
+}
 // a track list can be shown: a session runs and its title comes (CarPlay always; Android Auto once the phone has sent
 // a title: before that, and with a phone that sends none, the roller keeps its keys)
 bool trackList() {
@@ -3438,8 +3443,8 @@ bool trackList() {
 }
 // the track list: the cluster draws symbol 01 (top) as next, 02 (bottom) as previous (car 2026-12-03, user); 10 s
 // (user: a track change can take a while over the network)
-void mediaList(unsigned focus) {
-    g_title = shownTitle();
+void mediaList(unsigned focus, const std::string& title = shownTitle()) {
+    g_title = title;
     begin(kMedia, kombi::skipListInfo(), kMediaMs);
     add(kombi::symbolRow(1, 2), "next");
     add(kombi::textRow(g_title, true), "playpause");
@@ -3697,9 +3702,10 @@ void step(nbt::most::Client& most) {
     if (g_cur.until && now >= g_cur.until) { close(most, "time"); return; }
     if (g_cur.kind == kMedia && now - g_titlePollMs >= 300) {
         g_titlePollMs = now;
-        if (shownTitle() != g_title) {
+        const std::string title = shownTitle();
+        if (title != g_title) {
             const long long until = g_cur.until;
-            mediaList(g_cur.focus);
+            mediaList(g_cur.focus, title);
             g_cur.until = until;
             show(most, "title");
             return;

@@ -68,6 +68,10 @@ static std::string bytes(const char* h) {   // "00 4e 2d" -> bytes
 }
 
 int main() {
+    check("first", ctext::roadPage("가나다라마바사아", 0), ctext::street("가나다라마바사"));
+    check("tail", ctext::roadPage("가나다라마바사아", 1), ctext::street("나다라마바사아"));
+    check("wrap", ctext::roadPage("가나다라마바사아", 2), ctext::street("가나다라마바사"));
+    check("short", ctext::roadPage("서울역", 1), ctext::street("서울역"));
     // streets Latin-1 holds: exactly as before (German, French, Spanish, Nordic; the short forms, "Richtung", the
     // 15-character cut on words and hard, empty)
     const char* same[] = {
