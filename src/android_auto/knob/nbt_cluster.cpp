@@ -236,6 +236,22 @@ void streetText(unsigned inst, const std::string& coded) {
     std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
 }
 
+// Experiment: can the HUD top-line TEXT take a colour? With the file red-test present, send 21B (colour) to the street
+// text instances every 3 s, stepping palette index 0..15; each step is logged so the car's view can be matched to an index.
+// Normal builds never touch it unless the file exists (delete it and restart the cluster to go back).
+const char* const kRedTestPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/red-test";
+void redTestTick(long long nowMs) {
+    static long long last = 0; static unsigned idx = 0; static bool said = false;
+    if (last != 0 && nowMs - last < 3000) return;
+    struct stat st;
+    if (stat(kRedTestPath, &st) != 0) { last = nowMs; return; }
+    last = nowMs;
+    idx = (idx + 1) & 15u;
+    if (!said) { printf("[cluster] red-test ON: stepping text colour 0..15 on 0x0C/0x02 every 3 s\n"); said = true; }
+    colour(0x0C, (uint8_t)idx); colour(0x02, (uint8_t)idx);
+    printf("[cluster] red-test: text colour index %u\n", idx);
+}
+
 // 6WA HUD: empty and hide the three texts (k6waHudStreet), so nothing of ours stays in the HUD after the guidance
 void hideHudTexts() {
     text(0x02, ""); visible(0x02, false);
@@ -1074,6 +1090,7 @@ int main(int argc, char** argv) {
                         shownStreet = street;
                     }
                 }
+                if (g_hud) redTestTick(t);
                 if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)
                     const int v = (wantTjaOnly || wantCamOnly) ? -1 : carrow::barValue(n.dist);
                     if (v >= 0) {
