@@ -297,7 +297,8 @@ def main():
     aa_inst_dir = ROOT / "installer"
     if not aa_inst_dir.is_dir():
         raise SystemExit(f"installer/ not found in {ROOT}")
-    shutil.copytree(aa_inst_dir, payload / "installer", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(aa_inst_dir, payload / "installer",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "test_*.py", "nbt_hmi_peek"))
 
     # 2. Copy prebuilt 4 iDrive plugins
     plugins_dir = ROOT / "build" / "f11_plugins"
