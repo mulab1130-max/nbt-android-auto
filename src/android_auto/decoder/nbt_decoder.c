@@ -2581,7 +2581,7 @@ static int car_value(const char* path)
  * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). */
 static int camera_coming(long long now)
 {
-    static long long read_at, reverse_until;
+    static long long read_at, reverse_until, pdc_settle_until;
     static int gear = -1, pdc = -1;
     if (now >= read_at) {
         read_at = now + 20;
@@ -2592,10 +2592,16 @@ static int camera_coming(long long now)
                 reverse_until = now + 1000;
             gear = g;
         }
+        if ((pdc == PDC_ON || pdc == 3) && p == 2) {
+            /* Allow the parking surface to retire before revealing AA.
+             * Only the edge arms the delay, never repeated close reports. */
+            pdc_settle_until = now + 350;
+            printf("[decoder] PDC close: holding video for 350ms\n");
+        }
         if (p >= 0)
             pdc = p;
     }
-    return now < reverse_until ? 2 : pdc == PDC_ON;
+    return (now < reverse_until || now < pdc_settle_until) ? 2 : (pdc == PDC_ON || pdc == 3);
 }
 
 static void window_policy_locked(void);

@@ -206,7 +206,8 @@ fi
 export NBT_AA_VERSION="${V:-unknown}" NBT_AA_SLOT="${S##*/}"
 cd $R
 NBT_VID_DPI=$DPI NBT_VID_INSETS=0,180,0,0 LD_LIBRARY_PATH=/opt/mm/lib:/opt/mm/lib/cinemo:/lib:/usr/lib ./native_service </dev/null >$NL 2>&1 &
-echo "native_service started pid=$!"
+service_pid=$!
+echo "native_service started pid=$service_pid"
 
 # Android Auto turn-by-turn in the instrument cluster (arrow, distance, street, road shield, lanes; nbt_cluster draws only
 # while the phone guides and yields to the iDrive navigation). Disable: touch $P/cluster-off
@@ -255,9 +256,26 @@ fi
 
 # Native diagnostic daemon for the 4 VehicleInformation iDrive plugins (DPF / DTC / Drivetrain / xDrive)
 if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86; then
-  slay nbt_diagd_x86 2>/dev/null
-  (sleep 4; LD_LIBRARY_PATH=/fs/sda0/lib:/lib:/opt/sys/lib /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 --gateway auto --fallback-gateway 169.254.98.45 --config /var/opt/hmi/data/rw/NbtF11Diag/n47d20d_dids.cfg --daemon </dev/null > /fs/ram3/nbt-f11-diagd.log 2>&1) </dev/null >/dev/null 2>&1 &
-  echo "nbt_diagd_x86 scheduled (4s delay)"
+  # The laptop owns tester F4 while its lease exists. Never kill a running
+  # diagnostic session. Limit recovery to three launches in a rolling 5 min.
+  (
+    sleep 4
+    lease=/fs/ram3/f11-commute.lock/owner
+    tick=0; oldest=-60; middle=-60; newest=-60
+    while kill -0 "$service_pid" 2>/dev/null && test -f "$R/service.lock"; do
+      if test ! -f "$lease" && test ! -e "$P/disabled" &&
+         test $((tick-newest)) -ge 6 && test $((tick-oldest)) -ge 60 &&
+         ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then
+        if test ! -f "$lease"; then
+          oldest=$middle; middle=$newest; newest=$tick
+          LD_LIBRARY_PATH=/fs/sda0/lib:/lib:/opt/sys/lib /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 --gateway auto --fallback-gateway 169.254.98.45 --config /var/opt/hmi/data/rw/NbtF11Diag/n47d20d_dids.cfg --daemon </dev/null >/fs/ram3/nbt-f11-diagd.log 2>&1 &
+          echo "diagd launch pid=$! tick=$tick"
+        fi
+      fi
+      sleep 5
+      tick=$((tick+1))
+    done
+  ) </dev/null >>"$LOG" 2>&1 &
 fi
 # Copies into $L whenever the public state changes (connecting, running, draining, ...), so the flash sees a few small
 # writes per session. The newest log of each session program as <kind>-last.log (carplay and nbt_decoder since

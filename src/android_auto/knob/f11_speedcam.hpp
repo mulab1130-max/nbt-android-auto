@@ -594,33 +594,38 @@ public:
         }
     }
 
-    static std::string formatHudTopLine(const CameraHit& h, bool withDist) {
+    static std::string formatHudTopLine(const CameraHit& h, bool withDist, bool warningPhase = false) {
+        if (h.over_limit && warningPhase) return "!!\xEA\xB2\xBD\xEA\xB3\xA0!!"; // !!경고!!
+        if (h.over_limit && h.dist_m > 0) {
+            std::string distance, unit;
+            formatDist(h.dist_m, distance, unit);
+            return distance + unit;
+        }
         char buf[64];
-        const char* warn = h.over_limit ? "!" : " ";
         if (h.cam_type == 6) {
             // Active section-average cruising
             if (withDist) {
                 if (h.dist_m >= 1000) {
-                    snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89%d %.1fkm",
-                             (unsigned)h.speed_kmh, warn, h.avg_kmh, (double)h.dist_m / 1000.0);
+                    snprintf(buf, sizeof(buf), "[%u] \xED\x8F\x89%d %.1fkm",
+                             (unsigned)h.speed_kmh, h.avg_kmh, (double)h.dist_m / 1000.0);
                 } else {
-                    snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89%d %dm",
-                             (unsigned)h.speed_kmh, warn, h.avg_kmh, h.dist_m);
+                    snprintf(buf, sizeof(buf), "[%u] \xED\x8F\x89%d %dm",
+                             (unsigned)h.speed_kmh, h.avg_kmh, h.dist_m);
                 }
             } else {
-                snprintf(buf, sizeof(buf), "[%u]%s\xED\x8F\x89\xEA\xB7\xA0 %dkm/h",
-                         (unsigned)h.speed_kmh, warn, h.avg_kmh);
+                snprintf(buf, sizeof(buf), "[%u] \xED\x8F\x89\xEA\xB7\xA0 %dkm/h",
+                         (unsigned)h.speed_kmh, h.avg_kmh);
             }
             return std::string(buf);
         }
         if (h.cam_type == 4 && h.avg_kmh > 0) {
             // Approaching section exit gate while tracking average
             if (withDist) {
-                snprintf(buf, sizeof(buf), "[%u]%s\xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d %dm",
-                         (unsigned)h.speed_kmh, warn, h.avg_kmh, h.dist_m);
+                snprintf(buf, sizeof(buf), "[%u] \xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d %dm",
+                         (unsigned)h.speed_kmh, h.avg_kmh, h.dist_m);
             } else {
-                snprintf(buf, sizeof(buf), "[%u]%s\xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d",
-                         (unsigned)h.speed_kmh, warn, h.avg_kmh);
+                snprintf(buf, sizeof(buf), "[%u] \xEC\xA2\x85\xEB\xA3\x8C \xED\x8F\x89%d",
+                         (unsigned)h.speed_kmh, h.avg_kmh);
             }
             return std::string(buf);
         }
@@ -631,10 +636,10 @@ public:
         else if (h.cam_type == 4) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\xA2\x85\xEB\xA3\x8C"; // 구간종료
         else if (h.cam_type == 5) kind = "\xEC\x9D\xB4\xEB\x8F\x99\xEC\x8B\x9D";             // 이동식
         if (withDist) {
-            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u]%s%s %dm", (unsigned)h.speed_kmh, warn, kind, h.dist_m);
+            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s %dm", (unsigned)h.speed_kmh, kind, h.dist_m);
             else snprintf(buf, sizeof(buf), "%s %dm", kind, h.dist_m);
         } else {
-            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u]%s%s", (unsigned)h.speed_kmh, warn, kind);
+            if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s", (unsigned)h.speed_kmh, kind);
             else snprintf(buf, sizeof(buf), "%s", kind);
         }
         return std::string(buf);

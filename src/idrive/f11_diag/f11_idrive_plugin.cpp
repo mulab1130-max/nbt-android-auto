@@ -306,7 +306,7 @@ struct F11App {
                 }
                 vizDirty = true;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
-                viz.connected = 0;
+                memset(&viz, 0, sizeof(viz));
                 FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
                 if (tf) {
                     char tbuf[2048];

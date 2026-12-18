@@ -836,6 +836,7 @@ int main(int argc, char** argv)
     int kept = 0; /* nbt_decoder left running for the next service run */
     int sess_bus = -1, sess_device = -1; /* the accessory-mode device of the last Android Auto session */
     int reconnect = 0; /* the session ended for a new DPI (RECONNECT_FILE): the phone again, not a failed attempt */
+    int soft_retry = 0;
     (void)argv;
     int guard = -1, lock = -1, bus, device, type, attempts = 0, resets = 0;
     long long absent_since = 0;
@@ -1443,8 +1444,12 @@ int main(int argc, char** argv)
                 /* a session that ran for a minute was a good one: its end is not a failed attempt (review 2026-11-09:
                  * the counter was only reset by unplugging, so the third normal session end of a drive showed
                  * "replug the phone") */
-                if (ms() - began >= 60000)
+                printf("[native] session %u ended after %lldms capture=%d decoder=%d stop=%d reconnect=%d\n",
+                       session, ms() - began, (int)capture.pid, (int)ndec.pid, stopping, reconnect);
+                if (ms() - began >= 60000) {
                     attempts = resets = 0;
+                    soft_retry = 0;
+                }
             }
         }
 
@@ -1500,6 +1505,13 @@ int main(int argc, char** argv)
             int b2 = -1, d2 = -1;
             if (find_phone(&b2, &d2) != PHONE_ACCESSORY || b2 != sess_bus || d2 != sess_device) {
                 printf("[native] the device reconnected by itself after session %u: no USB reset\n", session);
+                attempts = 0;
+                soft_retry = 0;
+            } else if (!stopping && !soft_retry && dmode && alive(&ndec)) {
+                /* Reuse the live decoder and retry the accessory handshake
+                 * once before the existing bounded USB reset path. */
+                printf("[native] session %u: retry once without resetting USB\n", session);
+                soft_retry = 1;
                 attempts = 0;
             }
         }

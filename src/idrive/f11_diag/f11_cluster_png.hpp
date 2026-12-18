@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 namespace f11viz {
 
@@ -584,6 +585,19 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
     cv.clear(C_BG);
 
     char v[32];
+    if (!t.connected) {
+        const bool paused = access("/fs/ram3/f11-commute.lock/owner", F_OK) == 0;
+        cv.drawTextCenter(W/2, 45, paused ? "DIAG PAUSED" : "RECONNECTING", 4, C_AMBER);
+        cv.drawTextCenter(W/2, 105, "RPM --   BOOST --   TORQUE --   ACCEL --", 2, C_LABEL);
+        cv.drawTextCenter(W/2, 160, "COOLANT       ENGINE OIL", 3, C_LABEL);
+        char coolant[16] = "--", oil[16] = "--";
+        if (t.coolant_c != 0) snprintf(coolant, sizeof(coolant), "%.0f*C", t.coolant_c);
+        if (t.engine_oil_c != 0) snprintf(oil, sizeof(oil), "%.0f*C", t.engine_oil_c);
+        cv.drawTextCenter(184, 207, coolant, 4, C_VALUE);
+        cv.drawTextCenter(455, 207, oil, 4, C_VALUE);
+        cv.drawTextCenter(W/2, 284, "TRANS --   DPF --   IN/IC --   BATT --", 2, C_LABEL);
+        return encodeCompressedRgb24Png(cv, H, outPng, outMax);
+    }
     const float trqDisp = (t.rpm < 100.0f || t.eng_trq_nm < 0.0f) ? 0.0f : t.eng_trq_nm;
 
     // Top row: 4 large circular arc gauges across 668px (centers at 85, 251, 417, 583; r=70)

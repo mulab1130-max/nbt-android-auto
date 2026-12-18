@@ -5,6 +5,27 @@
 #include <time.h>
 
 int main(int argc, char** argv) {
+    f11cam::CameraHit sample;
+    sample.active = true;
+    sample.speed_kmh = 80;
+    sample.dist_m = 150;
+    const int types[] = {1, 4, 6};
+    for (int i = 0; i < 3; ++i) {
+        sample.cam_type = types[i];
+        sample.avg_kmh = i ? 86 : 0;
+        for (int nav = 0; nav < 2; ++nav) {
+            sample.over_limit = false;
+            const std::string normal = f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, true);
+            assert(normal.find("[80] ") == 0 && normal.find('!') == std::string::npos);
+            sample.over_limit = true;
+            sample.dist_m = 150;
+            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false) == "150m");
+            sample.dist_m = 1200;
+            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false) == "1.2km");
+            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, true) == "!!경고!!");
+        }
+    }
+    if (argc == 2 && strcmp(argv[1], "--hud-only") == 0) return 0;
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path/to/cameras.bin>\n", argv[0]);
         return 2;
