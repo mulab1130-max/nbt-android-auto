@@ -236,6 +236,28 @@ void streetText(unsigned inst, const std::string& coded) {
     std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
 }
 
+// cam-demo: with the file cam-demo present a fake fixed camera ([80], 900 m -> 20 m over 40 s, over the limit in the
+// second half) feeds the HUD, so icon / flashing / street-camera alternation can be checked while parked.
+const char* const kCamDemoPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cam-demo";
+bool camDemoOn(long long nowMs) {
+    static long long last = 0; static bool on = false;
+    if (last == 0 || nowMs - last >= 1000) {
+        struct stat st; last = nowMs;
+        const bool now = stat(kCamDemoPath, &st) == 0;
+        if (now != on) printf("[cluster] cam-demo %s\n", now ? "ON" : "OFF");
+        on = now;
+    }
+    return on;
+}
+f11cam::CameraHit camDemoHit(long long nowMs) {
+    f11cam::CameraHit h;
+    const int ph = (int)((nowMs / 1000) % 40);
+    h.active = true; h.cam_type = 1; h.speed_kmh = 80;
+    h.dist_m = ((900 - ph * 22) / 10) * 10; if (h.dist_m < 20) h.dist_m = 20;
+    h.over_limit = ph >= 20;
+    return h;
+}
+
 // Experiment: can the HUD top-line TEXT take a colour? With the file red-test present, send 21B (colour) to the street
 // text instances every 3 s, stepping palette index 0..15; each step is logged so the car's view can be matched to an index.
 // Normal builds never touch it unless the file exists (delete it and restart the cluster to go back).
@@ -967,7 +989,7 @@ int main(int argc, char** argv) {
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool tja = !bmw && readTjaActive();
-        const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
+        const f11cam::CameraHit cam = !bmw ? (camDemoOn(t) ? camDemoHit(t) : camEngine.query(t, camIncludeC)) : f11cam::CameraHit();
         std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
         if (camToast.empty() && !bmw && !cam.active && freewareNoticeActive(t)) {
             camToast = "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC\xED\x8C\x90-\xEC\x9C\xA0\xEB\xA3\x8C\xEC\x9E\x91\xEC\x97\x85\xEA\xB8\x88\xEC\xA7\x80"; // 무료배포판-유료작업금지
