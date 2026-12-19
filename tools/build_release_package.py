@@ -72,6 +72,19 @@ INSTALLER_DIR = PAYLOAD / "installer"
 DIAG_REMOTE_DIR = "/var/opt/hmi/data/rw/NbtF11Diag"
 F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa"
 F15_HUD_OLD = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
+DEFAULT_HU = "169.254.199.99"
+
+
+def local_password(launcher):
+    # Read only from the enclosing development checkout, never the payload.
+    for root in launcher.resolve().parents:
+        if (root / "tools" / "f11_all_in_one_installer.py").is_file():
+            try:
+                with (root / "local" / "password.txt").open(encoding="utf-8-sig") as f:
+                    return f.readline().strip()
+            except (OSError, UnicodeError):
+                return ""
+    return ""
 
 
 def _import_paramiko():
@@ -148,10 +161,12 @@ class ReleaseInstallerApp:
         conn_f = ttk.LabelFrame(self.root, text="1. HU_NBT 연결 정보 (ENET 연결 + 이그니션 ON)")
         conn_f.pack(fill="x", padx=12, pady=6)
         ttk.Label(conn_f, text="HU_NBT IP:").grid(row=0, column=0, padx=8, pady=6, sticky="w")
-        self.host_var = tk.StringVar(value="169.254.199.99")
+        self.host_var = tk.StringVar(value=DEFAULT_HU)
         ttk.Entry(conn_f, textvariable=self.host_var, width=20).grid(row=0, column=1, padx=4, pady=6, sticky="w")
         ttk.Label(conn_f, text="SSH Root 비밀번호:").grid(row=0, column=2, padx=(16, 4), pady=6, sticky="w")
-        self.pass_var = tk.StringVar(value="")
+        launcher = Path(sys.executable if getattr(sys, "frozen", False) else __file__)
+        self.pass_var = tk.StringVar(value=local_password(launcher))
+        self.host_var.trace_add("write", self._host_changed)
         ttk.Entry(conn_f, textvariable=self.pass_var, show="*", width=22).grid(row=0, column=3, padx=4, pady=6, sticky="w")
 
         opt_f = ttk.LabelFrame(self.root, text="2. 설치 항목")
@@ -183,6 +198,10 @@ class ReleaseInstallerApp:
             self.txt.insert("end", self.log_q.get_nowait() + "\n")
             self.txt.see("end")
         self.root.after(100, self._poll_log)
+
+    def _host_changed(self, *_):
+        if self.host_var.get().strip() != DEFAULT_HU:
+            self.pass_var.set("")
 
     def on_install(self):
         if self.busy:
