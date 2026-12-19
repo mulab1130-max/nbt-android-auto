@@ -262,12 +262,20 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86; then
     sleep 4
     lease=/fs/ram3/f11-commute.lock/owner
     tick=0; oldest=-60; middle=-60; newest=-60
-    while kill -0 "$service_pid" 2>/dev/null && test -f "$R/service.lock"; do
-      if test ! -f "$lease" && test ! -e "$P/disabled" &&
+    echo "diagd supervisor started service=$service_pid"
+    while kill -0 "$service_pid" 2>/dev/null; do
+      # A slow boot may publish service.lock after the first check. Keep
+      # watching the original child but never launch without its lock.
+      if test ! -f "$R/service.lock"; then
+        if test "$tick" -eq 0; then echo "diagd waiting for service.lock"; fi
+      elif test ! -f "$lease" && test ! -e "$P/disabled" &&
          test $((tick-newest)) -ge 6 && test $((tick-oldest)) -ge 60 &&
          ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then
         if test ! -f "$lease"; then
           oldest=$middle; middle=$newest; newest=$tick
+          if test -s /fs/ram3/nbt-f11-diagd.log; then
+            mv -f /fs/ram3/nbt-f11-diagd.log /fs/ram3/nbt-f11-diagd.previous.log
+          fi
           LD_LIBRARY_PATH=/fs/sda0/lib:/lib:/opt/sys/lib /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 --gateway auto --fallback-gateway 169.254.98.45 --config /var/opt/hmi/data/rw/NbtF11Diag/n47d20d_dids.cfg --daemon </dev/null >/fs/ram3/nbt-f11-diagd.log 2>&1 &
           echo "diagd launch pid=$! tick=$tick"
         fi
@@ -275,6 +283,7 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86; then
       sleep 5
       tick=$((tick+1))
     done
+    echo "diagd supervisor ended service=$service_pid tick=$tick"
   ) </dev/null >>"$LOG" 2>&1 &
 fi
 # Copies into $L whenever the public state changes (connecting, running, draining, ...), so the flash sees a few small
