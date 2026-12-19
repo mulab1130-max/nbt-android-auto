@@ -227,11 +227,11 @@ void text(unsigned inst, const std::string& iso) {
 }
 // the street: coding, text and end as ctext::street() made them. One in UTF-16 goes after an empty ISO text, so a
 // cluster that refuses UTF-16 shows no street rather than the one before (not car-tested: cluster_text.hpp).
-void streetText(unsigned inst, const std::string& coded) {
+void streetText(unsigned inst, const std::string& coded, bool clearFirst = true) {
     static bool said = false;
     if (ctext::wide(coded)) {
         if (!said) { printf("[cluster] street outside Latin-1: sent in UTF-16\n"); said = true; }
-        text(inst, "");
+        if (clearFirst) text(inst, "");
     }
     std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
 }
@@ -1079,14 +1079,15 @@ int main(int argc, char** argv) {
                         pageStart = t;
                     }
                     const std::string street = roadVisible
-                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1500))
+                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000))
                         : ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
                         if (wantNav && cam.active && (n.dist < 0 || n.dist > 80)) {
                             printf("[cluster] 6WA CAM nav top-line: %s (nav dist=%lld)\n", roadText.c_str(), n.dist);
                         }
-                        streetText(k6waHudStreet, street);
-                        streetText(0x02, street);
+                        // F11 6WA HUD supports UTF-16BE natively; skip blank ISO pre-clear to avoid empty-page flicker.
+                        streetText(k6waHudStreet, street, false);
+                        streetText(0x02, street, false);
                         shownStreet = street;
                     }
                 }

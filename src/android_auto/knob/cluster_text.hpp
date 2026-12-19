@@ -115,26 +115,132 @@ inline std::string coded(const std::vector<unsigned>& s) {
 }
 inline bool wide(const std::string& codedText) { return !codedText.empty() && codedText[0] == '\0'; }
 
-// Older F11 HUD: seven Hangul glyphs. Keep the final page readable by
-// overlapping short final pages instead of leaving a single trailing glyph.
-inline std::string roadPage(const std::string& utf8, unsigned page) {
-    const std::vector<unsigned> s = codePoints(utf8);
+// Trim leading/trailing spaces and clause/sub-clause punctuation (',' / '·' / '/').
+inline bool isClauseSep(unsigned c) { return c == ','; }
+inline bool isSubSep(unsigned c) { return c == 0x00B7 || c == '/'; }
+inline std::vector<unsigned> trimRoad(const std::vector<unsigned>& s, size_t a, size_t b) {
+    while (a < b && (s[a] == ' ' || isClauseSep(s[a]) || isSubSep(s[a]))) ++a;
+    while (b > a && (s[b - 1] == ' ' || isClauseSep(s[b - 1]) || isSubSep(s[b - 1]))) --b;
+    return std::vector<unsigned>(s.begin() + a, s.begin() + b);
+}
+// Standalone direction suffixes ("방면", "방향", "쪽") carry no destination info on their own page.
+inline bool isOrphanSuffix(const std::vector<unsigned>& s) {
+    return (s.size() == 2 && s[0] == 0xBC29 && (s[1] == 0xBA74 || s[1] == 0xD5A5)) ||
+           (s.size() == 1 && s[0] == 0xCABD);
+}
+inline bool endsWith2(const std::vector<unsigned>& s, size_t n, unsigned a, unsigned b) {
+    return n >= 2 && s[n - 2] == a && s[n - 1] == b;
+}
+// Recognizes a leading road/junction name ("올림픽대로", "강변북로", "한남대교", "유성IC", "서대전네거리", etc.)
+// so that when a multi-page clause must split, we break right after the road name instead of gluing the first
+// destination word onto it ("올림픽대로 잠실 강남 방면" -> "[올림픽대로]" | "[잠실 강남 방면]").
+inline bool isRoadHead(const std::vector<unsigned>& c, size_t end) {
+    if (end < 2) return false;
+    const unsigned last = c[end - 1];
+    if (last == 0xB85C || last == 0xAE38 || last == 0xAD50) return true;  // 로, 길, 교
+    if (endsWith2(c, end, 0xD130, 0xB110)) return true;                   // 터널
+    if (endsWith2(c, end, 0xCC28, 0xB3C4)) return true;                   // 차도 (지하차도/고가차도)
+    if (endsWith2(c, end, 0xACE0, 0xAC00)) return true;                   // 고가
+    if (endsWith2(c, end, 0xAC70, 0xB9AC)) return true;                   // 거리 (네거리/사거리/삼거리)
+    if (endsWith2(c, end, 'I', 'C') || endsWith2(c, end, 'J', 'C') || endsWith2(c, end, 'T', 'G')) return true;
+    if (end >= 3 && c[end - 3] == 'J' && c[end - 2] == 'C' && c[end - 1] == 'T') return true;
+    return false;
+}
+inline bool shouldGlueNext(const std::vector<unsigned>& c, size_t nextPos) {
+    if (nextPos >= c.size()) return true;
+    const unsigned ch = c[nextPos];
+    if (ch >= '0' && ch <= '9') return true;                              // e.g. "둔산남로 105번길", "종로 3가"
+    if (ch == 0xCABD) return true;                                        // 쪽
+    if (nextPos + 1 < c.size() && ch == 0xBC29 && (c[nextPos + 1] == 0xBA74 || c[nextPos + 1] == 0xD5A5))
+        return true;                                                      // 방면 / 방향
+    return false;
+}
+
+// F11 6WA HUD road paging: fit up to maxCols (default 16 cols = 8 Hangul glyphs
+// or 7 Hangul + spaces, well inside the 21-col HUD top line). Split on commas
+// first, separate a leading road/junction name from its destination list when a
+// clause overflows, keep short '·'/'/' pairs intact unless a single token exceeds
+// maxCols, and drop orphan trailing "방면"/"방향"/"쪽" pages.
+inline std::string roadPage(const std::string& utf8, unsigned page, int maxCols = 16) {
+    const std::vector<unsigned> raw = codePoints(utf8);
+    const std::vector<unsigned> s = trimRoad(raw, 0, raw.size());
     const int cols = width(s, s.size());
-    if (cols <= 14 || cols == (int)s.size()) return coded(fitStreet(s, 21));
-    std::vector<size_t> cuts(1, 0);
-    for (size_t i = 0; i < s.size();) {
-        int used = 0;
-        while (i < s.size() && used + width(s[i]) <= 14) used += width(s[i++]);
-        cuts.push_back(i);
+    if (cols <= maxCols || cols == (int)s.size()) return coded(fitStreet(s, 21));
+
+    // 1) Split into trimmed clauses on ','
+    std::vector<std::vector<unsigned> > clauses;
+    size_t start = 0;
+    for (size_t i = 0; i <= s.size(); ++i) {
+        if (i == s.size() || isClauseSep(s[i])) {
+            std::vector<unsigned> c = trimRoad(s, start, i);
+            if (!c.empty()) clauses.push_back(c);
+            start = i + 1;
+        }
     }
-    const size_t k = page % (cuts.size() - 1);
-    size_t first = cuts[k], end = cuts[k+1];
-    if (k && end == s.size() && end-first <= 2) {
-        int used = 0;
-        for (size_t i = first; i < end; ++i) used += width(s[i]);
-        while (first && used + width(s[first-1]) <= 14) used += width(s[--first]);
+    if (clauses.empty()) return coded(s);
+
+    // 2) Paginate each clause by semantic road-head + word boundaries ('·'/'/' as secondary break only if needed)
+    std::vector<std::vector<unsigned> > pages;
+    for (size_t ci = 0; ci < clauses.size(); ++ci) {
+        const std::vector<unsigned>& c = clauses[ci];
+        if (width(c, c.size()) <= maxCols) {
+            pages.push_back(c);
+            continue;
+        }
+        const size_t clauseBase = pages.size();
+        size_t pos = 0;
+        // If the clause starts with a road/junction name followed by destination words, give the road name its own page.
+        size_t firstSpace = 0;
+        while (firstSpace < c.size() && c[firstSpace] != ' ') ++firstSpace;
+        if (firstSpace > 0 && firstSpace < c.size() && width(c, firstSpace) <= maxCols &&
+            isRoadHead(c, firstSpace)) {
+            size_t nextPos = firstSpace;
+            while (nextPos < c.size() && c[nextPos] == ' ') ++nextPos;
+            if (!shouldGlueNext(c, nextPos)) {
+                std::vector<unsigned> head = trimRoad(c, 0, firstSpace);
+                if (!head.empty()) pages.push_back(head);
+                pos = nextPos;
+            }
+        }
+        while (pos < c.size()) {
+            while (pos < c.size() && (c[pos] == ' ' || isSubSep(c[pos]))) ++pos;
+            if (pos >= c.size()) break;
+            size_t fitEnd = pos;
+            int used = 0;
+            size_t lastSpace = std::string::npos;
+            size_t lastSubSep = std::string::npos;
+            while (fitEnd < c.size() && used + width(c[fitEnd]) <= maxCols) {
+                if (c[fitEnd] == ' ' && used >= 4) lastSpace = fitEnd;
+                else if (isSubSep(c[fitEnd]) && used >= 4) lastSubSep = fitEnd;
+                used += width(c[fitEnd]);
+                ++fitEnd;
+            }
+            if (fitEnd == pos) { fitEnd = pos + 1; }  // safety: always advance
+            size_t cut = fitEnd;
+            if (fitEnd < c.size() && c[fitEnd] != ' ' && !isSubSep(c[fitEnd])) {
+                if (lastSpace != std::string::npos) cut = lastSpace;
+                else if (lastSubSep != std::string::npos) cut = lastSubSep;
+            }
+            // If this is the final tiny sliver (<= 2 glyphs) of an unbroken word, overlap cleanly
+            size_t first = pos;
+            if (cut == c.size() && first > 0 && cut - first <= 2) {
+                int tailUsed = 0;
+                for (size_t j = first; j < cut; ++j) tailUsed += width(c[j]);
+                while (first > 0 && c[first - 1] != ' ' && !isSubSep(c[first - 1]) &&
+                       tailUsed + width(c[first - 1]) <= maxCols) {
+                    tailUsed += width(c[--first]);
+                }
+            }
+            std::vector<unsigned> chunk = trimRoad(c, first, cut);
+            if (!chunk.empty()) pages.push_back(chunk);
+            pos = cut;
+        }
+        if (pages.size() > clauseBase + 1 && isOrphanSuffix(pages.back())) {
+            pages.pop_back();
+        }
     }
-    return coded(std::vector<unsigned>(s.begin()+first, s.begin()+end));
+    if (pages.empty()) return coded(s);
+    return coded(pages[page % pages.size()]);
 }
 
 // a street from the phone (UTF-8) for the top line (maxCols: 15 on the 6WB, 21 on the 6WA HUD)

@@ -68,10 +68,22 @@ static std::string bytes(const char* h) {   // "00 4e 2d" -> bytes
 }
 
 int main() {
-    check("first", ctext::roadPage("가나다라마바사아", 0), ctext::street("가나다라마바사"));
-    check("tail", ctext::roadPage("가나다라마바사아", 1), ctext::street("나다라마바사아"));
-    check("wrap", ctext::roadPage("가나다라마바사아", 2), ctext::street("가나다라마바사"));
-    check("short", ctext::roadPage("서울역", 1), ctext::street("서울역"));
+    check("clause0", ctext::roadPage("정부대전청사, 복합터미널 방면", 0), ctext::street("정부대전청사", 21));
+    check("clause1", ctext::roadPage("정부대전청사, 복합터미널 방면", 1), ctext::street("복합터미널 방면", 21));
+    check("clause_wrap", ctext::roadPage("정부대전청사, 복합터미널 방면", 2), ctext::street("정부대전청사", 21));
+    check("word0", ctext::roadPage("한밭대로 대전시청 방면", 0), ctext::street("한밭대로", 21));
+    check("word1", ctext::roadPage("한밭대로 대전시청 방면", 1), ctext::street("대전시청 방면", 21));
+    check("roadhead0", ctext::roadPage("올림픽대로 잠실 강남 방면", 0), ctext::street("올림픽대로", 21));
+    check("roadhead1", ctext::roadPage("올림픽대로 잠실 강남 방면", 1), ctext::street("잠실 강남 방면", 21));
+    check("subsep_keep0", ctext::roadPage("유성IC, 세종·공주 방면", 0), ctext::street("유성IC", 21));
+    check("subsep_keep1", ctext::roadPage("유성IC, 세종·공주 방면", 1), ctext::street("세종·공주 방면", 21));
+    check("orphan_drop0", ctext::roadPage("계룡로 갑천대교네거리 방면", 0), ctext::street("계룡로", 21));
+    check("orphan_drop1", ctext::roadPage("계룡로 갑천대교네거리 방면", 1), ctext::street("갑천대교네거리", 21));
+    check("orphan_drop_wrap", ctext::roadPage("계룡로 갑천대교네거리 방면", 2), ctext::street("계룡로", 21));
+    check("fit8", ctext::roadPage("가나다라마바사아", 0), ctext::street("가나다라마바사아", 21));
+    check("hard0", ctext::roadPage("가나다라마바사아자", 0), ctext::street("가나다라마바사아", 21));
+    check("hard1", ctext::roadPage("가나다라마바사아자", 1), ctext::street("나다라마바사아자", 21));
+    check("short", ctext::roadPage("서울역", 1), ctext::street("서울역", 21));
     // streets Latin-1 holds: exactly as before (German, French, Spanish, Nordic; the short forms, "Richtung", the
     // 15-character cut on words and hard, empty)
     const char* same[] = {
