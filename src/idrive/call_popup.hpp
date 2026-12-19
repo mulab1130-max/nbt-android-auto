@@ -41,8 +41,10 @@ struct Gate {
         if(kind==Other)return false;
         poll(v.eligible(),up,now);
         if(!v.eligible() || !ucid || ucid>=0xffff){clear();return false;}
-        if(kind==Incoming){
-            // The BMW ring notification can precede the audio connection.
+        if(kind==Incoming || (kind==Active && !id && !up)){
+            // The BMW ring/dial notification precedes the audio connection (~320-350 ms
+            // in F11 car logs). Allowing a fresh Active only when !id && !up covers
+            // outgoing calls without ever suppressing mid-call popups after PDC/revoke.
             id=ucid;started=now;matched=up;return true;
         }
         if(ucid!=id || !matched){clear();return false;}

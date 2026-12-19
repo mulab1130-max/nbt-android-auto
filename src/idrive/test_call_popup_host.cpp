@@ -77,5 +77,14 @@ int main(){
     CHECK(!s.decide(Incoming,9,false,true,true,5010));
     s.sample(false,true,5020);
     CHECK(!s.decide(Incoming,9,true,true,true,5020));
+    // Outgoing call: fresh Active arrives before kCall (up=false), then follow-up Active after up=true.
+    s.sample(true,false,6000);
+    CHECK(s.decide(Active,10,true,false,true,6000));
+    s.sample(true,true,6350);
+    CHECK(s.decide(Active,10,true,true,true,6500));
+    CHECK(!s.decide(Active,11,true,true,true,6550));
+    s.sample(true,false,7000);
+    // Mid-call Active with up=true and no tracked id still passes through to BMW.
+    CHECK(!s.decide(Active,12,true,true,true,7050));
     return 0;
 }
