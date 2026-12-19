@@ -27,6 +27,9 @@
 #include "nbt_image_abi.hpp"
 #include "pdc_state.hpp"
 #include "call_focus.hpp"
+#ifdef F11_CID
+#include "call_popup.hpp"
+#endif
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -580,7 +583,7 @@ unsigned readStatus(bool* running) {
     g_phoneKind=strstr(buf,"kind=carplay")?2:strstr(buf,"kind=android")?1:0;
     // 2026-11-24: a setting change started nbt_decoder again, its picture comes back only after a reboot ("Restart
     // system" below on the same page)
-    return strstr(buf,"reboot=1")?kTxtReboot:text;
+    return strstr(buf,"reboot=1")?static_cast<unsigned>(kTxtReboot):text;
 }
 class Entry;
 // --- hold states (car 2026-11-07, second design) ---------------------------------------------------------------------
@@ -670,11 +673,20 @@ void cdsLog(const char* name,const char* file,const bmw::BasicString<unsigned sh
     int fd=open(file,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd>=0){size_t l=strlen(text);text[l]='\n';write(fd,text,l+1);close(fd);}
 }
+#ifdef F11_CID
+static void cidParking(bool busy);
+static void cidGear(int gear);
+static void cidLeave();
+static void cidTick(bool running,bool up,long long now);
+#endif
 volatile int g_gear=-1;   // the last driving.gear number (pdc_state.hpp), -1 not known yet
 bool onGear(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("driving.gear","/fs/ram3/nbt-aa-gear",v);
     char text[160];cdsText(v,text,sizeof(text));
     const int g=carNumber(text);
+#ifdef F11_CID
+    cidGear(g);
+#endif
     if(g>=0)g_gear=g;
     return true;
 }
@@ -729,6 +741,9 @@ long long g_pdcOnMs=0;        // when it last came on
 const char* const kPdcFile="/fs/ram3/nbt-aa-pdc";   // CDS sensors.PDCStatus as text; nbt_decoder reads it every 20 ms
 // the parking assistant on (CDS PDCStatus 1, or iDrive opening its display, which can come first: pdc_state.hpp)
 void pdcOn(const char* why){
+#ifdef F11_CID
+    cidParking(true);
+#endif
     if(!g_pdcActive){
         g_pdcFromAa=access(kHidden,F_OK)!=0||now_ms()-g_aaLeftMs<3000||now_ms()-g_pdcOffMs<3000;
         g_pdcOnMs=now_ms();
@@ -739,6 +754,9 @@ void pdcOn(const char* why){
 }
 // the value nbt_decoder sees, ahead of the car's (1 = on: the picture goes at once; 2 = off)
 void pdcFile(int st){
+#ifdef F11_CID
+    cidParking(st!=2);
+#endif
     const int fd=open(kPdcFile,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd<0)return;
     char t[32];const int n=snprintf(t,sizeof t,"{\"PDCStatus\":%d}\n",st);
@@ -748,6 +766,9 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("sensors.PDCStatus",kPdcFile,v);
     char text[160];cdsText(v,text,sizeof(text));
     const int st=carNumber(text);
+#ifdef F11_CID
+    cidParking(st!=2);
+#endif
     if(st==1||st==3)pdcOn("parking assistant on, Android Auto was on screen");
     else if(st==2){
         g_pdcActive=false;
@@ -1365,6 +1386,9 @@ public:
         HoldSlot* s=static_cast<HoldSlot*>(self); Entry* e=s->e;
         bool focused=false;p.readBool(focused);
         if(focused)e->focusMask|=1u<<s->idx; else e->focusMask&=~(1u<<s->idx);
+#ifdef F11_CID
+        if(!e->holdFocused())cidLeave();
+#endif
         e->lastFocusMs=now_ms();
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
@@ -1419,6 +1443,9 @@ public:
         HoldSlot* s=static_cast<HoldSlot*>(self); Entry* e=s->e;
         bool visible=false;p.readBool(visible);
         if(visible)e->visibleMask|=1u<<s->idx; else e->visibleMask&=~(1u<<s->idx);
+#ifdef F11_CID
+        if(!e->holdVisible())cidLeave();
+#endif
         return true;
     }
 };
@@ -1611,6 +1638,9 @@ void TargetPoll::run() {
     {   // iDrive's call screens (see kCall)
         const long long now=now_ms();
         const bool up=access(kCall,F_OK)==0;
+#ifdef F11_CID
+        cidTick(running&&g_phoneKind==1,up,now);
+#endif
         if(up!=g_callUp){
             g_callUp=up;
             plog(up?"call: BMW ring/call up":"call: BMW ring/call gone",0);
@@ -3136,6 +3166,9 @@ public:
     void run() { if(!entry.stopping) oeDeferredTick(); }
 };
 static OeStart g_oeStart;
+#ifdef F11_CID
+#include "call_popup_f11.hpp"
+#endif
 
 bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& p,const bmw::Bundle& c) {
     if(created)return 0;
@@ -3240,6 +3273,9 @@ void destroy(bmw::IPluginApp* p) {
     plog("destroy()",0);
     g_stopping=1;
     entry.stopping=true;
+#ifdef F11_CID
+    cidStop();
+#endif
     oeRestoreVtables();
     touch(kHidden);
     touch(kHmiDown);

@@ -462,10 +462,10 @@ def slot_state(nbt, root=''):
     the one the slot file names ('a' when it is missing, as the loader reads it)."""
     running = None
     if not root:
-        _, out, _ = nbt.run("cat '%s'" % SLOT_INFO, check=False)
-        for line in out.decode('ascii', 'replace').splitlines():
-            if line.startswith('running=') and line[8:9] in ('a', 'b'):
-                running = line[8]
+        code, out, _ = nbt.run("cat '%s'" % SLOT_INFO, check=False)
+        markers = [line for line in out.splitlines() if line.startswith(b'running=')]
+        if code == 0 and markers in ([b'running=a'], [b'running=b']):
+            running = markers[0][-1:].decode('ascii')
     _, out, _ = nbt.run("cat '%s'" % (root + SLOT_FILE), check=False)
     selected = 'b' if out.decode('ascii', 'replace').strip().lower().startswith('b') else 'a'
     return running, selected
@@ -525,9 +525,18 @@ def install(nbt, log, root='', force=False, slot=None):
     if manifest.get('layout') != 'slots':
         raise InstallError(tr('old_payload'))
     log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
+    if manifest.get('f11_cid'):
+        # F11 upgrade only. Never infer the inactive slot from the selector
+        # when the loader's running marker is missing, including after rollback.
+        running, selected = slot_state(nbt, root)
+        if running not in ('a', 'b') or slot == running:
+            raise InstallError('F11 CID requires a known running slot and a different target slot.')
+        if nbt.run("test -f '%s/hud-6wa'" % RT_DIR, check=False)[0] != 0:
+            raise InstallError('F11 CID requires an existing F11 6WA installation.')
     preflight(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
-    running, selected = slot_state(nbt, root)
+    if not manifest.get('f11_cid'):
+        running, selected = slot_state(nbt, root)
     # by default the slot not running: the running version stays as the fallback (nothing running from a slot, as
     # before the first install with slots: the slot file's, a)
     target = slot or ('b' if running == 'a' else 'a' if running == 'b' else selected)
@@ -1017,6 +1026,8 @@ def run_gui(args):
     try:
         manifest = json.loads((payload_dir() / 'manifest.json').read_text(encoding='utf-8'))
         log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
+        if manifest.get('f11_cid'):
+            log('F11 CID candidate / 실차 미검증. 정차 상태에서만 시험하세요. 기존 실행 슬롯은 보존됩니다.')
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
     if paramiko is None:

@@ -165,7 +165,10 @@ def main():
         print('%-42s %8d' % (name, len(data)))
     # layout "slots": the installer refuses a payload without it (and an older installer this one, as its targets
     # name {slot})
-    (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'layout': 'slots', 'files': entries}, indent=2),
+    manifest = {'version': version, 'layout': 'slots', 'files': entries}
+    if b'CID F11 popup adapter ready' in (OUT / 'slot/libNbtAndroidAutoMain.so').read_bytes():
+        manifest['f11_cid'] = True
+    (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2),
                                        encoding='utf-8')
     print('payload', version, '->', OUT)
 

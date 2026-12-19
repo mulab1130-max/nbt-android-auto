@@ -465,7 +465,10 @@ def compile_all(b, work, out, hmi_libs):
             b.say("SKIPPED: FFmpeg build failed (%s)" % error)
 
     b.section("HMI plugin: the real plugin libNbtAndroidAutoMain.so (in a slot) and its loader libNbtAndroidAuto.so")
-    b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
+    # Only explicit F11 builds include the phone popup adapter. i486 emits
+    # inline cmpxchg instead of an unresolved __sync_bool_compare_and_swap_4.
+    cid = ["-DF11_CID", "-Wc,-march=i486"] if os.environ.get("NBT_F11_CID") == "1" else []
+    b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", *cid, "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
             "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAutoMain.so"),
             "-L" + hmi_libs.as_posix(), "-lAppFramework.A", "-lCoreFramework.A"], w / "src/idrive")
     # the loader (src/idrive/aa_loader.c): no library at all, no start files; its few functions come from the libc

@@ -30,6 +30,9 @@ class StandIn(m.Nbt):
         self.root = ''
         self.dry_run = dry_run
         self.files = {m.RT_DIR + '/slot-a/old_program': b'x'}
+        self.files[m.SLOT_INFO] = b'running=b\nselected=b\n'
+        self.files[m.SLOT_FILE] = b'b'
+        self.files[m.RT_DIR + '/hud-6wa'] = b''
         self.sent = []
 
     def execute(self, command, stdin, timeout, check):
@@ -51,6 +54,8 @@ class StandIn(m.Nbt):
             return 0, ('\n'.join(['.', '..'] + names) + '\n').encode(), b''
         if command.startswith('uname -s'):
             return 0, b'QNX\nx86pc\n6.5.0\n', b''
+        if command == "test -f '%s/hud-6wa'" % m.RT_DIR:
+            return int(m.RT_DIR + '/hud-6wa' not in self.files), b'', b''
         if command.startswith('test -d /opt/hmi/ID5') or command.startswith('test -e'):   # no NbtAad; removed
             return 1, b'', b''
         return 0, b'', b''
@@ -58,6 +63,24 @@ class StandIn(m.Nbt):
     def close(self):
         pass
 
+
+# --- Candidate must refuse before the first write, including a forced target.
+from unittest.mock import patch
+for invalid in (b'running=bad\n', b'running=b\nrunning=a\n', b'running=none\n'):
+    unit = StandIn()
+    unit.files[m.SLOT_INFO] = invalid
+    check(m.slot_state(unit)[0] is None, 'ambiguous or inactive slot is unknown')
+for missing, target in ((m.SLOT_INFO, None), (None, 'b'), (m.RT_DIR + '/hud-6wa', None)):
+    unit = StandIn()
+    if missing:
+        del unit.files[missing]
+    with patch.object(m, 'load_manifest', return_value={'layout': 'slots', 'f11_cid': True, 'files': []}):
+        try:
+            m.install(unit, lambda text: None, slot=target, force=True)
+            check(False, 'CID upgrade should have refused')
+        except m.InstallError as exc:
+            check('F11 CID requires' in str(exc) and all(m.reads_only(c) for c in unit.sent),
+                  'CID refused before writes: %s' % exc)
 
 # --- install, uninstall, logs through the check
 unit = StandIn()

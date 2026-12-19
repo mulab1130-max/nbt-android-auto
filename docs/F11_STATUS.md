@@ -1,5 +1,22 @@
 # F11 6WA + HUD | 2026-12-19
 
+## F11 CID 수신 화면 제어 후보판
+
+실차는 여전히 RVC3이다. 이번 후보판의 목표는 AA가 보이는 동안 수신과 응답에 딸린 CID 자동 전환을 막는 것이다. 실차 0프레임, 통화음과 마이크, MFL, 6WA 및 주차 화면 동작은 아직 측정하지 않았다. FAST의 대기 시간 변경은 원복했고 RVC3의 기존 복귀 동작을 유지한다.
+
+- **적용 범위** — F11 전용 빌드에서만 활성화한다. 기존 6WA 설정, 정상 OE 서비스와 주차 화면 감시, 일치하는 HMI 코드 및 테이블, AA 실행·포커스·표시, 유효한 기어와 PDC 해제를 요구한다. F6처럼 OE 통합이 꺼져 있으면 순정을 유지한다.
+- **연결 방식** — 전화 제어부의 자동 요청 두 곳만 식별한다. LegacyFW가 인자를 정리한 뒤 호출하는 CHmiPopupService 인스턴스에서 요청을 구분한다. 원본 테이블과 실행 코드는 수정하지 않는다. 복사한 테이블을 원자적으로 연결하고 종료 시 해당 테이블을 여전히 소유할 때만 복원한다. 다른 앱과 수동 요청은 기존 함수로 전달한다. 이 경로는 공통 팝업 서비스에 닿으므로 다른 팝업도 회귀 시험한다.
+- **우선권** — 내장 전화(NAD), 여러 통화, 일치하지 않는 통화 ID, 오래된 AA 상태, kLeave, 숨김, 후진, PDC 활성 및 해제 후 1초, 잠금 경합에서는 순정으로 넘긴다. 플러그인은 HFP 오디오, MFL, 계기판을 조작하지 않는다. 순정 팝업 준비 작업이 이미 일어난 뒤라서 포커스가 먼저 바뀌는지와 종료 시 후속 효과를 별도로 확인해야 한다.
+- **진단** — 플러그인 로그에 `CID F11 popup adapter ready`가 있어야 연결된 것이다. `CID automatic phone popup skipped`의 1은 수신, 2는 같은 통화의 응답 경로다. `passed`는 순정 위임이다. 표시가 실제 유지됐다는 뜻은 아니다. 새 로그에는 전화번호, 통화 ID, 위치를 남기지 않는다.
+- **중지와 복구** — `/var/opt/hmi/data/rw/NbtAndroidAutoRT/cid-popup.off`가 있으면 다음 요청부터 순정으로 넘긴다. 이전 슬롯으로 돌아가려면 iDrive의 슬롯 선택에서 이전 정상 버전을 지정하고 기존 NBT 재시작 절차를 따른다. HU에서 `/sbin/shutdown`은 금지한다.
+
+### 빌드와 검증
+
+1. 전용 빌드는 환경 변수 `NBT_F11_CID=1`을 설정한 프로세스에서 `python scripts/build_all.py`로 만든다. 일반 빌드는 이 기능을 포함하지 않는다. F11 CID 설치기는 실행 슬롯이 불명확하거나 대상과 같으면 쓰기 전에 중지한다. 기존 6WA 설정이 필요하다. 로컬 결과물과 `local/HmiMain3D`를 GitHub에 올리지 않는다.
+2. `src/idrive/test_call_popup_host.cpp`, `test_call_popup_threads_host.cpp`, `test_call_focus_host.cpp`, `test_pdc_state_host.cpp`와 `python installer/test_installer_guard.py`를 실행한다. 스레드 시험은 호스트 모델에서 실행한다.
+3. 로컬에 unicorn 2.1.4와 pyelftools 0.32가 있는 환경에서 `python scripts/test_call_popup_abi.py <빌드된 libNbtAndroidAutoMain.so 경로>`로 QNX x86 호출을 검증한다. 실제 HMI 파일과 QNX 플러그인을 읽고 서비스 객체와 외부 의존성은 모의로 제공한다. 이 시험은 QNX 스케줄러와 실제 차량의 화면을 재현하지 않는다.
+4. 정차 시험에서 수신 직전부터 응답·종료까지 순정 전화 화면 0프레임, AA 포커스 손실 0회, 전화 복귀 MENU/785 0회를 함께 확인한다. 수신 거절·부재중·발신·대기 통화, 양방향 음성, MFL 수신·종료, 6WA, 수동 TEL/MENU, AA 연결 해제, 볼륨 등 다른 팝업과 순정 후진/PDC 우선권도 확인한다. 문제가 있으면 시험을 중단하고 RVC3로 복구한다.
+
 ## 차량과 배포 상태
 
 - **현재 실차 설치:** **RVC3 (`78ffc7f`, `slot-b`)**
@@ -31,7 +48,8 @@
   - `PCC::updateCallTables: NewRinging: open incoming call popup = %s`: string `va = 0x0957c3d1`, ref **`va = 0x086727fd`**
   - `20CPhoneCallController` RTTI: `typeinfo va = 0x0957c778`, vtable 5개(`0x0957c688`, `0x0957c6d0`, `0x0957c6e8`, `0x0957c700`, `0x0957c734`).
   - 메인 vtable(`0x0957c688`, `offset_to_top=0`):
-    - **`slot 11` (`0x08672d80`)**: 내부에서 `updateCallTables`를 3곳(`0x8672dc1`, `0x8672e05`, `0x8672e2e`) 직접 호출.
+    - **`slot 11` (`0x08672d80`)**은 두 번째 인자를 0으로 놓고 `0x08672d8e`에서 `updateCallTables`로 점프한다. 세 직접 호출(`0x8672dc1`, `0x8672e05`, `0x8672e2e`)은 각각 별도 함수에 속한다.
+    - `0x08672812`에서 수신 팝업 허용 여부를 분기한다. `0x08672831`과 `0x086728f2`가 서로 다른 객체로 `LegacyFW::openPopup`을 호출한다.
     - 보조 슬롯: `slot 4` (`0x08671024`), `slot 15` (`0x08673112`).
   - `CIC*` 계열(`CICIncomingCallController`, `CICActiveCallController` 등)은 6WA 계기판용으로 CID와 별개.
   - 추가 관련 클래스: `CPhoneActivitySelection` (`typeinfo va = 0x0958367c`), `CPhoneActivity_CID_CT_Phone_IncomingCall`, `CPhoneActivity_CID_CT_Phone_ActiveCalls`, `CHmiPhoneApplication`.
