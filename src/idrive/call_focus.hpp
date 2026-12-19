@@ -10,8 +10,8 @@ inline Action decide(bool running, bool driverLeft, bool parking, bool focused,
     if (!running || driverLeft || parking) return Cancel;
     if (focused) return Wait;
     if (pending) return due ? Restore : Wait;
-    if (directAllowed && sinceMenu >= 3000) return Direct;
-    if (lostFor >= 2500 && sinceMenu >= 3000 && sinceDirect >= 1000) return Menu;
+    if (directAllowed && sinceMenu >= 1500) return Direct;
+    if (lostFor >= 1000 && sinceMenu >= 1500 && sinceDirect >= 1000) return Menu;
     return Wait;
 }
 }

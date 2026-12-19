@@ -1689,8 +1689,9 @@ void TargetPoll::run() {
             const bool parking=g_pdcActive||g_gear==kGearReverse||g_pdcReturnUntil||now-g_pdcOffMs<1000;
             const bool left=g_driverLeftMs>g_callStartMs||access(kLeave,F_OK)==0;
             const bool expired=!g_callUp&&now-g_callEndMs>6000;
-            const bool direct=g_phoneKind==1&&g_callUp&&!g_callDirectTried&&
-                now-g_callStartMs<=3000&&now-e->lastHoldMs>=1000&&!g_cs.on;
+            // Car 2026-12-19 (RVC2): actionEvent 785 alone was ignored 2/2 over BMW's HFP call screen.
+            // Use MENU -> actionEvent 785 directly with shorter car-tuned delays.
+            const bool direct=false;
             const callfocus::Action action=callfocus::decide(running&&!expired,left,parking,focused,
                 g_callShowAtMs!=0,now>=g_callShowAtMs,direct,g_lostSinceMs?now-g_lostSinceMs:0,
                 now-g_callShowMs,now-g_callDirectMs);
@@ -1715,7 +1716,7 @@ void TargetPoll::run() {
                 touch(kHidden);   // the call screen is on screen
                 int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
                 if(fd>=0){write(fd,"01\n",3);close(fd);}
-                g_callShowAtMs=now+900;
+                g_callShowAtMs=now+450;
                 plog("call screen over Android Auto -> MENU to iDrive",0);
             }
         }
