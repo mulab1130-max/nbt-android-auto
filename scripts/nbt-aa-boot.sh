@@ -255,12 +255,40 @@ if test -e $P/trace-cluster -a -f $P/cluster-trace.sh; then
 fi
 
 # Native diagnostic daemon for the 4 VehicleInformation iDrive plugins (DPF / DTC / Drivetrain / xDrive)
-if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86; then
+most_test=0
+case "$V" in
+  *-MOST1) if test -x "$S/most_dde" && test -s "$S/n47.cfg"; then most_test=1; fi ;;
+esac
+if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" = 1; then
   # The laptop owns tester F4 while its lease exists. Never kill a running
   # diagnostic session. Limit recovery to three launches in a rolling 5 min.
   (
     sleep 4
     lease=/fs/ram3/f11-commute.lock/owner
+    # Optional test slot only. Run before the normal diagnostic supervisor,
+    # at most once per RAM lifetime. Never start a second tester.
+    if test "$most_test" = 1 && test ! -e "$P/most.off" &&
+       mkdir /fs/ram3/f11-most-once 2>/dev/null; then
+      sleep 30
+      if kill -0 "$service_pid" 2>/dev/null && test -f "$R/service.lock" &&
+         test ! -f "$lease" && test ! -e "$P/disabled" && test ! -e "$P/most.off" &&
+         ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then
+        (
+          umask 077
+          D="$P/most-test"
+          mkdir -p "$D" || exit 1
+          for ext in csv status; do
+            test ! -f "$D/previous.$ext" || mv -f "$D/previous.$ext" "$D/older.$ext" || exit 1
+            test ! -f "$D/latest.$ext" || mv -f "$D/latest.$ext" "$D/previous.$ext" || exit 1
+          done
+          date > "$D/latest.status"
+          LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
+            "$S/most_dde" --record "$S/n47.cfg" "$service_pid" 3>"$D/latest.csv" </dev/null >/dev/null 2>/dev/null
+          echo "reader_exit=$?" >> "$D/latest.status"
+        )
+      fi
+    fi
+    test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || exit 0
     tick=0; oldest=-60; middle=-60; newest=-60
     echo "diagd supervisor started service=$service_pid"
     while kill -0 "$service_pid" 2>/dev/null; do
