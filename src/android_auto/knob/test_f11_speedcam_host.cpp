@@ -19,12 +19,22 @@ int main(int argc, char** argv) {
             assert(normal.find("[80] ") == 0 && normal.find('!') == std::string::npos);
             sample.over_limit = true;
             sample.dist_m = 150;
-            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false) == "150m");
+            const std::string info = f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false);
+            assert(info.find("[80] ") == 0);
+            assert((info.find("150m") != std::string::npos) == nav);
+            if (!i && nav) assert(info == "[80] 고정식 150m");
             sample.dist_m = 1200;
-            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false) == "1.2km");
+            assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, false).find("[80] ") == 0);
             assert(f11cam::SpeedCamEngine::formatHudTopLine(sample, nav, true) == "!!경고!!");
         }
     }
+    f11cam::SectionProgress progress;
+    for (int n = 0; n < 10; ++n) assert(!progress.departed(20, 0, 1));
+    for (int n = 0; n < 10; ++n) assert(!progress.departed(20, 18, 1));
+    assert(!progress.departed(1500, -500, 100));
+    for (int n = 0; n < 30; ++n) assert(!progress.departed(2, 0, 2));
+    for (int n = 0; n < 12; ++n) assert(!progress.departed(20, 4, 1));
+    assert(progress.departed(20, 4, 1));
     if (argc == 2 && strcmp(argv[1], "--hud-only") == 0) return 0;
     if (argc < 2) {
         fprintf(stderr, "usage: %s <path/to/cameras.bin>\n", argv[0]);

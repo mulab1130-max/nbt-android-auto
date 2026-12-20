@@ -197,6 +197,7 @@ static clockid_t g_wait_clock = CLOCK_MONOTONIC;   /* the clock that wait really
 static struct {
     volatile int shown;   /* -1 not set yet */
     long long refresh_at, hide_from, last_picture, state_read, stopped_since;
+    int android_running;
     long long away_at;   /* the last moment our page was not on the screen (nbt_picture_stale.h) */
     int running, stale_said;
 } g_win = {-1, 0, 0, 0, 0, 0, 0, 1, 0};
@@ -2535,6 +2536,7 @@ static int session_running(long long now)
 {
     if (now - g_win.state_read >= 500) {
         g_win.state_read = now;
+        g_win.android_running = 0;
         int running = 0;
         struct stat st;
         if (stat(STATE_FILE, &st) == 0 && time(0) - st.st_mtime <= 5) {
@@ -2546,6 +2548,7 @@ static int session_running(long long now)
                 close(fd);
             }
             running = strstr(text, "state=running") != 0;
+            g_win.android_running = running && strstr(text, "kind=android") != NULL;
         }
         if (running) {
             g_win.stopped_since = 0;
@@ -2643,9 +2646,10 @@ static void window_policy_locked(void)
     int show = g_win.last_picture && page && session_running(now) && !debug_interaction(now) && !camera && !parking_inhibit;
     if (!page)
         g_win.away_at = now;
-    if (show && picture_stale(now, g_win.last_picture, g_win.away_at, g_opt.stale_ms)) {
+    const long timeout = picture_timeout(g_opt.stale_ms, g_win.android_running);
+    if (show && picture_stale(now, g_win.last_picture, g_win.away_at, timeout)) {
         if (!g_win.stale_said)
-            say("window: no picture for %ld ms, hidden", g_opt.stale_ms);
+            say("window: no picture for %ld ms, hidden", timeout);
         g_win.stale_said = 1;
         show = 0;
     }
@@ -3412,7 +3416,7 @@ int main(int argc, char** argv)
             }
         }
     }
-    g_opt.stale_ms = read_number("decoder.stale", 5000);
+    g_opt.stale_ms = read_number("decoder.stale", -1);
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
@@ -3421,7 +3425,7 @@ int main(int argc, char** argv)
     snprintf(timeout, sizeof(timeout), "%ld", read_number(RT_DIR "/decoder.timeout", 3000));
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
     say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
-        g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
+        g_opt.input, g_opt.width, g_opt.height, g_opt.fps, picture_timeout(g_opt.stale_ms, 0), g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
     if (g_opt.bench)
         _exit(run());

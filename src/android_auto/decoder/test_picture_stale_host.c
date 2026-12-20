@@ -37,6 +37,10 @@ static long stale_time(long long last_picture, long long away_from, long long aw
 
 int main(void)
 {
+    check(!picture_stale(10635, 0, 0, picture_timeout(-1, 1)), "parked AA gap");
+    check(picture_stale(15000, 0, 0, picture_timeout(-1, 1)), "AA stalled");
+    check(picture_timeout(-1, 0) == 5000, "no active AA heartbeat");
+    check(picture_timeout(0, 1) == 0 && picture_timeout(3200, 1) == 3200, "explicit override");
     /* back after 3.5 s: the last picture is 4.6 s old, the iPhone's key frame comes 0.95 s later. Before, the picture
      * was shown, taken away 0.44 s later as stale and shown again with the key frame: a flash of the page underneath */
     check(stale_time(332123, 333136, 336685, 332123, 337637) == 0, "back after 3.5 s: not stale until the key frame");

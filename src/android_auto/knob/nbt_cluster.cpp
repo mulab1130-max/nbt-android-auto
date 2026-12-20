@@ -1054,9 +1054,7 @@ int main(int argc, char** argv) {
                     roadText = "TJA ACTIVE";
                 } else if (wantCamOnly) {
                     // The distance is already in the large field below.
-                    f11cam::CameraHit label = cam;
-                    if (!warningPhase) label.over_limit = false;
-                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(label, false, warningPhase);
+                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false, warningPhase);
                 } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
                     // During AA nav: camera 300..80 m fixed on the top line; farther out it alternates with the street (3 s each).
                     // Turn arrow/dist stay intact; a turn within 80 m always gets the street line back.

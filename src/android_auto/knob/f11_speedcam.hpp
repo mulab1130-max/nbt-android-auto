@@ -24,6 +24,28 @@
 
 namespace f11cam {
 
+// Only accepted GPS steps count. Normal forward travel cancels a short bend.
+struct SectionProgress {
+    double lostM;
+    unsigned samples;
+    SectionProgress() : lostM(0), samples(0) {}
+    bool departed(double step, double forward, double seconds) {
+        if (seconds > 6 || step > 150) {
+            *this = SectionProgress();  // tunnel or discontinuity
+            return false;
+        }
+        if (step < 3 || step / seconds < 2) return false;
+        if (forward < step * 0.55) {
+            lostM += step;
+            ++samples;
+        } else {
+            lostM = std::max(0.0, lostM - 2 * step);
+            if (!lostM) samples = 0;
+        }
+        return lostM >= 250 && samples >= 5;
+    }
+};
+
 inline long long monoMs() {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -323,6 +345,16 @@ public:
                 double stepM = 0.0, dummyBrg = 0.0;
                 geoDistBrg(secLastLat_, secLastLon_, latDeg, lonDeg, stepM, dummyBrg);
                 if (stepM >= 2.0 && (stepM / dtS) <= 65.0) {
+                    double forward = stepM;
+                    if (secHasEnd_) {
+                        double oldRange, newRange, bearing;
+                        geoDistBrg(secLastLat_, secLastLon_, secEndLat_, secEndLon_, oldRange, bearing);
+                        geoDistBrg(latDeg, lonDeg, secEndLat_, secEndLon_, newRange, bearing);
+                        forward = oldRange - newRange;
+                    } else if (secHeading_ <= 359) {
+                        forward = stepM * cos(angleDiff(dummyBrg, secHeading_) * 0.017453292519943295);
+                    }
+                    if (progress_.departed(stepM, forward, dtS)) secDeparted_ = true;
                     secDistM_ += stepM;
                     secLastLat_ = latDeg;
                     secLastLon_ = lonDeg;
@@ -444,6 +476,7 @@ public:
         const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
         const double curSpd = speedKmh_;
         const bool inSec = secActive_;
+        const bool departed = inSec && secDeparted_;
         const double secDist = secDistM_;
         const long long secStartMs = secStartMs_;
         pthread_mutex_unlock(&gpsMx_);
@@ -544,7 +577,11 @@ public:
         if (best.active && best.speed_kmh > 0 && curSpd > (double)best.speed_kmh) best.over_limit = true;
 
         // Update section-average state machine
-        updateSection(nowMs, curLat, curLon, curSpd, best, inSec, secDist, secStartMs);
+        if (departed) {
+            armedStart_ = false;
+            clearSection("sustained route divergence");
+        }
+        updateSection(nowMs, curLat, curLon, curSpd, best, inSec && !departed, secDist, secStartMs);
 
         // Compute live average speed if inside a section
         if (secActive_) {
@@ -596,11 +633,7 @@ public:
 
     static std::string formatHudTopLine(const CameraHit& h, bool withDist, bool warningPhase = false) {
         if (h.over_limit && warningPhase) return "!!\xEA\xB2\xBD\xEA\xB3\xA0!!"; // !!경고!!
-        if (h.over_limit && h.dist_m > 0) {
-            std::string distance, unit;
-            formatDist(h.dist_m, distance, unit);
-            return distance + unit;
-        }
+        // Between warning flashes keep the camera identity and speed limit.
         char buf[64];
         if (h.cam_type == 6) {
             // Active section-average cruising
@@ -817,6 +850,9 @@ private:
         }
         pthread_mutex_lock(&gpsMx_);
         secActive_ = true;
+        progress_ = SectionProgress();
+        secDeparted_ = false;
+        secHeading_ = startHdg;
         secStartMs_ = nowMs;
         secLastMs_ = nowMs;
         secLastLat_ = curLat;
@@ -911,6 +947,9 @@ private:
     double armedDistM_;
     long long armedMs_;
     bool secActive_;
+    SectionProgress progress_;
+    bool secDeparted_;
+    double secHeading_;
     long long secStartMs_;
     long long secLastMs_;
     double secLastLat_, secLastLon_;
