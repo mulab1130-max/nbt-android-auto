@@ -18,7 +18,7 @@
  *            any copy on the CPU (nbt_hwdec.h). If the car refuses the decoder at the start, the CPU path takes over;
  *            if hardware decoding keeps failing later, the program writes decoder.hwfail into the current folder and
  *            ends (native_service then starts the next session without --hw)
- * Files: decoder.stale in the current folder (ms without a new picture before the window is hidden, default 5000,
+ * Files: decoder.stale in the current folder (default 0 for live AA, otherwise 5000 ms,
  *   0 = never); in /var/opt/hmi/data/rw/NbtAndroidAutoRT: decoder.timeout (NV_NMSDK_TASK_TIMEOUT_MS, default 3000),
  *   decoder.repeat (ms without a new picture before the last one is handed to the car again, default 50, 0 = never).
  *
@@ -200,7 +200,7 @@ static struct {
     int android_running;
     long long away_at;   /* the last moment our page was not on the screen (nbt_picture_stale.h) */
     int running, stale_said;
-} g_win = {-1, 0, 0, 0, 0, 0, 0, 1, 0};
+} g_win = {.shown = -1, .running = 1};
 
 /* the window and the subpicture are changed by the main thread (window_policy, a new or reconfigured stream, the end
  * of a session) and by the notice thread (notice_apply): one at a time. Taken before g_box.lock, never after it.
