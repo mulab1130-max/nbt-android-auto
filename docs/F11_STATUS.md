@@ -1,17 +1,25 @@
 # F11 6WA + HUD | 2026-12-20
 
-## 다음 작업 — RC3-MOST1 설치 전
+## 2026-12-20 야간 · RC3-MOST1 설치 및 주차 시험 완료
 
-**차량에 아직 설치하지 않았다.** 같은 PC에서 사용할 파일은
-`C:\nbt-work\nbt-android-auto\dist\F11-CID-7ff4b517-RC3-MOST1.zip`이다.
-기존 날짜형 ZIP이나 installer/payload는 자동 기록이 없는 RC3다. 이 시험 ZIP만 풀어서
-기존 6WA 차량의 비활성 슬롯에 설치한다. 일반 RC3를 먼저 설치할 필요가 없다.
-부팅 스크립트는 버전 끝이 -MOST1이고 리더와 설정이 함께 있을 때만 시험을 시작한다.
-설치 전 기존 슬롯과 버전 확인, 주차 상태에서 진행, NBT에서 /sbin/shutdown 절대 금지.
+차량 부팅 로그에서 **F11-CID-7ff4b517-RC3-MOST1 (slot-a)** 확인. 초록색 표시까지 완료했다.
+로컬 설치본은 `dist/F11-CID-7ff4b517-RC3-MOST1.zip`이다. 재설치할 필요 없다.
+NBT의 `/var/opt/hmi/data/rw/NbtAndroidAutoRT/most.off`를 생성해 부팅 시 MOST 기록을 껐다.
+이 표식은 제거 전까지 유지된다. HSFZ 데몬은 정상 복귀했다. NBT에서 `/sbin/shutdown` 실행 금지.
 
-[MOST 시험 절차와 회수 방법](https://github.com/mulab1130-max/nbt-f11-diag/blob/main/docs/PROJECT_HANDOFF.md)
-또는 로컬 `../nbt-f11-diag/docs/PROJECT_HANDOFF.md`를 먼저 읽는다.
-동일 부팅에서 ENET을 뽑은 단발 시험과 처음부터 ENET이 없는 부팅을 구분한다.
+- **다음 출근길**에는 시동과 AA 기동 후 정차 상태에서 이웃 저장소 `F11_TJA_Focus.cmd`를 실행한다.
+  ENET 연결과 5개 후보 READY를 확인한다. 시동 전에는 KOMBI 3개만 응답했고 시동 후 11초간 184행을 수집했다.
+  운전 중 조작하지 않는다. 도착 후 주차 상태에서 종료하고 데몬 복귀를 확인한다. TJA ACTIVE 판정은 미확정이다.
+- **AA 실차 확인**은 정차 중 지도 화면이 다시 사라지는지, 과속 경고 뒤 상세정보 유지와 구간 이탈 정리가
+  정상인지에 집중한다. RC3에 이 변경이 포함됐다. 옆길 오탐과 경고 지연은 아직 남아 있다.
+- **MOST**는 같은 부팅에서 ENET 분리 후 미션오일 34°C를 5회 수신했다. DPF 개별 9개는 NRC 31이었다.
+  임시 리더로 기존 HSFZ 정의 F303의 12바이트 이력 추정값과 8바이트 구동계 응답을 확인했다.
+  MOST 자체 정의와 처음부터 ENET 없는 부팅은 미검증이다. 실시간 플러그인은 계속 HSFZ를 사용한다.
+
+[진단 시험 근거와 절차](https://github.com/mulab1130-max/nbt-f11-diag/blob/main/docs/PROJECT_HANDOFF.md) ·
+[새 대화용 인계 프롬프트](https://github.com/mulab1130-max/nbt-f11-diag/blob/main/docs/NEXT_SESSION.md)
+
+## 다음 AA 작업 · 카메라 오탐과 HUD 표시 지연
 
 카메라 추가 제보는 미해결이다. 옆길 오탐과 AA 내비 대비 100~200m 늦은 안내가 있다.
 `src/android_auto/knob/f11_speedcam.hpp`의 query 기준은 등록 방향 차이 60도 이내
@@ -21,7 +29,7 @@
 다음 작업은 분기·평행도로에서 최초 GPS 매칭과 실제 HUD 표시 시각을 대조한 뒤
 횡거리·방위차와 예고 거리 보정을 따로 검증하는 것이다. 무조건 반경만 늘리면 오탐이 늘 수 있다.
 
-## 2026-12-20 최신화 현황 (`7ff4b51` / `nbt-f11-diag 663f71c`)
+## 2026-12-20 오후 빌드 기록 (`7ff4b51` / `nbt-f11-diag 663f71c`)
 
 로컬 설치본 `F11-CID-7ff4b517-RC3`은 F11 통화 팝업 옵션을 포함한다. QNX 빌드와 설치 ZIP 매니페스트 27개 항목 검증을 마쳤다. 차량 설치 및 주행 검증은 아직 하지 않았다.
 
