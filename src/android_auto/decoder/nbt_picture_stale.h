@@ -12,11 +12,11 @@
  */
 #pragma once
 
-/* A stationary Android Auto map can send unchanged frames over 10 s apart.
- * Only extend the default while its service heartbeat is fresh. */
+/* A static AA map may send no new frames. Session, camera and page visibility
+ * remain independent gates. A missing heartbeat restores the stale guard. */
 static inline long picture_timeout(long configured, int android_running)
 {
-    return configured >= 0 ? configured : (android_running ? 15000 : 5000);
+    return configured >= 0 ? configured : (android_running ? 0 : 5000);
 }
 
 static inline int picture_stale(long long now, long long last_picture, long long away_at, long stale_ms)

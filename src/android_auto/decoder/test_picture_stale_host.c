@@ -38,7 +38,8 @@ static long stale_time(long long last_picture, long long away_from, long long aw
 int main(void)
 {
     check(!picture_stale(10635, 0, 0, picture_timeout(-1, 1)), "parked AA gap");
-    check(picture_stale(15000, 0, 0, picture_timeout(-1, 1)), "AA stalled");
+    check(!picture_stale(3600000, 0, 0, picture_timeout(-1, 1)), "AA still connected after an hour");
+    check(picture_stale(3600000, 0, 0, picture_timeout(-1, 0)), "heartbeat lost");
     check(picture_timeout(-1, 0) == 5000, "no active AA heartbeat");
     check(picture_timeout(0, 1) == 0 && picture_timeout(3200, 1) == 3200, "explicit override");
     /* back after 3.5 s: the last picture is 4.6 s old, the iPhone's key frame comes 0.95 s later. Before, the picture
