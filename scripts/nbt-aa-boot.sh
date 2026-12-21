@@ -272,8 +272,8 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
       *-MOST2-LIVE)
         if test -f "$P/most2.on" && test ! -e "$P/most.off" &&
            test -x "$S/most_dde" && test ! -f "$lease"; then
-          # Retry only pre-request discovery on a slow cold boot.
-          for delay in 10 15 30; do
+          # Retry pre-request discovery and transient runtime exits before HSFZ fallback.
+          for delay in 10 15 30 30 30; do
             sleep "$delay"
             kill -0 "$service_pid" 2>/dev/null || break
             test -f "$R/service.lock" || continue
@@ -281,12 +281,21 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
               test -f "$P/most2.on" && test ! -e "$P/most.off" || break
             if pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then break; fi
             if pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then break; fi
+            if test -s /fs/ram3/f11-most-live.log; then
+              mv -f /fs/ram3/f11-most-live.log /fs/ram3/f11-most-live.prev.log
+            fi
             LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
-              "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/dev/null
+              "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/fs/ram3/f11-most-live.log
             rc=$?
             echo "MOST2 reader exited rc=$rc"
+            if test -s /fs/ram3/f11-most-live.log; then
+              tail -3 /fs/ram3/f11-most-live.log
+            fi
             rm -f /fs/ram3/f11-most-live
-            test "$rc" = 10 || break
+            case "$rc" in
+              3|5|6|10) ;;
+              *) break ;;
+            esac
           done
         fi ;;
     esac
@@ -361,6 +370,7 @@ fi
       tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
       tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
       tail -100 /fs/ram3/nbt-f11-diagd.log > $L/diagd-tail.log 2>/dev/null
+      test -s /fs/ram3/f11-most-live.log && tail -100 /fs/ram3/f11-most-live.log > $L/most-live-tail.log 2>/dev/null
       sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio | tail -60 > $L/slog-tail.txt
     fi
     sleep 5

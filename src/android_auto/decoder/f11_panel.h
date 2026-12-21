@@ -46,7 +46,7 @@ struct f11_cycle {
 // edge across source changes, data loss or a suspended display.
 static inline void f11_update(struct f11_cycle *c, long long now, int source,
                               const struct f11_sample *v) {
-    if (!source || !v->dpf || now<c->last || now-c->last>=12000 || c->source!=source)
+    if (!source || !v->dpf || now<c->last || now-c->last>=20000 || c->source!=source)
         memset(c,0,sizeof *c);
     if (!source || !v->dpf) return;
     c->source=source;

@@ -42,7 +42,7 @@ static void test_regen(void) {
         v.regen=0;
         if (mode==0) f11_update(&c,2000500,0,&v); // paused
         if (mode==1) { v.dpf=0; f11_update(&c,2000500,1,&v); v.dpf=1; }
-        f11_update(&c,mode==2 ? 2012000 : 2001000,mode==3 ? 2 : 1,&v);
+        f11_update(&c,mode==2 ? 2020000 : 2001000,mode==3 ? 2 : 1,&v);
         assert(c.phase==F11_NORMAL);
     }
     v.regen=1;
@@ -93,11 +93,13 @@ int main(void) {
     assert(v.diffp>17.99 && v.diffp<18.01 && v.since==167 && v.avg==448);
     assert(v.rpm==1950 && v.egt==315 && v.xdrv_f==410 && v.eng_trq==285);
     rewind(f);
-    assert(f11_most_panel(f,13000,&v) && !v.xdrv_ok && v.dpf && v.mask);
+    assert(f11_most_panel(f,17999,&v) && v.xdrv_ok && v.dpf && v.mask);
     rewind(f);
-    assert(f11_most_panel(f,15000,&v) && !v.xdrv_ok && !v.mask && v.egt==304.2);
+    assert(f11_most_panel(f,18000,&v) && !v.xdrv_ok && v.dpf && v.mask);
     rewind(f);
-    assert(!f11_most_panel(f,22000,&v));
+    assert(f11_most_panel(f,22000,&v) && !v.xdrv_ok && !v.mask && v.dpf && v.egt==304.2);
+    rewind(f);
+    assert(!f11_most_panel(f,30000,&v));
     rewind(f);
     assert(!f11_most_panel(f,9999,&v));
     rewind(f);

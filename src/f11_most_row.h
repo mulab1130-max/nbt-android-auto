@@ -6,7 +6,7 @@
 // Shared by the C AA decoder and C++ iDrive plugins. A missing or expired
 // group is not a framing error and must not hide the other two groups.
 static inline int f11_read_row(FILE *f, long long now, int i, char *line, size_t cap, char **out) {
-    const int ttl[] = {12000,5000,3000};
+    const int ttl[] = {20000,12000,8000};
     const char* keys[] = {"\"dpf_soot\":","\"drive_mask\":","\"xdrv_ok\":"};
     long long stamp;
     *out=NULL;
