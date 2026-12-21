@@ -419,14 +419,10 @@ struct F11App {
         jsonNum(buf, "xdrv_f", &xdrvf);
         jsonNum(buf, "xdrv_ok", &xdrvok);
 
-        double mask=0, target=0, targetOk=0;
+        double mask=0;
         jsonNum(buf,"drive_mask",&mask);
-        jsonNum(buf,"target_ok",&targetOk);
-        jsonNum(buf,"target_nm",&target);
         viz.most = mostSnapshot;
         viz.mask = mostSnapshot ? (unsigned)mask : 511u;
-        viz.target_ok = targetOk > 0.5;
-        viz.target_nm = (float)target;
         if (mostSnapshot) {
             if (!(viz.mask & 1)) rpm=0;
             if ((viz.mask & 6)!=6) boost=0;

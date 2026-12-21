@@ -30,14 +30,14 @@ int main() {
     fclose(f);
     static uint8_t png[f11viz::MAX_PNG_BYTES];
     f11viz::Telemetry t={};
-    t.connected=t.xdrv_ok=1; t.most=t.target_ok=true; t.mask=511;
-    t.rpm=1950; t.eng_trq_nm=285; t.xdrv_front_nm=410; t.target_nm=435;
+    t.connected=t.xdrv_ok=1; t.most=true; t.mask=511;
+    t.rpm=1950; t.eng_trq_nm=285; t.xdrv_front_nm=410;
     t.boost_bar=1.12f;
     f11viz::Telemetry other=t;
     other.most=false;
     assert(f11viz::renderXdrivePng(other,png,sizeof png)>0);
     other.most=true;
-    other.xdrv_ok=other.target_ok=false;
+    other.xdrv_ok=false;
     assert(f11viz::renderXdrivePng(other,png,sizeof png)>0);
     size_t n=f11viz::renderXdrivePng(t,png,sizeof png);
     assert(n && n<sizeof png);
