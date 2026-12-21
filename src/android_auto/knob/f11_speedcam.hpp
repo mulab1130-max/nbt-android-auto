@@ -177,6 +177,13 @@ public:
     double lat() const { return lat_; }
     double lon() const { return lon_; }
     double speedKmh() const { return speedKmh_; }
+    bool heading(double& degOut) const {
+        pthread_mutex_lock(&gpsMx_);
+        const bool ok = hasGpsHeading_ || hasCdsHeading_;
+        if (ok) degOut = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
+        pthread_mutex_unlock(&gpsMx_);
+        return ok;
+    }
 
     struct RecLatCmp {
         bool operator()(const CameraRec& a, const CameraRec& b) const { return a.lat_e6 < b.lat_e6; }
