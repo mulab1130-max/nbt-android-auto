@@ -356,8 +356,8 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         raise ValueError("Missing --live-telemetry in boot.sh or most_dde")
     if b"f11-most-live" not in decoder or any(b"f11-most-live" not in blob for _, blob in plugins.values()):
         raise ValueError("Missing f11-most-live support in decoder or plugins")
-    if b"f11-most-retry" not in plugins["Drive"][1]:
-        raise ValueError("Rebuild libNbtF11Drive.so with f11-most-retry Force Refresh support")
+    if b"f11-most-retry" not in plugins["Dpf"][1]:
+        raise ValueError("Rebuild libNbtF11Dpf.so with f11-most-retry Force Refresh support")
     if b"6WA CAM HUD send" not in cluster or b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90" not in cluster:
         raise ValueError("Rebuild nbt_cluster with 6WA HUD freeware notice")
     if b"dpf_valid=" not in daemon or b"dpf_valid=" not in decoder or b"SOOT %+.1fg" not in decoder:
@@ -405,10 +405,11 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         spec.loader.exec_module(res_mod)
         with tempfile.TemporaryDirectory() as tmpdir:
             res_mod.build_resources(Path(tmpdir))
-            drive_dir = payload / "f11_plugins" / "NbtF11Drive"
-            drive_dir.mkdir(parents=True, exist_ok=True)
-            for rname in ("NbtF11Drive.xml", "NbtF11Drive_ALL_Texts.zip"):
-                shutil.copy2(Path(tmpdir) / "NbtF11Drive" / rname, drive_dir / rname)
+            for pname in ("NbtF11Dpf", "NbtF11Drive"):
+                pdir = payload / "f11_plugins" / pname
+                pdir.mkdir(parents=True, exist_ok=True)
+                for rname in (f"{pname}.xml", f"{pname}_ALL_Texts.zip"):
+                    shutil.copy2(Path(tmpdir) / pname / rname, pdir / rname)
 
     diag_dir = payload / "diag"
     diag_dir.mkdir(parents=True, exist_ok=True)

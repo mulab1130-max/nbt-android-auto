@@ -46,6 +46,10 @@ int main() {
     other.connected=0;
     assert(f11viz::renderClusterPng(other,png,sizeof png)>0);
     assert(f11viz::renderClusterPng(t,png,sizeof png)>0);
+    f11viz::DpfTelemetry d={};
+    assert(f11viz::renderDpfPng(d,png,sizeof png)>0);
+    d.connected=1; d.soot_g=18.4f; d.ash_g=4.7f; d.coolant_c=89.0f; d.egt_c=315.0f; d.avg_km=448; d.diffp_bar=0.018f; d.since_km=175; d.time_s=48876;
+    assert(f11viz::renderDpfPng(d,png,sizeof png)>0);
     size_t n=f11viz::renderXdrivePng(t,png,sizeof png);
     assert(n && n<sizeof png);
     assert(fwrite(png,1,n,stdout)==n);

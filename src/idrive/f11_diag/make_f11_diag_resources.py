@@ -75,6 +75,7 @@ def make_dpf_xml() -> str:
     <actions>
       <hmiAction id="2" target="10"/>
       <hmiAction id="201" target="20"/>
+      <raAction id="202"/>
       <combinedAction id="215">
         <actions>
           <raAction id="211"/>
@@ -94,6 +95,7 @@ def make_dpf_xml() -> str:
       <textIdModel id="21" textId="2" preinst="false"/>
       <textIdModel id="22" textId="3" preinst="false"/>
       <textIdModel id="25" textId="6" preinst="false"/>
+      <textIdModel id="26" textId="7" preinst="false"/>
       <textIdModel id="23" textId="4" preinst="false"/>
       <textIdModel id="24" textId="5" preinst="false"/>
       <raImageModel id="301"/>
@@ -102,13 +104,14 @@ def make_dpf_xml() -> str:
       <hmiState id="10" textModel="11" text="DPF Diag &amp; Regen">
         <components>
           <button id="410" action="201" model="21" text="Request Forced DPF Regen"/>
+          <button id="411" action="202" model="26" text="Force Refresh"/>
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
               <property id="9" value="668"/>
-              <property id="10" value="290"/>
+              <property id="10" value="240"/>
               <property id="20" value="0"/>
-              <property id="21" value="50"/>
+              <property id="21" value="100"/>
             </properties>
           </image>
         </components>
@@ -192,25 +195,22 @@ def make_drive_xml() -> str:
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
-      <raAction id="201"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
-      <textIdModel id="21" textId="2" preinst="false"/>
       <raImageModel id="301"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="Vehicle Display">
         <components>
-          <button id="410" action="201" model="21" text="Force Refresh"/>
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
               <property id="9" value="668"/>
-              <property id="10" value="290"/>
+              <property id="10" value="340"/>
               <property id="20" value="0"/>
-              <property id="21" value="50"/>
+              <property id="21" value="0"/>
             </properties>
           </image>
         </components>
@@ -266,6 +266,7 @@ SPECS = [
             4: "예 (강제 재생 요청)",
             5: "취소",
             6: "조건: 냉각수 75C+, 60km/h+ 주행",
+            7: "강제 새로고침 (재연결)",
         },
         True,
     ),
@@ -289,7 +290,6 @@ SPECS = [
         make_drive_xml(),
         {
             1: "구동계정보",
-            2: "강제 새로고침 (재연결)",
         },
         True,
     ),

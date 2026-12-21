@@ -125,9 +125,10 @@ class ReleasePackageTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(blob).hexdigest(), row["sha256"])
             self.assertNotIn(b"\r\n", zf.read(f"{top}/payload/installer/payload/slot/boot.sh"))
             self.assertNotIn(b"\r\n", zf.read(f"{top}/payload/installer/payload/slot/restart.sh"))
-            self.assertIn(b'action="201"', zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/NbtF11Drive.xml"))
+            self.assertIn(b'action="202"', zf.read(f"{top}/payload/f11_plugins/NbtF11Dpf/NbtF11Dpf.xml"))
+            self.assertNotIn(b'action="201"', zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/NbtF11Drive.xml"))
             self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dtc/libNbtF11Dtc.so"), b"dtc-keep")
-            self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/libNbtF11Drive.so"), new_plugin)
+            self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dpf/libNbtF11Dpf.so"), new_plugin)
             self.assertEqual(zf.read(f"{top}/payload/diag/nbt_diagd_x86"), new_daemon)
 
 

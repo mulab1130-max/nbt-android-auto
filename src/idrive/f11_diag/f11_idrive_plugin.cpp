@@ -666,7 +666,15 @@ bool onActRun1(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 2
     spawnCmd(app, 2, "Scanning Vehicle ECUs...");
-#elif F11_PLUGIN_MODE == 3
+#else
+    (void)app;
+#endif
+    return true;
+}
+
+bool onActRun2(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+#if F11_PLUGIN_MODE == 1
     requestMostRetry(true);
     pthread_mutex_lock(&app->mx);
     app->missCount = 0;
@@ -733,7 +741,10 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kActConfirmYes, yesDel);
     app->plugin->addHandler(kActConfirmNo, noDel);
 #endif
-#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
+#if F11_PLUGIN_MODE == 1
+    bmw::ActionDelegate run2Del = { app, &onActRun2 };
+    app->plugin->addHandler(kActRun2, run2Del);
+#elif F11_PLUGIN_MODE == 2
     bmw::ActionDelegate run1Del = { app, &onActRun1 };
     app->plugin->addHandler(kActRun1, run1Del);
 #endif

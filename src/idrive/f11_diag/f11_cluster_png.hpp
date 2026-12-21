@@ -255,17 +255,15 @@ public:
             drawArcRing(cx, cy, r - 1, r - 12, tip, af,
                         fillColor == (uint8_t)C_AMBER ? (uint8_t)C_AMBER_HI : (fillColor == (uint8_t)C_BLUE ? (uint8_t)C_VALUE : fillColor));
         }
-        // Centered value, unit, and bold bottom label (compact sizing when r < 64 so 4 chars stay clear of ticks)
-        const bool compact = (r < 64);
-        int vScale = (strlen(valStr) <= (compact ? 3 : 4)) ? 3 : 2;
-        int vY = (vScale == 3) ? (cy - (compact ? 16 : 14)) : (cy - 10);
+        // Large centered value (scale=3), unit (scale=1/2), and bold bottom label (scale=2)
+        int vScale = (strlen(valStr) <= 4) ? 3 : 2;
+        int vY = (vScale == 3) ? (cy - 14) : (cy - 10);
         drawTextCenter(cx, vY, valStr, vScale, C_VALUE);
         if (unitStr && unitStr[0]) {
-            if (compact) drawTextCenter(cx, cy + 10, unitStr, 1, C_UNIT);
-            else drawTextCenter(cx, cy + 12, unitStr, 2, C_UNIT);
+            drawTextCenter(cx, cy + 12, unitStr, 2, C_UNIT);
         }
         if (label && label[0]) {
-            drawTextCenter(cx, cy + r - (compact ? 20 : 22), label, 2, C_LABEL);
+            drawTextCenter(cx, cy + r - 22, label, 2, C_LABEL);
         }
     }
 
@@ -581,9 +579,7 @@ static size_t encodeCompressedRgb24Png(const Canvas& cv, int imgH, uint8_t* out,
     return pos;
 }
 
-enum { DRIVE_H = 290 };
-
-// 1) Drive Display (구동계정보, 668x290 below Force Refresh button): BMW NBT Sport Display style
+// 1) Drive Display (구동계정보, 668x340): BMW NBT Sport Display style (large visibility)
 //    Top: 4 large Sport Arc Gauges (RPM, BOOST, TORQUE, ACCEL)
 //    Bottom: 2x3 compact bars (COOLANT, ENGINE OIL, TRANS OIL, DPF, IN / IC, BATTERY)
 static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
@@ -593,22 +589,22 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
     char v[32];
     if (!t.connected) {
         const bool paused = access("/fs/ram3/f11-commute.lock/owner", F_OK) == 0;
-        cv.drawTextCenter(W/2, 32, paused ? "DIAG PAUSED" : "RECONNECTING", 4, C_AMBER);
-        cv.drawTextCenter(W/2, 88, "RPM --   BOOST --   TORQUE --   ACCEL --", 2, C_LABEL);
-        cv.drawTextCenter(W/2, 134, "COOLANT       ENGINE OIL", 3, C_LABEL);
+        cv.drawTextCenter(W/2, 45, paused ? "DIAG PAUSED" : "RECONNECTING", 4, C_AMBER);
+        cv.drawTextCenter(W/2, 105, "RPM --   BOOST --   TORQUE --   ACCEL --", 2, C_LABEL);
+        cv.drawTextCenter(W/2, 160, "COOLANT       ENGINE OIL", 3, C_LABEL);
         char coolant[16] = "--", oil[16] = "--";
         if (t.coolant_c != 0) snprintf(coolant, sizeof(coolant), "%.0f*C", t.coolant_c);
         if (t.engine_oil_c != 0) snprintf(oil, sizeof(oil), "%.0f*C", t.engine_oil_c);
-        cv.drawTextCenter(184, 178, coolant, 4, C_VALUE);
-        cv.drawTextCenter(455, 178, oil, 4, C_VALUE);
-        cv.drawTextCenter(W/2, 246, "TRANS --   DPF --   IN/IC --   BATT --", 2, C_LABEL);
-        return encodeCompressedRgb24Png(cv, DRIVE_H, outPng, outMax);
+        cv.drawTextCenter(184, 207, coolant, 4, C_VALUE);
+        cv.drawTextCenter(455, 207, oil, 4, C_VALUE);
+        cv.drawTextCenter(W/2, 284, "TRANS --   DPF --   IN/IC --   BATT --", 2, C_LABEL);
+        return encodeCompressedRgb24Png(cv, H, outPng, outMax);
     }
     const float trqDisp = ((t.rpm < 100.0f && (t.mask & 1)) || t.eng_trq_nm < 0.0f) ? 0.0f : t.eng_trq_nm;
 
-    // Top row: 4 circular arc gauges across 668px (centers at 85, 251, 417, 583; r=56)
-    const int cy = 63;
-    const int r = 56;
+    // Top row: 4 large circular arc gauges across 668px (centers at 85, 251, 417, 583; r=70)
+    const int cy = 80;
+    const int r = 70;
 
     snprintf(v, sizeof(v), "%.0f", t.rpm);
     if (t.most && !(t.mask&1)) strcpy(v,"--");
@@ -630,10 +626,10 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
     cv.drawArcGauge(583, cy, r, t.accel_pct / 100.0f, "ACCEL", v, "%",
                     C_WHITE_BAR, false);
 
-    // Bottom 2x3 compact sport bar cards (y = 125..288, ch=51, gapY=5)
-    const int padX = 8, gapX = 10, gapY = 5, topY = 125;
+    // Bottom 2x3 compact sport bar cards (y = 156..334, ch=55, gapY=6)
+    const int padX = 8, gapX = 10, gapY = 6, topY = 156;
     const int cw = (W - padX * 2 - gapX) / 2; // 321 px
-    const int ch = 51;
+    const int ch = 55;
     const int col0 = padX;
     const int col1 = padX + cw + gapX;
 
@@ -680,23 +676,23 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
                 "BATTERY", v, "", false, 0.0f,
                 t.batt_v >= 12.2f ? C_GREEN : C_RED);
 
-    return encodeCompressedRgb24Png(cv, DRIVE_H, outPng, outMax);
+    return encodeCompressedRgb24Png(cv, H, outPng, outMax);
 }
 
-enum { DPF_H = 290 };
+enum { DPF_H = 240 };
 
-// 2) DPF Diagnosis (DPF 진단 및 재생, 668x290): BMW 6WA Black-Panel Amber style (large fonts)
+// 2) DPF Diagnosis (DPF 진단 및 재생, 668x240 below Regen + Force Refresh buttons): BMW 6WA Black-Panel Amber style
 static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t outMax) {
     static Canvas cv;
     cv.clear(C_BG);
 
     if (!d.connected) {
-        cv.drawTextCenter(W/2,120,"DPF WAIT",4,C_AMBER);
+        cv.drawTextCenter(W/2,102,"DPF WAIT",4,C_AMBER);
         return encodeCompressedRgb24Png(cv,DPF_H,outPng,outMax);
     }
-    const int padX = 8, topY = 6, gapX = 12, gapY = 6;
+    const int padX = 8, topY = 4, gapX = 12, gapY = 5;
     const int cw = (W - padX * 2 - gapX) / 2;         // 320 px
-    const int ch = (DPF_H - topY - 6 - gapY * 3) / 4; // 65 px
+    const int ch = (DPF_H - topY - 4 - gapY * 3) / 4; // 54 px
     const int col0 = padX;
     const int col1 = padX + cw + gapX;
 
