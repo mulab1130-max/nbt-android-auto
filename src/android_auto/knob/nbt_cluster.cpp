@@ -932,6 +932,8 @@ int main(int argc, char** argv) {
     const long long kArrowDebounceMs = 350;
     long long lastRefresh = 0;
     long long lastArrowDraw = 0;
+    long long camStart = -1;
+    f11cam::CameraHit lastCam;
     long long warningStart = -1;
     std::string pagedRoad;
     long long pageStart = 0;
@@ -963,6 +965,14 @@ int main(int argc, char** argv) {
             camToast = "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC\xED\x8C\x90-\xEC\x9C\xA0\xEB\xA3\x8C\xEC\x9E\x91\xEC\x97\x85\xEA\xB8\x88\xEC\xA7\x80"; // 무료배포판-유료작업금지
         }
         const bool wantNav = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+        // Start the first camera phase when the line becomes available,
+        // including after a turn. Do not use the wall-clock phase.
+        if (!cam.active || !camToast.empty() || (wantNav && n.dist >= 0 && n.dist <= 80))
+            camStart = -1;
+        else if (camStart < 0 || lastCam.lat_e6 != cam.lat_e6 ||
+                 lastCam.lon_e6 != cam.lon_e6 || lastCam.cam_type != cam.cam_type)
+            camStart = t;
+        lastCam = cam;
         const bool wantTjaOnly = !wantNav && tja && g_6wa && g_hud;
         const bool wantCamOnly = !wantNav && !wantTjaOnly && (cam.active || !camToast.empty()) && g_6wa && g_hud;
         const bool want = wantNav || wantTjaOnly || wantCamOnly;
@@ -1058,7 +1068,7 @@ int main(int argc, char** argv) {
                 } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
                     // During AA nav: camera 300..80 m fixed on the top line; farther out it alternates with the street (3 s each).
                     // Turn arrow/dist stay intact; a turn within 80 m always gets the street line back.
-                    const bool altStreet = cam.dist_m > 300 && !cam.over_limit && (((t / 3000) & 1) == 0);
+                    const bool altStreet = f11cam::showStreetPhase(cam, t - camStart, !n.road.empty());
                     if (altStreet) {
                         roadVisible = true;
                         roadText = tja ? ("[TJA] " + n.road) : n.road;
@@ -1080,11 +1090,11 @@ int main(int argc, char** argv) {
                         ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000))
                         : ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
-                        if (wantNav && cam.active && (n.dist < 0 || n.dist > 80)) {
-                            printf("[cluster] 6WA CAM nav top-line: %s (nav dist=%lld)\n", roadText.c_str(), n.dist);
-                        }
                         // F11 6WA HUD supports UTF-16BE natively; skip blank ISO pre-clear to avoid empty-page flicker.
                         streetText(k6waHudStreet, street, false);
+                        if (!roadVisible && camStart >= 0 && !wantTjaOnly)
+                            printf("[cluster] 6WA CAM HUD send mono_ms=%lld dist=%dm nav=%d\n",
+                                   nowMs(), cam.dist_m, (int)wantNav);
                         streetText(0x02, street, false);
                         shownStreet = street;
                     }

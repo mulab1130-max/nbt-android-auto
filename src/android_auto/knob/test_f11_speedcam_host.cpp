@@ -8,7 +8,17 @@ int main(int argc, char** argv) {
     f11cam::CameraHit sample;
     sample.active = true;
     sample.speed_kmh = 80;
+    sample.dist_m = 600;
+    assert(!f11cam::showStreetPhase(sample,0,true));
+    assert(!f11cam::showStreetPhase(sample,2999,true));
+    assert(f11cam::showStreetPhase(sample,3000,true));
+    assert(!f11cam::showStreetPhase(sample,3000,false));
+    assert(!f11cam::showStreetPhase(sample,6000,true));
+    sample.over_limit = true;
+    assert(!f11cam::showStreetPhase(sample,3000,true));
+    sample.over_limit = false;
     sample.dist_m = 150;
+    assert(!f11cam::showStreetPhase(sample,3000,true));
     const int types[] = {1, 4, 6};
     for (int i = 0; i < 3; ++i) {
         sample.cam_type = types[i];
@@ -89,6 +99,17 @@ int main(int argc, char** argv) {
     assert(!missLat.active);
     printf("Test 3 (parallel road 80m lateral reject): OK\n");
 
+    // Inside the old 60 m gate, but on the adjacent road.
+    f11cam::SpeedCamEngine adjacent, straight;
+    adjacent.setDbPath(argv[1]);
+    straight.setDbPath(argv[1]);
+    assert(adjacent.loadDb() && straight.loadDb());
+    adjacent.setFix(carLat2 + offLat * 0.4, carLon2 + offLon * 0.4, 43, true, 50, 3000);
+    assert(!adjacent.query(3100, false).active);
+    straight.setFix(camLat - 660*cos(hdgRad)/111320, camLon - 660*sin(hdgRad)/(111320*cosLat),
+                  43, true, 50, 4000);
+    assert(straight.query(4100, false).active);
+
     // 4. Test type-5 mobile/caution camera (33.168630, 126.271070, hdg=334, spd=0, type=5)
     // Must be ignored when includeMobileC=false, hit when includeMobileC=true
     const double mLat = 33.168630, mLon = 126.271070, mRad = 334.0 * 3.141592653589793 / 180.0;
@@ -106,6 +127,8 @@ int main(int argc, char** argv) {
     // 5. Test USB auto-sync into fresh DB path + toast
 #ifdef __QNXNTO__
     const char* dstDb = "/fs/ram3/test_f11_usb_dst.bin";
+#elif defined(_WIN32)
+    const char* dstDb = "build/test_f11_usb_dst.bin";
 #else
     const char* dstDb = "/tmp/test_f11_usb_dst.bin";
 #endif

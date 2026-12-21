@@ -132,6 +132,11 @@ inline bool validateHeader(const uint8_t hdr[16], off_t fileSize, uint32_t& coun
     return true;
 }
 
+// The caller restarts elapsed time when a turn releases the HUD line.
+inline bool showStreetPhase(const CameraHit& cam, long long elapsedMs, bool hasStreet) {
+    return hasStreet && cam.dist_m > 300 && !cam.over_limit && (elapsedMs / 3000) % 2 == 1;
+}
+
 class SpeedCamEngine {
 public:
     SpeedCamEngine()
@@ -504,6 +509,7 @@ public:
         if (alertM < 500.0) alertM = 500.0;
         if (alertM > 900.0) alertM = 900.0;
 
+        alertM += 200.0; // extra lead only for well aligned approaches
         const int32_t curLatE6 = (int32_t)floor(curLat * 1e6 + 0.5);
         const int32_t dlatE6 = (int32_t)ceil((alertM / 111320.0) * 1e6) + 500;
         const int32_t minLat = curLatE6 - dlatE6;
@@ -513,6 +519,7 @@ public:
 
         std::vector<CameraRec>::const_iterator it =
             std::lower_bound(recs_.begin(), recs_.end(), minLat, LatLess());
+        double bestLat = 0;
         double bestDist = 1e9;
         double missDist = 1e9;
         uint8_t missType = 0, missSpd = 0;
@@ -529,8 +536,13 @@ public:
             if (brg < 0.0) brg += 360.0;
             const double fwdDiff = angleDiff(carHdg, brg);
             const double latOff = dist * sin(fwdDiff * 0.017453292519943295);
-            const bool hdgOk = (it->heading > 359u) || (angleDiff(carHdg, (double)it->heading) <= 60.0);
-            if (!hdgOk || fwdDiff > 45.0 || latOff > 60.0) {
+            // Keep the extra 200 m for straight approaches. Unknown headings
+            // cannot corroborate the approach, so use a narrower corridor.
+            const bool early = dist > alertM - 200.0;
+            const bool known = it->heading <= 359u;
+            const double lateralLimit = !known ? 14.0 : early ? 18.0 : 24.0;
+            const bool hdgOk = !known || angleDiff(carHdg, it->heading) <= (early ? 15.0 : 35.0);
+            if (!hdgOk || fwdDiff > 35.0 || latOff > lateralLimit) {
                 if (dist < 450.0 && fwdDiff <= 80.0 && dist < missDist) {
                     missDist = dist;
                     missType = it->cam_type;
@@ -543,6 +555,7 @@ public:
             }
 
             if (dist < bestDist) {
+                bestLat = latOff;
                 bestDist = dist;
                 best.active = true;
                 best.dist_m = ((int)((dist + 5.0) / 10.0)) * 10;
@@ -559,9 +572,9 @@ public:
                 lastHitLatE6_ = best.lat_e6;
                 lastHitLonE6_ = best.lon_e6;
                 lastHitType_ = best.cam_type;
-                printf("[speedcam] HIT: type=%u spd=%u dist=%dm camHdg=%u carHdg=%.0f\n",
+                printf("[speedcam] HIT: type=%u spd=%u dist=%dm camHdg=%u carHdg=%.0f mono_ms=%lld lateral=%.1f age_ms=%lld\n",
                        (unsigned)best.cam_type, (unsigned)best.speed_kmh, best.dist_m,
-                       (unsigned)best.heading, carHdg);
+                       (unsigned)best.heading, carHdg, nowMs, bestLat, nowMs-gMs);
             }
         } else {
             lastHitType_ = 0;

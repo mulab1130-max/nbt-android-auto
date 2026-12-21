@@ -265,6 +265,24 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" = 
   (
     sleep 4
     lease=/fs/ram3/f11-commute.lock/owner
+    # MOST2 is opt-in. One foreground reader owns the entire session.
+    # Fall through to normal HSFZ only after it exits.
+    case "$V" in
+      *-MOST2)
+        if test -f "$P/most2.on" && test ! -e "$P/most.off" &&
+           test -x "$S/most_dde" && test ! -f "$lease"; then
+          sleep 10
+          if kill -0 "$service_pid" 2>/dev/null && test -f "$R/service.lock" &&
+             test ! -f "$lease" && test ! -e "$P/disabled" &&
+             ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86 &&
+             ! pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then
+            LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
+              "$S/most_dde" --live-dpf "$service_pid" </dev/null >/dev/null 2>/dev/null
+            echo "MOST2 reader exited rc=$?"
+            rm -f /fs/ram3/f11-most-dpf
+          fi
+        fi ;;
+    esac
     # Optional test slot only. Run before the normal diagnostic supervisor,
     # at most once per RAM lifetime. Never start a second tester.
     if test "$most_test" = 1 && test ! -e "$P/most.off" &&
@@ -297,6 +315,7 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" = 
       if test ! -f "$R/service.lock"; then
         if test "$tick" -eq 0; then echo "diagd waiting for service.lock"; fi
       elif test ! -f "$lease" && test ! -e "$P/disabled" &&
+         ! pidin -p most_dde arg 2>/dev/null | grep -q most_dde &&
          test $((tick-newest)) -ge 6 && test $((tick-oldest)) -ge 60 &&
          ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then
         if test ! -f "$lease"; then

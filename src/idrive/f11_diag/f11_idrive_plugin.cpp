@@ -28,6 +28,7 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <time.h>
 #include <new>
 
 namespace bmw {
@@ -203,6 +204,7 @@ struct F11App {
     f11viz::Telemetry viz;
     bool vizDirty;
 #endif
+    bool mostSnapshot;
     int missCount;
     bool focused;
     bool stopping;
@@ -212,7 +214,7 @@ struct F11App {
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                vizDirty(true),
 #endif
-               missCount(0), focused(false), stopping(false), cmdBusy(false) {
+               mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
         for (int i = 0; i < kNumLines; ++i) {
             lines[i][0] = '\0';
@@ -282,15 +284,41 @@ struct F11App {
 #endif
     }
 
+#if F11_PLUGIN_MODE == 1
+    // Only the DPF screen consumes the atomic MOST snapshot. Never report
+    // MOST connectivity for DTC, drivetrain or torque via the daemon API.
+    static int readMost(char* buf, size_t cap) {
+        FILE* f = fopen("/fs/ram3/f11-most-dpf", "r");
+        if (!f) return 0;
+        long long stamp = 0;
+        bool ok = fscanf(f,"%lld\n",&stamp)==1 && fgets(buf,cap,f);
+        fclose(f);
+        timespec ts;
+        if (!ok || clock_gettime(CLOCK_MONOTONIC,&ts)) return 0;
+        long long age = ts.tv_sec*1000LL + ts.tv_nsec/1000000 - stamp;
+        size_t len = strlen(buf);
+        return age >= 0 && age < 12000 && len > 2 && buf[len-2]=='}' ? (int)len : 0;
+    }
+#endif
+
     void refreshTelemetry() {
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         char buf[2048];
-        int n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 450);
+        int n = 0;
+#if F11_PLUGIN_MODE == 1
+        n = readMost(buf,sizeof(buf));
+        const bool expired = mostSnapshot && !n;
+        mostSnapshot = n > 0;
+#endif
+        if (!n) n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 450);
         pthread_mutex_lock(&mx);
+#if F11_PLUGIN_MODE == 1
+        if (expired) missCount = 2; // discard old measurements on the first expired poll
+#endif
         if (n <= 0) {
             if (++missCount >= 3) {
 #if F11_PLUGIN_MODE == 1
-                dpfViz.connected = 0;
+                memset(&dpfViz,0,sizeof(dpfViz));
                 snprintf(dpfViz.status_msg, sizeof(dpfViz.status_msg), "nbt_diagd offline (CDS only)");
                 if (dpfViz.coolant_c == 0.0f) {
                     FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
