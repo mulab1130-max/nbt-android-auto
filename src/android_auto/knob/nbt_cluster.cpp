@@ -186,6 +186,17 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
         for (size_t i = 0; i < m.len && i < 24; ++i) o += snprintf(hex + o, sizeof(hex) - o, "%02X ", m.data[i]);
         printf("[bmp] answer fkt %03X op %X tx %u len %u: %s\n", m.fkt, m.op, m.txType, (unsigned)m.len, hex);
     }
+    if (m.fblock == kFb && m.src == kKombi && m.op == 0xF && m.fkt != 0xC04) {
+        static long long lastErrLog = 0;
+        const long long te = nowMs();
+        if (te - lastErrLog > 1000) {
+            lastErrLog = te;
+            char hex[80] = ""; size_t o = 0;
+            for (size_t i = 0; i < m.len && i < 16 && o + 4 < sizeof(hex); ++i)
+                o += snprintf(hex + o, sizeof(hex) - o, "%02X ", m.data[i]);
+            printf("[cluster] ErrorAck fkt %03X len %u: %s\n", m.fkt, (unsigned)m.len, hex);
+        }
+    }
     if (m.fblock != kFb || m.src != kKombi || m.op != 0xD) return;
     const long long t = nowMs();
     bool ours = false;
@@ -1052,8 +1063,11 @@ int main(int argc, char** argv) {
                 if (due) {
                     lastRefresh = t;
                     shownDist = shownUnit = shownStreet = "\x01";
+                    visible(layout.area, true);
                     visible(0x02, true); visible(k6waHudStreet, true);
                     visible(layout.dist, true); visible(layout.unit, true);
+                } else if (big != drawn && (wantCamOnly || wantNav)) {
+                    visible(layout.area, true);
                 }
                 if ((changed && debounceOk) || due) {
                     // F11 6WA+HUD car-verified: 0x05/0x06 renders the main large white arrow; 0x07/0x08 caused a small orange duplicate.

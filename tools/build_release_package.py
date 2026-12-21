@@ -374,6 +374,9 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
     ]
     if restart is not None:
         slot_assets.append(("restart.sh", restart, "700"))
+    notice_font_src = root / "src" / "android_auto" / "decoder" / "nbt_notice.font"
+    if notice_font_src.is_file():
+        slot_assets.append(("nbt_notice.font", notice_font_src.read_bytes(), "644"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not manifest.get("version", "").endswith("-MOST2-LIVE"):
         manifest["version"] = manifest.get("version", "NBT") + "-MOST2-LIVE"
