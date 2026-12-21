@@ -81,6 +81,9 @@ struct Telemetry {
     float eng_trq_nm;
     float xdrv_front_nm;
     int xdrv_ok;
+    bool most, target_ok, soot_ok;
+    unsigned mask;
+    float target_nm, soot_g;
 };
 
 class Canvas {
@@ -598,25 +601,29 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
         cv.drawTextCenter(W/2, 284, "TRANS --   DPF --   IN/IC --   BATT --", 2, C_LABEL);
         return encodeCompressedRgb24Png(cv, H, outPng, outMax);
     }
-    const float trqDisp = (t.rpm < 100.0f || t.eng_trq_nm < 0.0f) ? 0.0f : t.eng_trq_nm;
+    const float trqDisp = ((t.rpm < 100.0f && (t.mask & 1)) || t.eng_trq_nm < 0.0f) ? 0.0f : t.eng_trq_nm;
 
     // Top row: 4 large circular arc gauges across 668px (centers at 85, 251, 417, 583; r=70)
     const int cy = 80;
     const int r = 70;
 
     snprintf(v, sizeof(v), "%.0f", t.rpm);
+    if (t.most && !(t.mask&1)) strcpy(v,"--");
     cv.drawArcGauge(85, cy, r, t.rpm / 5000.0f, "RPM", v, "rpm",
                     t.rpm >= 4300.0f ? C_RED : C_AMBER, true);
 
     snprintf(v, sizeof(v), "%.2f", t.boost_bar);
+    if (t.most && (t.mask&6)!=6) strcpy(v,"--");
     cv.drawArcGauge(251, cy, r, (t.boost_bar + 0.1f) / 2.3f, "BOOST", v, "bar",
                     t.boost_bar >= 1.9f ? C_RED : C_AMBER, true);
 
     snprintf(v, sizeof(v), "%.0f", trqDisp);
+    if (t.most && !(t.mask&256)) strcpy(v,"--");
     cv.drawArcGauge(417, cy, r, trqDisp / 500.0f, "TORQUE", v, "Nm",
                     C_AMBER, false);
 
     snprintf(v, sizeof(v), "%.0f", t.accel_pct);
+    if (t.most && !(t.mask&16)) strcpy(v,"--");
     cv.drawArcGauge(583, cy, r, t.accel_pct / 100.0f, "ACCEL", v, "%",
                     C_WHITE_BAR, false);
 
@@ -629,32 +636,39 @@ static inline size_t renderClusterPng(const Telemetry& t, uint8_t* outPng, size_
 
     // Row 0: COOLANT | ENGINE OIL
     snprintf(v, sizeof(v), "%.0f", t.coolant_c);
+    if (t.most && !(t.mask&32) && !t.coolant_c) strcpy(v,"--");
     cv.drawCell(col0, topY + 0 * (ch + gapY), cw, ch, 2,
                 "COOLANT", v, "*C", true, (t.coolant_c - 20.0f) / 100.0f,
                 t.coolant_c < 70.0f ? C_BLUE : (t.coolant_c > 102.0f ? C_RED : C_AMBER));
 
     snprintf(v, sizeof(v), "%.0f", t.engine_oil_c);
+    if (t.most && !(t.mask&256) && !t.engine_oil_c) strcpy(v,"--");
     cv.drawCell(col1, topY + 0 * (ch + gapY), cw, ch, 2,
                 "ENGINE OIL", v, "*C", true, (t.engine_oil_c - 20.0f) / 110.0f,
                 t.engine_oil_c < 65.0f ? C_BLUE : (t.engine_oil_c > 118.0f ? C_RED : C_AMBER));
 
     // Row 1: TRANS OIL | DPF (pre-DPF EGT)
     snprintf(v, sizeof(v), "%.0f", t.trans_oil_c);
+    if (t.most && !(t.mask&128)) strcpy(v,"--");
     cv.drawCell(col0, topY + 1 * (ch + gapY), cw, ch, 3,
                 "TRANS OIL", v, "*C", true, (t.trans_oil_c - 20.0f) / 100.0f,
                 t.trans_oil_c < 50.0f ? C_BLUE : (t.trans_oil_c > 105.0f ? C_RED : C_AMBER));
 
     snprintf(v, sizeof(v), "%.0f", t.egt_c);
+    if (t.most && !(t.mask&256)) strcpy(v,"--");
     cv.drawCell(col1, topY + 1 * (ch + gapY), cw, ch, 5,
                 "DPF", v, "*C", true, t.egt_c / 700.0f,
                 t.egt_c > 550.0f ? C_RED : C_AMBER);
 
     // Row 2: IN / IC | BATTERY
     snprintf(v, sizeof(v), "%.0f/%.0f", t.intake_c, t.post_ic_c);
+    if (t.most && (t.mask&264)!=264) strcpy(v,"--");
     cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 5,
                 "IN / IC", v, "*C", false, 0.0f, C_AMBER);
 
-    if (t.batt_soc > 0.5f) {
+    if (t.most && !(t.mask & 64)) {
+        strcpy(v,"--");
+    } else if (t.batt_soc > 0.5f) {
         snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
     } else {
         snprintf(v, sizeof(v), "%.1fV", t.batt_v);
@@ -673,6 +687,10 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
+    if (!d.connected) {
+        cv.drawTextCenter(W/2,120,"DPF WAIT",4,C_AMBER);
+        return encodeCompressedRgb24Png(cv,DPF_H,outPng,outMax);
+    }
     const int padX = 8, topY = 6, gapX = 12, gapY = 6;
     const int cw = (W - padX * 2 - gapX) / 2;         // 320 px
     const int ch = (DPF_H - topY - 6 - gapY * 3) / 4; // 65 px
@@ -741,6 +759,10 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
+    if (!t.connected) {
+        cv.drawTextCenter(W/2,140,"XDRIVE WAIT",4,C_AMBER);
+        return encodeCompressedRgb24Png(cv,H,outPng,outMax);
+    }
     // VTG 22 40 03 (STATUS_ISTMOMENT) is the ATC35L multi-plate clutch clamping capacity (Nm),
     // NOT axle torque: car-verified 0 Nm (P), 23 Nm (coast), 146 Nm (creep), 406-485 Nm (light accel), ~1000 Nm (full lock).
     // Map clutch lockup (0..1000 Nm = 0..100%) to BMW xDrive's physical front/rear split (0:100 .. 50:50).
@@ -763,8 +785,8 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     }
 
     float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
-    float engNm    = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
-    float driveNm  = inParkOrNeutral ? 0.0f : engNm;
+    float engNm    = ((t.rpm >= 100.0f || (t.most && !(t.mask & 1))) && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
+    float driveNm  = (inParkOrNeutral || (t.most && !t.xdrv_ok)) ? 0.0f : engNm;
     float lockFrac = inParkOrNeutral ? 0.0f : (clutchNm / 1000.0f);
     if (lockFrac < 0.0f) lockFrac = 0.0f;
     if (lockFrac > 1.0f) lockFrac = 1.0f;
@@ -862,6 +884,21 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     const int rx = 352, rw = W - rx - 8; // 308 px
     char v[32];
 
+    if (t.most) {
+        // VTG values are clutch capacity, not front/rear wheel torque.
+        const char* labels[] = {"VTG ACT","VTG TGT","ENGINE","BOOST","DPF SOOT"};
+        const char* units[] = {"Nm","Nm","Nm","bar","g"};
+        const float values[] = {t.xdrv_front_nm,t.target_nm,engNm,t.boost_bar,t.soot_g};
+        const float scales[] = {1000,1000,500,2.3f,60};
+        const bool valid[] = {t.xdrv_ok!=0,t.target_ok,(t.mask&256)!=0,(t.mask&6)==6,t.soot_ok};
+        for (int i=0;i<5;++i) {
+            if (valid[i]) snprintf(v,sizeof v,i==3 ? "%.2f" : i==4 ? "%.1f" : "%.0f",values[i]);
+            else strcpy(v,"--");
+            cv.drawCell(rx,6+67*i,rw,60,i==4 ? 5 : 0,labels[i],v,units[i],
+                        valid[i],values[i]/scales[i],i==0 ? C_BLUE : C_AMBER);
+        }
+        return encodeCompressedRgb24Png(cv,H,outPng,outMax);
+    }
     snprintf(v, sizeof(v), "%.0f", engNm);
     cv.drawArcGauge(rx + rw / 2, 78, 68, engNm / 500.0f,
                     t.connected ? "TORQUE" : "WAIT", v, "Nm", C_AMBER, false);

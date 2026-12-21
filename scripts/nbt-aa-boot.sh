@@ -257,9 +257,10 @@ fi
 # Native diagnostic daemon for the 4 VehicleInformation iDrive plugins (DPF / DTC / Drivetrain / xDrive)
 most_test=0
 case "$V" in
+  *-MOST2-LIVE) if test -x "$S/most_dde"; then most_test=2; fi ;;
   *-MOST1) if test -x "$S/most_dde" && test -s "$S/n47.cfg"; then most_test=1; fi ;;
 esac
-if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" = 1; then
+if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" != 0; then
   # The laptop owns tester F4 while its lease exists. Never kill a running
   # diagnostic session. Limit recovery to three launches in a rolling 5 min.
   (
@@ -268,19 +269,25 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" = 
     # MOST2 is opt-in. One foreground reader owns the entire session.
     # Fall through to normal HSFZ only after it exits.
     case "$V" in
-      *-MOST2)
+      *-MOST2-LIVE)
         if test -f "$P/most2.on" && test ! -e "$P/most.off" &&
            test -x "$S/most_dde" && test ! -f "$lease"; then
-          sleep 10
-          if kill -0 "$service_pid" 2>/dev/null && test -f "$R/service.lock" &&
-             test ! -f "$lease" && test ! -e "$P/disabled" &&
-             ! pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86 &&
-             ! pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then
+          # Retry only pre-request discovery on a slow cold boot.
+          for delay in 10 15 30; do
+            sleep "$delay"
+            kill -0 "$service_pid" 2>/dev/null || break
+            test -f "$R/service.lock" || continue
+            test ! -f "$lease" && test ! -e "$P/disabled" &&
+              test -f "$P/most2.on" && test ! -e "$P/most.off" || break
+            if pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then break; fi
+            if pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then break; fi
             LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
-              "$S/most_dde" --live-dpf "$service_pid" </dev/null >/dev/null 2>/dev/null
-            echo "MOST2 reader exited rc=$?"
-            rm -f /fs/ram3/f11-most-dpf
-          fi
+              "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/dev/null
+            rc=$?
+            echo "MOST2 reader exited rc=$rc"
+            rm -f /fs/ram3/f11-most-live
+            test "$rc" = 10 || break
+          done
         fi ;;
     esac
     # Optional test slot only. Run before the normal diagnostic supervisor,

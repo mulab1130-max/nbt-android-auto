@@ -15,6 +15,7 @@
 #include "../nbt_image_abi.hpp"
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 #include "f11_cluster_png.hpp"
+#include "f11_most_snapshot.hpp"
 #endif
 #include <arpa/inet.h>
 #include <errno.h>
@@ -284,37 +285,23 @@ struct F11App {
 #endif
     }
 
-#if F11_PLUGIN_MODE == 1
-    // Only the DPF screen consumes the atomic MOST snapshot. Never report
-    // MOST connectivity for DTC, drivetrain or torque via the daemon API.
-    static int readMost(char* buf, size_t cap) {
-        FILE* f = fopen("/fs/ram3/f11-most-dpf", "r");
-        if (!f) return 0;
-        long long stamp = 0;
-        bool ok = fscanf(f,"%lld\n",&stamp)==1 && fgets(buf,cap,f);
-        fclose(f);
-        timespec ts;
-        if (!ok || clock_gettime(CLOCK_MONOTONIC,&ts)) return 0;
-        long long age = ts.tv_sec*1000LL + ts.tv_nsec/1000000 - stamp;
-        size_t len = strlen(buf);
-        return age >= 0 && age < 12000 && len > 2 && buf[len-2]=='}' ? (int)len : 0;
-    }
-#endif
-
     void refreshTelemetry() {
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         char buf[2048];
         int n = 0;
-#if F11_PLUGIN_MODE == 1
-        n = readMost(buf,sizeof(buf));
+        FILE* f = fopen("/fs/ram3/f11-most-live","r");
+        if (f) {
+            timespec ts;
+            if (!clock_gettime(CLOCK_MONOTONIC,&ts) &&
+                readMostRows(f,ts.tv_sec*1000LL+ts.tv_nsec/1000000,buf,sizeof buf,F11_PLUGIN_MODE))
+                n = (int)strlen(buf);
+            fclose(f);
+        }
         const bool expired = mostSnapshot && !n;
         mostSnapshot = n > 0;
-#endif
         if (!n) n = udpRpc("{\"cmd\":\"get_telemetry\"}", buf, sizeof(buf), 450);
         pthread_mutex_lock(&mx);
-#if F11_PLUGIN_MODE == 1
-        if (expired) missCount = 2; // discard old measurements on the first expired poll
-#endif
+        if (expired) missCount = 2;
         if (n <= 0) {
             if (++missCount >= 3) {
 #if F11_PLUGIN_MODE == 1
@@ -432,6 +419,26 @@ struct F11App {
         jsonNum(buf, "xdrv_f", &xdrvf);
         jsonNum(buf, "xdrv_ok", &xdrvok);
 
+        double mask=0, target=0, targetOk=0, soot=0;
+        jsonNum(buf,"drive_mask",&mask);
+        jsonNum(buf,"target_ok",&targetOk);
+        jsonNum(buf,"target_nm",&target);
+        viz.most = mostSnapshot;
+        viz.mask = mostSnapshot ? (unsigned)mask : 511u;
+        viz.target_ok = targetOk > 0.5;
+        viz.target_nm = (float)target;
+        viz.soot_ok = jsonNum(buf,"dpf_soot",&soot);
+        viz.soot_g = (float)soot;
+        if (mostSnapshot) {
+            if (!(viz.mask & 1)) rpm=0;
+            if ((viz.mask & 6)!=6) boost=0;
+            if (!(viz.mask & 8)) intake=0;
+            if (!(viz.mask & 16)) accel=0;
+            if (!(viz.mask & 32)) cool=0;
+            if (!(viz.mask & 64)) bv=0;
+            if (!(viz.mask & 128)) trans=0;
+            if (!(viz.mask & 256)) eoil=postic=etrq=egt=0;
+        }
         viz.connected     = connected > 0.5 ? 1 : 0;
         viz.tja_active    = tja > 0.5 ? 1 : 0;
         viz.rpm           = (float)rpm;

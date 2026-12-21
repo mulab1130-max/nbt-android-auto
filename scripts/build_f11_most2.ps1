@@ -1,4 +1,4 @@
-# Rebuild only the two AA artifacts changed relative to F11 CID RC3.
+# Rebuild only the AA artifacts changed relative to F11 CID RC3.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $env:QNX_HOST = 'C:/QNX650/host/win32/x86'
@@ -11,6 +11,9 @@ Push-Location "$root/src/android_auto/knob"
 try {
     qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_cluster.cpp ref/dsi_client.cpp ref/most/client.cpp -o "$out/nbt_cluster" -lm
     if ($LASTEXITCODE) { throw 'cluster build failed' }
-    qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" -DF11_PLUGIN_MODE=1 "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" -o "$out/libNbtF11Dpf.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
-    if ($LASTEXITCODE) { throw 'DPF plugin build failed' }
+    foreach ($entry in @(@(1,'Dpf'),@(3,'Drive'),@(4,'Xdrive'))) {
+        $mode, $name = $entry
+        qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
+        if ($LASTEXITCODE) { throw "$name plugin build failed" }
+    }
 } finally { Pop-Location }
