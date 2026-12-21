@@ -137,10 +137,10 @@ int main() {
     // 6. Hybrid compass polygons stay strictly inside verified 6WA+HUD box
     const double testHdgs[] = { 0, 8, 45, 90, 135, 180, 225, 270, 315, 359 };
     const std::vector<f11hud::Poly> noHdg = f11hud::compassPolys(false, 0.0);
-    checkInt("compass_no_hdg_count", (long long)noHdg.size(), 17);
+    checkInt("compass_no_hdg_count", (long long)noHdg.size(), 25);
     for (size_t h = 0; h < sizeof(testHdgs) / sizeof(testHdgs[0]); ++h) {
         const std::vector<f11hud::Poly> ps = f11hud::compassPolys(true, testHdgs[h]);
-        checkBool("compass_nonempty", ps.size() >= 20 && ps.size() <= 30);
+        checkBool("compass_nonempty", ps.size() >= 32 && ps.size() <= 48);
         for (size_t i = 0; i < ps.size(); ++i) {
             checkBool("compass_vcount", ps[i].p.size() == 3 || ps[i].p.size() == 4);
             for (size_t j = 0; j < ps[i].p.size(); ++j) {

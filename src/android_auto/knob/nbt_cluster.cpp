@@ -943,7 +943,7 @@ int main(int argc, char** argv) {
     // the texts go again every k6waRefreshMs, whether or not they changed (double-buffered, no flicker).
     const long long k6waRefreshMs = 10000;
     const long long kArrowDebounceMs = 350;
-    const long long kCompassDebounceMs = 800;
+    const long long kCompassDebounceMs = 1200;
     long long lastRefresh = 0;
     long long lastArrowDraw = 0;
     long long camStart = -1;
@@ -1038,7 +1038,7 @@ int main(int argc, char** argv) {
             if (g_6wa) {
                 const bool changed = (big == -2003 && drawn == -2003)
                     ? (((ang >= 0) != (drawnAngle >= 0)) ||
-                       (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 4.0))
+                       (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 5.0))
                     : (big != drawn || ang != drawnAngle || exits != drawnExits);
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
                 const long long debounceMs = (big == -2003 && drawn == -2003) ? kCompassDebounceMs : kArrowDebounceMs;

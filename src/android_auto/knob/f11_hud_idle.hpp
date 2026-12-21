@@ -245,59 +245,111 @@ inline Poly makeTri(Pt a, Pt b, Pt c) {
     return t;
 }
 
+// Vector letter strokes (convex filled quads/parallelograms) for N / E / S / W on the scrolling tape.
+// Each letter is 6 px wide x 9 px tall, stroke 2 px so glyphs survive the F11 6WA+HUD mirror.
+inline void appendCardinalLetter(std::vector<Poly>& out, char ch, int cx, int y0) {
+    const int x0 = cx - 3;
+    const int x1 = cx + 3;
+    const int y1 = y0 + 9;
+    if (x0 < kBoxX0 || x1 > kBoxX1) return;
+    if (ch == 'N') {
+        out.push_back(makeQuad(x0, y0, x0 + 2, y1));
+        out.push_back(makeQuad(x1 - 2, y0, x1, y1));
+        Poly d;
+        d.p.push_back(Pt(x0, y0));
+        d.p.push_back(Pt(x0 + 2, y0));
+        d.p.push_back(Pt(x1, y1));
+        d.p.push_back(Pt(x1 - 2, y1));
+        out.push_back(d);
+    } else if (ch == 'E') {
+        out.push_back(makeQuad(x0, y0, x0 + 2, y1));
+        out.push_back(makeQuad(x0, y0, x1, y0 + 2));
+        out.push_back(makeQuad(x0, y0 + 4, x1 - 1, y0 + 6));
+        out.push_back(makeQuad(x0, y1 - 2, x1, y1));
+    } else if (ch == 'S') {
+        out.push_back(makeQuad(x0, y0, x1, y0 + 2));
+        out.push_back(makeQuad(x0, y0, x0 + 2, y0 + 5));
+        out.push_back(makeQuad(x0, y0 + 4, x1, y0 + 6));
+        out.push_back(makeQuad(x1 - 2, y0 + 4, x1, y1));
+        out.push_back(makeQuad(x0, y1 - 2, x1, y1));
+    } else if (ch == 'W') {
+        // Bold compact W (8 px wide) made of 4 crisp filled bars with solid joins.
+        const int wx0 = cx - 4;
+        const int wx1 = cx + 4;
+        if (wx0 < kBoxX0 || wx1 > kBoxX1) return;
+        out.push_back(makeQuad(wx0, y0, wx0 + 2, y1));
+        out.push_back(makeQuad(wx1 - 2, y0, wx1, y1));
+        Poly l;
+        l.p.push_back(Pt(wx0 + 1, y1 - 2));
+        l.p.push_back(Pt(wx0 + 2, y1));
+        l.p.push_back(Pt(cx + 1, y0 + 5));
+        l.p.push_back(Pt(cx - 1, y0 + 3));
+        out.push_back(l);
+        Poly r;
+        r.p.push_back(Pt(cx - 1, y0 + 5));
+        r.p.push_back(Pt(cx + 1, y0 + 3));
+        r.p.push_back(Pt(wx1 - 1, y1 - 2));
+        r.p.push_back(Pt(wx1 - 2, y1));
+        out.push_back(r);
+    }
+}
+
 // Hybrid compass icon fitted strictly inside x 48..124, y 37..107:
-//   - Upper (y 37..78): bold 12-segment filled ring + North marker + rotating arrow (2 convex tris)
-//   - Lower (y 83..107): short, thick scrolling compass tape (+/-60 deg, 15 deg ticks, fixed center caret)
+//   - Upper (y 37..74): seamless 20-segment filled ring + North marker + sleek symmetric arrow (2 convex tris)
+//   - Lower (y 80..107): slim scrolling compass tape (+/-60 deg, N/E/S/W labels, 15 deg ticks, bottom center caret)
 inline std::vector<Poly> compassPolys(bool hasHeading, double headingDeg) {
     std::vector<Poly> out;
     const double cx = 86.0;
-    const double cy = 59.0;
-    const double rIn = 14.5;
-    const double rOut = 19.0;
-    const int segs = 12;
+    const double cy = 56.0;
+    const double rIn = 14.0;
+    const double rOut = 17.5;
+    const int segs = 20;
     const double kPi = 3.14159265358979323846;
 
-    // 1. Thick annular compass ring (12 convex quads)
+    // 1. Seamless annular compass ring (20 convex quads sharing exact modulo vertices)
+    int ox[20], oy[20], ix[20], iy[20];
     for (int i = 0; i < segs; ++i) {
-        const double a0 = (double)i * (2.0 * kPi / (double)segs);
-        const double a1 = (double)(i + 1) * (2.0 * kPi / (double)segs);
-        const double c0 = cos(a0), s0 = sin(a0);
-        const double c1 = cos(a1), s1 = sin(a1);
+        const double a = (double)i * (2.0 * kPi / (double)segs);
+        const double ca = cos(a), sa = sin(a);
+        ox[i] = clampInt(roundInt(cx + rOut * ca), kBoxX0, kBoxX1);
+        oy[i] = clampInt(roundInt(cy + rOut * sa), kBoxY0, kBoxY1);
+        ix[i] = clampInt(roundInt(cx + rIn * ca), kBoxX0, kBoxX1);
+        iy[i] = clampInt(roundInt(cy + rIn * sa), kBoxY0, kBoxY1);
+    }
+    for (int i = 0; i < segs; ++i) {
+        const int next = (i + 1) % segs;
         Poly q;
-        q.p.push_back(Pt(clampInt(roundInt(cx + rOut * c0), kBoxX0, kBoxX1),
-                         clampInt(roundInt(cy + rOut * s0), kBoxY0, kBoxY1)));
-        q.p.push_back(Pt(clampInt(roundInt(cx + rOut * c1), kBoxX0, kBoxX1),
-                         clampInt(roundInt(cy + rOut * s1), kBoxY0, kBoxY1)));
-        q.p.push_back(Pt(clampInt(roundInt(cx + rIn * c1), kBoxX0, kBoxX1),
-                         clampInt(roundInt(cy + rIn * s1), kBoxY0, kBoxY1)));
-        q.p.push_back(Pt(clampInt(roundInt(cx + rIn * c0), kBoxX0, kBoxX1),
-                         clampInt(roundInt(cy + rIn * s0), kBoxY0, kBoxY1)));
+        q.p.push_back(Pt(ox[i], oy[i]));
+        q.p.push_back(Pt(ox[next], oy[next]));
+        q.p.push_back(Pt(ix[next], iy[next]));
+        q.p.push_back(Pt(ix[i], iy[i]));
         out.push_back(q);
     }
 
-    // 2. North triangle tick atop the ring
-    out.push_back(makeTri(Pt(86, 37), Pt(81, 42), Pt(91, 42)));
+    // 2. Slim North triangle crest atop the ring
+    out.push_back(makeTri(Pt(86, 37), Pt(82, 41), Pt(90, 41)));
 
-    // 3. Rotating directional arrow inside the ring (2 convex triangles)
+    // 3. Sleek rotating directional arrow inside the ring (2 convex triangles)
     if (hasHeading) {
         const double rad = normDeg(headingDeg) * (kPi / 180.0);
         const double fx = sin(rad), fy = -cos(rad);   // forward (0 deg = North / up)
         const double rx = cos(rad), ry = sin(rad);    // right perpendicular
-        const Pt tip(roundInt(cx + fx * 12.5), roundInt(cy + fy * 12.5));
-        const Pt left(roundInt(cx - fx * 8.0 - rx * 8.5), roundInt(cy - fy * 8.0 - ry * 8.5));
-        const Pt right(roundInt(cx - fx * 8.0 + rx * 8.5), roundInt(cy - fy * 8.0 + ry * 8.5));
-        const Pt notch(roundInt(cx - fx * 3.5), roundInt(cy - fy * 3.5));
+        const Pt tip(roundInt(cx + fx * 11.5), roundInt(cy + fy * 11.5));
+        const Pt left(roundInt(cx - fx * 7.5 - rx * 6.8), roundInt(cy - fy * 7.5 - ry * 6.8));
+        const Pt right(roundInt(cx - fx * 7.5 + rx * 6.8), roundInt(cy - fy * 7.5 + ry * 6.8));
+        const Pt notch(roundInt(cx - fx * 3.8), roundInt(cy - fy * 3.8));
         out.push_back(makeTri(tip, left, notch));
         out.push_back(makeTri(tip, notch, right));
     }
 
-    // 4. Lower short, thick scrolling compass tape (x 48..124, y 83..107)
-    out.push_back(makeQuad(48, 96, 124, 99));   // baseline bar (3 px thick)
-    out.push_back(makeQuad(48, 92, 51, 101));   // left end cap
-    out.push_back(makeQuad(121, 92, 124, 101)); // right end cap
-    out.push_back(makeTri(Pt(86, 99), Pt(80, 107), Pt(92, 107))); // fixed bottom center pointer
+    // 4. Lower slim scrolling compass tape (x 48..124, y 80..107)
+    out.push_back(makeQuad(48, 97, 124, 99));   // slim baseline bar (2 px thick)
+    out.push_back(makeQuad(48, 94, 50, 101));   // left end cap
+    out.push_back(makeQuad(122, 94, 124, 101)); // right end cap
+    out.push_back(makeTri(Pt(86, 100), Pt(82, 107), Pt(90, 107))); // fixed bottom center pointer
 
     if (hasHeading) {
+        static const char kCards[4] = { 'N', 'E', 'S', 'W' };
         const double hdg = normDeg(headingDeg);
         const double halfSpanDeg = 60.0;
         const double tapeHalfW = 34.0;          // inner span x 52..120 (clears end caps)
@@ -307,18 +359,15 @@ inline std::vector<Poly> compassPolys(bool hasHeading, double headingDeg) {
             if (fabs(diff) > halfSpanDeg - 2.0) continue;
             const int tx = roundInt(cx + diff * pxPerDeg);
             if (deg % 90 == 0) {
-                // Bold major cardinal tick (5 px wide)
-                out.push_back(makeQuad(tx - 2, 85, tx + 3, 96));
-                if (deg == 0) {
-                    // Distinct bold T-cap marking North on the compact tape
-                    out.push_back(makeQuad(tx - 4, 83, tx + 5, 86));
-                }
+                // Cardinal tick + bold N / E / S / W letter above it
+                out.push_back(makeQuad(tx - 1, 91, tx + 1, 97));
+                appendCardinalLetter(out, kCards[(deg / 90) % 4], tx, 80);
             } else if (deg % 45 == 0) {
-                // Intercardinal tick (4 px wide)
-                out.push_back(makeQuad(tx - 2, 88, tx + 2, 96));
+                // Intercardinal tick (NE / SE / SW / NW)
+                out.push_back(makeQuad(tx - 1, 93, tx + 1, 97));
             } else {
-                // Minor 15 deg tick (2 px wide)
-                out.push_back(makeQuad(tx - 1, 91, tx + 1, 96));
+                // Minor 15 deg tick
+                out.push_back(makeQuad(tx - 1, 95, tx + 1, 97));
             }
         }
     }
