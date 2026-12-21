@@ -1,6 +1,8 @@
 ## 2026-12-21 · MOST2-LIVE 통합 후보판
 
-RC3-MOST2-LIVE는 DPF 전용 버전을 대체한다. 3시간 48분 완전 절전 후 ENET 미연결 냉간 시동에서
+RC3-MOST2-LIVE는 DPF 전용 버전을 대체한다. 현재 차량 `slot-b`에 `RC3-MOST2-LIVE` 설치 및
+`most2.on` 활성(`most.off` 제거) 상태이며, AA 오버레이 정상 송출과 `/fs/sda1/` 여유 공간(10% 사용,
+여유 447 MB, `freeze-*` 0개)을 확인했다. 3시간 48분 완전 절전 후 ENET 미연결 냉간 시동에서
 DPF·구동계(`drive_mask=511`)·xDrive(`xdrv_ok=1`) 수신을 확인했다. 변속 시 `MOST2 reader exited rc=5`
 끊김과 냉간 시동 중 깜빡임 보완분을 반영했다. 변속·주행 지속성은 재빌드·설치 후 확인한다.
 most2.on이 있고 most.off가 없는 부팅에서만 통합 MOST를 선택한다. 설치와 설정 변경은 별도 협의한다.
