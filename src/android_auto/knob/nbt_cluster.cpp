@@ -95,6 +95,7 @@ const char* const kNoticeTsPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice.
 const char* const kNoticeOffPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice-off";
 const char* const kHudIdleOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-idle-off";
 const char* const kHudEtaOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-eta-off";
+const char* const kGearFile = "/fs/ram3/nbt-aa-gear";
 
 // Periodic non-commercial freeware notice: fires once every 90-150 days (randomized) for 8 s when HUD is idle.
 bool freewareNoticeActive(long long nowMs) {
@@ -370,8 +371,8 @@ void drawCamIcon6wa() {
     }
     polyline(lens, 3);
 }
-void drawCompassIdle6wa(bool hasHeading, double headingDeg) {
-    const std::vector<f11hud::Poly> polys = f11hud::compassPolys(hasHeading, headingDeg);
+void drawIdleGearTape6wa(const std::string& gear, bool hasHeading, double headingDeg) {
+    const std::vector<f11hud::Poly> polys = f11hud::gearTapePolys(gear, hasHeading, headingDeg);
     for (size_t i = 0; i < polys.size(); ++i) {
         std::vector<Pt> pts;
         for (size_t j = 0; j < polys[i].p.size(); ++j) pts.push_back(P(polys[i].p[j].x, polys[i].p[j].y));
@@ -955,6 +956,7 @@ int main(int argc, char** argv) {
     std::string etaCycleRoad;
     long long etaCycleStart = 0;
     double shownIdleHdg = -1.0;
+    std::string drawnGear;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         camEngine.pollUsbSync(t);
@@ -1004,11 +1006,12 @@ int main(int argc, char** argv) {
         const bool wantTjaOnly = !wantNav && tja && g_6wa && g_hud;
         const bool wantCamOnly = !wantNav && !wantTjaOnly && (cam.active || !camToast.empty()) && g_6wa && g_hud;
         const bool wantIdleOnly = !bmw && !wantNav && !wantTjaOnly && !wantCamOnly && g_6wa && g_hud && !hudIdleOff;
+        const std::string idleGear = wantIdleOnly ? std::string(f11hud::gearLabel(f11hud::readGearFile(kGearFile))) : std::string();
         const bool want = wantNav || wantTjaOnly || wantCamOnly || wantIdleOnly;
         if (want && !shown) {
             printf("[cluster] show (%s %s)\n", g_6wa ? "6WA" : "6WB",
                    wantTjaOnly ? "TJA HUD active" : (wantCamOnly ? "speed camera HUD active" :
-                   (wantIdleOnly ? "idle clock+compass HUD active" : "navigation active")));
+                   (wantIdleOnly ? "idle clock+gear+tape HUD active" : "navigation active")));
             if (g_6wa) {
                 clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
@@ -1027,21 +1030,24 @@ int main(int argc, char** argv) {
             }
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
-            shownIdleHdg = -1.0; wasRoadVisible = false;
+            shownIdleHdg = -1.0; wasRoadVisible = false; drawnGear.clear();
         }
         if (want && shown) {
-            const int big = wantTjaOnly ? -2000 : (wantCamOnly ? (freeNotice ? -2002 : -2001) : (wantIdleOnly ? -2003 : n.type)); // -2000 = TJA, -2001 = cam, -2002 = freeware notice, -2003 = idle clock+compass
+            const int big = wantTjaOnly ? -2000 : (wantCamOnly ? (freeNotice ? -2002 : -2001) : (wantIdleOnly ? -2003 : n.type)); // -2000 = TJA, -2001 = cam, -2002 = freeware notice, -2003 = idle clock+gear+tape
             const long long ang = wantIdleOnly
                 ? (haveGpsHdg ? (((long long)floor(f11hud::normDeg(gpsHdg) + 0.5)) % 360) : -999)
                 : ((!wantTjaOnly && !wantCamOnly && n.hasAngle) ? n.angle : -999);
             const std::string exits = (wantTjaOnly || wantCamOnly || wantIdleOnly) ? std::string() : n.exits;
             if (g_6wa) {
-                const bool changed = (big == -2003 && drawn == -2003)
-                    ? (((ang >= 0) != (drawnAngle >= 0)) ||
-                       (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 5.0))
-                    : (big != drawn || ang != drawnAngle || exits != drawnExits);
+                const bool idleStay = (big == -2003 && drawn == -2003);
+                const bool gearChanged = idleStay && (idleGear != drawnGear);
+                const bool hdgChanged = idleStay &&
+                    (((ang >= 0) != (drawnAngle >= 0)) ||
+                     (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 5.0));
+                const bool changed = idleStay ? (gearChanged || hdgChanged)
+                                              : (big != drawn || ang != drawnAngle || exits != drawnExits);
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
-                const long long debounceMs = (big == -2003 && drawn == -2003) ? kCompassDebounceMs : kArrowDebounceMs;
+                const long long debounceMs = (idleStay && !gearChanged) ? kCompassDebounceMs : kArrowDebounceMs;
                 const bool debounceOk = (drawn == -1000) || (t - lastArrowDraw >= debounceMs);
                 if (due) {
                     lastRefresh = t;
@@ -1052,12 +1058,14 @@ int main(int argc, char** argv) {
                 if ((changed && debounceOk) || due) {
                     // F11 6WA+HUD car-verified: 0x05/0x06 renders the main large white arrow; 0x07/0x08 caused a small orange duplicate.
                     const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
-                    const long long idleAng = (big != drawn || (changed && debounceOk)) ? ang : drawnAngle;
+                    const bool takeNew = (big != drawn || (changed && debounceOk));
+                    const long long idleAng = takeNew ? ang : drawnAngle;
+                    const std::string drawGear = takeNew ? idleGear : drawnGear;
                     if (changed) {
                         if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
                         else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
                         else if (wantCamOnly) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, nextBuf);
-                        else if (wantIdleOnly) printf("[cluster] 6WA idle compass (hdg=%lld, buf %02X)\n", ang, nextBuf);
+                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld (buf %02X)\n", idleGear.c_str(), ang, nextBuf);
                         else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     }
                     g_inst = nextBuf; g_item = 0;
@@ -1065,7 +1073,7 @@ int main(int argc, char** argv) {
                     if (wantTjaOnly) drawTjaIcon6wa();
                     else if (wantCamOnly) { if (!freeNotice) drawCamIcon6wa(); }
                     else if (wantIdleOnly) {
-                        drawCompassIdle6wa(idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0));
+                        drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0));
                         shownIdleHdg = (idleAng >= 0) ? (double)idleAng : -1.0;
                     }
                     else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
@@ -1074,8 +1082,9 @@ int main(int argc, char** argv) {
                     clearInst(cur6waBuf);
                     cur6waBuf = nextBuf;
                     g_inst = kDraw;
-                    if (big != drawn || (changed && debounceOk)) {
+                    if (takeNew) {
                         drawn = big; drawnAngle = ang; drawnExits = exits;
+                        drawnGear = wantIdleOnly ? idleGear : std::string();
                         lastArrowDraw = t;
                     }
                 }

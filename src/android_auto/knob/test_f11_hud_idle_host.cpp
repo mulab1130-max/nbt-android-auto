@@ -151,7 +151,63 @@ int main() {
         }
     }
 
-    // 7. SpeedCamEngine::heading() getter
+    // 7. Gear label/text/file parsing (must match f11_panel.h f11_gear())
+    static const char* const kWantGears[16] = {
+        "--", "N", "R", "P", "D", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "--", "--", "P"
+    };
+    for (int g = 0; g < 16; ++g) {
+        checkStr("gear_label", f11hud::gearLabel(g), kWantGears[g]);
+    }
+    checkStr("gear_neg", f11hud::gearLabel(-1), "--");
+    checkStr("gear_16", f11hud::gearLabel(16), "--");
+    checkInt("parse_json2", f11hud::parseGearText("{\"gear\":2}"), 2);
+    checkInt("parse_json12", f11hud::parseGearText("{\"gear\":12}\n"), 12);
+    checkInt("parse_plain", f11hud::parseGearText("5\n"), 5);
+    checkInt("parse_neg", f11hud::parseGearText("{\"gear\":-1}"), -1);
+    checkInt("parse_empty", f11hud::parseGearText(""), -1);
+    checkInt("parse_null", f11hud::parseGearText(0), -1);
+
+    const char* tmpGear = "/tmp/test_nbt_aa_gear";
+    FILE* gf = fopen(tmpGear, "w");
+    checkBool("tmp_gear_open", gf != 0);
+    if (gf) { fprintf(gf, "{\"gear\":9}\n"); fclose(gf); }
+    checkInt("read_gear_file", f11hud::readGearFile(tmpGear), 9);
+    remove(tmpGear);
+    checkInt("read_gear_missing", f11hud::readGearFile(tmpGear), -1);
+
+    // 8. Gear + tape polygons: all 13 gear labels x heading states, bounds + convexity
+    static const char* const kAllGears[13] = {
+        "--", "N", "R", "P", "D", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"
+    };
+    const double gHdgs[] = { 0, 45, 90, 180, 225, 270, 359 };
+    for (size_t gi = 0; gi < 13; ++gi) {
+        const std::vector<f11hud::Poly> noH = f11hud::gearTapePolys(kAllGears[gi], false, 0.0);
+        checkBool("gt_no_hdg_cnt", noH.size() >= 6 && noH.size() <= 20);
+        for (size_t hi = 0; hi < sizeof(gHdgs) / sizeof(gHdgs[0]); ++hi) {
+            const std::vector<f11hud::Poly> ps = f11hud::gearTapePolys(kAllGears[gi], true, gHdgs[hi]);
+            checkBool("gt_hdg_cnt", ps.size() >= 15 && ps.size() <= 36);
+            for (size_t i = 0; i < ps.size(); ++i) {
+                const std::vector<f11hud::Pt>& pts = ps[i].p;
+                checkBool("gt_vcount", pts.size() == 3 || pts.size() == 4);
+                int sign = 0;
+                for (size_t j = 0; j < pts.size(); ++j) {
+                    checkBool("gt_bounds", pts[j].x >= f11hud::kBoxX0 && pts[j].x <= f11hud::kBoxX1 &&
+                                           pts[j].y >= f11hud::kBoxY0 && pts[j].y <= f11hud::kBoxY1);
+                    const f11hud::Pt& a = pts[j];
+                    const f11hud::Pt& b = pts[(j + 1) % pts.size()];
+                    const f11hud::Pt& c = pts[(j + 2) % pts.size()];
+                    const int cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+                    if (cross != 0) {
+                        const int s = cross > 0 ? 1 : -1;
+                        if (sign == 0) sign = s;
+                        else checkBool("gt_convex", s == sign);
+                    }
+                }
+            }
+        }
+    }
+
+    // 9. SpeedCamEngine::heading() getter
     f11cam::SpeedCamEngine eng;
     double hdg = -1.0;
     checkBool("eng_no_hdg", !eng.heading(hdg));

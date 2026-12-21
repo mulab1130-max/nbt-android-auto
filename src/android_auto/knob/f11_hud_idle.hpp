@@ -294,9 +294,175 @@ inline void appendCardinalLetter(std::vector<Poly>& out, char ch, int cx, int y0
     }
 }
 
-// Hybrid compass icon fitted strictly inside x 48..124, y 37..107:
-//   - Upper (y 37..74): seamless 20-segment filled ring + North marker + sleek symmetric arrow (2 convex tris)
-//   - Lower (y 80..107): slim scrolling compass tape (+/-60 deg, N/E/S/W labels, 15 deg ticks, bottom center caret)
+// Matches f11_panel.h f11_gear() (CDS driving.gear sequence observed on this F11).
+inline const char* gearLabel(int code) {
+    static const char* const kGears[13] = {
+        "--", "N", "R", "P", "D", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"
+    };
+    if (code == 15) return "P";
+    return (code >= 0 && code <= 12) ? kGears[code] : "--";
+}
+
+// Extract first non-negative integer from CDS file content (e.g. "{\"gear\":5}" or "5"), -1 if missing/negative.
+inline int parseGearText(const char* text) {
+    if (!text) return -1;
+    const char* p = text;
+    while (*p && (*p < '0' || *p > '9')) ++p;
+    if (!*p) return -1;
+    if (p > text && *(p - 1) == '-') return -1;
+    return atoi(p);
+}
+
+// Read /fs/ram3/nbt-aa-gear (written only on gear change, so no mtime staleness cutoff).
+inline int readGearFile(const char* path) {
+    if (!path) return -1;
+    FILE* f = fopen(path, "r");
+    if (!f) return -1;
+    char buf[64];
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return parseGearText(buf);
+}
+
+inline Poly makeQuad4(Pt a, Pt b, Pt c, Pt d) {
+    Poly q;
+    a.x = clampInt(a.x, kBoxX0, kBoxX1); a.y = clampInt(a.y, kBoxY0, kBoxY1);
+    b.x = clampInt(b.x, kBoxX0, kBoxX1); b.y = clampInt(b.y, kBoxY0, kBoxY1);
+    c.x = clampInt(c.x, kBoxX0, kBoxX1); c.y = clampInt(c.y, kBoxY0, kBoxY1);
+    d.x = clampInt(d.x, kBoxX0, kBoxX1); d.y = clampInt(d.y, kBoxY0, kBoxY1);
+    q.p.push_back(a);
+    q.p.push_back(b);
+    q.p.push_back(c);
+    q.p.push_back(d);
+    return q;
+}
+
+// Shared slim scrolling compass tape in the bottom band (x 48..124, y 80..107).
+inline void appendTapePolys(std::vector<Poly>& out, bool hasHeading, double headingDeg) {
+    const double cx = 86.0;
+    out.push_back(makeQuad(48, 97, 124, 99));   // slim baseline bar (2 px thick)
+    out.push_back(makeQuad(48, 94, 50, 101));   // left end cap
+    out.push_back(makeQuad(122, 94, 124, 101)); // right end cap
+    out.push_back(makeTri(Pt(86, 100), Pt(82, 107), Pt(90, 107))); // fixed bottom center pointer
+
+    if (!hasHeading) return;
+    static const char kCards[4] = { 'N', 'E', 'S', 'W' };
+    const double hdg = normDeg(headingDeg);
+    const double halfSpanDeg = 60.0;
+    const double tapeHalfW = 34.0;              // inner span x 52..120 (clears end caps)
+    const double pxPerDeg = tapeHalfW / halfSpanDeg;
+    for (int deg = 0; deg < 360; deg += 15) {
+        const double diff = signedAngleDiffDeg((double)deg, hdg);
+        if (fabs(diff) > halfSpanDeg - 2.0) continue;
+        const int tx = roundInt(cx + diff * pxPerDeg);
+        if (deg % 90 == 0) {
+            out.push_back(makeQuad(tx - 1, 91, tx + 1, 97));
+            appendCardinalLetter(out, kCards[(deg / 90) % 4], tx, 80);
+        } else if (deg % 45 == 0) {
+            out.push_back(makeQuad(tx - 1, 93, tx + 1, 97));
+        } else {
+            out.push_back(makeQuad(tx - 1, 95, tx + 1, 97));
+        }
+    }
+}
+
+// Crisp motorsport-style geometric glyph strokes (all convex quads) in y 38..72.
+inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
+    const int y0 = 38;
+    const int h = 34;
+    const int t = 5;
+    const int x1 = x0 + w;
+    const int y1 = y0 + h;
+    const int ym = y0 + h / 2;
+    const int yt = ym - 2; // centered 5 px middle bar: yt .. yt+5
+    const int yb = yt + t;
+
+    if (ch == 'D') {
+        out.push_back(makeQuad(x0, y0, x0 + t, y1));
+        out.push_back(makeQuad(x0, y0, x1 - 4, y0 + t));
+        out.push_back(makeQuad(x0, y1 - t, x1 - 4, y1));
+        out.push_back(makeQuad(x1 - t, y0 + 4, x1, y1 - 4));
+        out.push_back(makeQuad4(Pt(x1 - 5, y0), Pt(x1, y0 + 4), Pt(x1 - t, y0 + 6), Pt(x1 - 6, y0 + t)));
+        out.push_back(makeQuad4(Pt(x1 - 5, y1), Pt(x1 - 6, y1 - t), Pt(x1 - t, y1 - 6), Pt(x1, y1 - 4)));
+    } else if (ch == 'P') {
+        out.push_back(makeQuad(x0, y0, x0 + t, y1));
+        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb - 1));
+    } else if (ch == 'R') {
+        out.push_back(makeQuad(x0, y0, x0 + t, y1));
+        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb - 1));
+        out.push_back(makeQuad4(Pt(x0 + 8, yb - 1), Pt(x0 + 14, yb - 1), Pt(x1, y1), Pt(x1 - 6, y1)));
+    } else if (ch == 'N') {
+        out.push_back(makeQuad(x0, y0, x0 + t, y1));
+        out.push_back(makeQuad(x1 - t, y0, x1, y1));
+        out.push_back(makeQuad4(Pt(x0, y0), Pt(x0 + t + 1, y0), Pt(x1, y1), Pt(x1 - t - 1, y1)));
+    } else if (ch == '1') {
+        const int xm = x0 + w / 2;
+        out.push_back(makeQuad(xm - 2, y0, xm + 3, y1));
+        out.push_back(makeQuad4(Pt(xm - 7, y0 + 8), Pt(xm + 1, y0), Pt(xm + 1, y0 + 5), Pt(xm - 6, y0 + 12)));
+        out.push_back(makeQuad(xm - 8, y1 - t, xm + 8, y1));
+    } else if (ch == '2') {
+        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
+        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb));
+        out.push_back(makeQuad(x0 + 2, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x0, yt, x0 + t, y1 - 2));
+        out.push_back(makeQuad(x0, y1 - t, x1, y1));
+    } else if (ch == '3') {
+        out.push_back(makeQuad(x0 + 1, y0, x1 - 2, y0 + t));
+        out.push_back(makeQuad(x0 + 4, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x0 + 1, y1 - t, x1 - 2, y1));
+        out.push_back(makeQuad(x1 - t, y0 + 2, x1, y1 - 2));
+    } else if (ch == '4') {
+        out.push_back(makeQuad(x0, y0, x0 + t, yb + 1));
+        out.push_back(makeQuad(x0, yt, x1, yb));
+        out.push_back(makeQuad(x1 - t, y0, x1, y1));
+    } else if (ch == '5') {
+        out.push_back(makeQuad(x0, y0, x1, y0 + t));
+        out.push_back(makeQuad(x0, y0, x0 + t, yb));
+        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x1 - t, yt + 2, x1, y1 - 2));
+        out.push_back(makeQuad(x0, y1 - t, x1 - 2, y1));
+    } else if (ch == '6') {
+        out.push_back(makeQuad(x0, y0 + 2, x0 + t, y1 - 2));
+        out.push_back(makeQuad(x0 + 2, y0, x1 - 1, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x1 - t, yt + 2, x1, y1 - 2));
+        out.push_back(makeQuad(x0 + 2, y1 - t, x1 - 2, y1));
+    } else if (ch == '7') {
+        out.push_back(makeQuad(x0, y0, x1, y0 + t));
+        out.push_back(makeQuad4(Pt(x1 - t, y0 + t - 1), Pt(x1, y0 + t - 1), Pt(x0 + 10, y1), Pt(x0 + 4, y1)));
+    } else if (ch == '8') {
+        out.push_back(makeQuad(x0 + 2, y0, x1 - 2, y0 + t));
+        out.push_back(makeQuad(x0 + 2, yt, x1 - 2, yb));
+        out.push_back(makeQuad(x0 + 2, y1 - t, x1 - 2, y1));
+        out.push_back(makeQuad(x0, y0 + 2, x0 + t, yt + 1));
+        out.push_back(makeQuad(x0, yb - 1, x0 + t, y1 - 2));
+        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yt + 1));
+        out.push_back(makeQuad(x1 - t, yb - 1, x1, y1 - 2));
+    }
+}
+
+// Idle HUD layout: bold gear indicator (upper y 38..72) + slim scrolling compass tape (lower y 80..107).
+inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg) {
+    std::vector<Poly> out;
+    if (gear == "--" || gear.empty()) {
+        out.push_back(makeQuad(66, 53, 81, 58));
+        out.push_back(makeQuad(91, 53, 106, 58));
+    } else if (gear.size() == 1) {
+        appendGearChar(out, gear[0], 75, 22);
+    } else {
+        appendGearChar(out, gear[0], 62, 21);
+        appendGearChar(out, gear[1], 89, 20);
+    }
+    appendTapePolys(out, hasHeading, headingDeg);
+    return out;
+}
+
+// Alternative hybrid compass icon (seamless 20-seg ring + rotating arrow + scrolling tape).
 inline std::vector<Poly> compassPolys(bool hasHeading, double headingDeg) {
     std::vector<Poly> out;
     const double cx = 86.0;
@@ -342,36 +508,8 @@ inline std::vector<Poly> compassPolys(bool hasHeading, double headingDeg) {
         out.push_back(makeTri(tip, notch, right));
     }
 
-    // 4. Lower slim scrolling compass tape (x 48..124, y 80..107)
-    out.push_back(makeQuad(48, 97, 124, 99));   // slim baseline bar (2 px thick)
-    out.push_back(makeQuad(48, 94, 50, 101));   // left end cap
-    out.push_back(makeQuad(122, 94, 124, 101)); // right end cap
-    out.push_back(makeTri(Pt(86, 100), Pt(82, 107), Pt(90, 107))); // fixed bottom center pointer
-
-    if (hasHeading) {
-        static const char kCards[4] = { 'N', 'E', 'S', 'W' };
-        const double hdg = normDeg(headingDeg);
-        const double halfSpanDeg = 60.0;
-        const double tapeHalfW = 34.0;          // inner span x 52..120 (clears end caps)
-        const double pxPerDeg = tapeHalfW / halfSpanDeg;
-        for (int deg = 0; deg < 360; deg += 15) {
-            const double diff = signedAngleDiffDeg((double)deg, hdg);
-            if (fabs(diff) > halfSpanDeg - 2.0) continue;
-            const int tx = roundInt(cx + diff * pxPerDeg);
-            if (deg % 90 == 0) {
-                // Cardinal tick + bold N / E / S / W letter above it
-                out.push_back(makeQuad(tx - 1, 91, tx + 1, 97));
-                appendCardinalLetter(out, kCards[(deg / 90) % 4], tx, 80);
-            } else if (deg % 45 == 0) {
-                // Intercardinal tick (NE / SE / SW / NW)
-                out.push_back(makeQuad(tx - 1, 93, tx + 1, 97));
-            } else {
-                // Minor 15 deg tick
-                out.push_back(makeQuad(tx - 1, 95, tx + 1, 97));
-            }
-        }
-    }
-
+    // 4. Lower slim scrolling compass tape
+    appendTapePolys(out, hasHeading, headingDeg);
     return out;
 }
 
