@@ -11,6 +11,15 @@ Push-Location "$root/src/android_auto/knob"
 try {
     qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_cluster.cpp ref/dsi_client.cpp ref/most/client.cpp -o "$out/nbt_cluster" -lm
     if ($LASTEXITCODE) { throw 'cluster build failed' }
+    # Use headers and QNX static libraries from the same completed full build.
+    $ff = Get-ChildItem "$root/build/qnx-build-*/work/ffmpeg-lib/libavcodec.a" |
+        Where-Object { Test-Path "$($_.DirectoryName)/include/libavutil/avconfig.h" } |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$ff) { throw 'Run the full QNX build with FFmpeg first' }
+    $lib = $ff.DirectoryName
+    $work = Split-Path $lib
+    qcc.exe "-V4.4.2,gcc_ntox86" -O2 -Wall -Wextra "-Wc,-std=gnu99" "-I$lib/include" "-I$work/ffmpeg" "$root/src/android_auto/decoder/nbt_decoder.c" "$lib/libavcodec.a" "$lib/libavutil.a" -lm -o "$out/nbt_decoder"
+    if ($LASTEXITCODE) { throw 'AA decoder build failed' }
     foreach ($entry in @(@(1,'Dpf'),@(3,'Drive'),@(4,'Xdrive'))) {
         $mode, $name = $entry
         qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
