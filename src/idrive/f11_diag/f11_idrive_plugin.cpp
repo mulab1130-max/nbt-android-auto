@@ -19,6 +19,7 @@
 #endif
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -601,6 +602,30 @@ void PollTask::run() {
     }
 }
 
+void requestMostRetry(bool force) {
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most2.on", F_OK) != 0 ||
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most.off", F_OK) == 0 ||
+        access("/fs/ram3/f11-commute.lock/owner", F_OK) == 0) {
+        return;
+    }
+    static long long lastReqMs = 0;
+    struct timespec ts;
+    long long nowMs = 0;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        nowMs = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    }
+    if (!force && lastReqMs > 0 && nowMs > lastReqMs && nowMs - lastReqMs < 3000) {
+        return;
+    }
+    lastReqMs = nowMs;
+    int fd = open("/fs/ram3/f11-most-retry", O_CREAT | O_WRONLY, 0600);
+    if (fd >= 0) close(fd);
+#else
+    (void)force;
+#endif
+}
+
 bool onMainFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
     bool gain = true;
@@ -615,6 +640,19 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
         pthread_mutex_unlock(&app->mx);
 #endif
         app->refreshTelemetry();
+#if F11_PLUGIN_MODE == 1
+        bool conn = false;
+        pthread_mutex_lock(&app->mx);
+        conn = app->dpfViz.connected != 0;
+        pthread_mutex_unlock(&app->mx);
+        if (!conn) requestMostRetry(false);
+#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
+        bool conn = false;
+        pthread_mutex_lock(&app->mx);
+        conn = app->viz.connected != 0;
+        pthread_mutex_unlock(&app->mx);
+        if (!conn) requestMostRetry(false);
+#endif
         app->pushToHmi();
         if (!app->poll.active && app->plugin) {
             app->poll.active = true;
@@ -628,6 +666,13 @@ bool onActRun1(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 2
     spawnCmd(app, 2, "Scanning Vehicle ECUs...");
+#elif F11_PLUGIN_MODE == 3
+    requestMostRetry(true);
+    pthread_mutex_lock(&app->mx);
+    app->missCount = 0;
+    pthread_mutex_unlock(&app->mx);
+    app->refreshTelemetry();
+    app->pushToHmi();
 #else
     (void)app;
 #endif
@@ -688,7 +733,7 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kActConfirmYes, yesDel);
     app->plugin->addHandler(kActConfirmNo, noDel);
 #endif
-#if F11_PLUGIN_MODE == 2
+#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
     bmw::ActionDelegate run1Del = { app, &onActRun1 };
     app->plugin->addHandler(kActRun1, run1Del);
 #endif

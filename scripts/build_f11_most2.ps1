@@ -25,4 +25,6 @@ try {
         qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
         if ($LASTEXITCODE) { throw "$name plugin build failed" }
     }
+    py "$root/src/idrive/f11_diag/make_f11_diag_resources.py" "$root/build/f11_plugins"
+    if ($LASTEXITCODE) { throw 'plugin resource generation failed' }
 } finally { Pop-Location }

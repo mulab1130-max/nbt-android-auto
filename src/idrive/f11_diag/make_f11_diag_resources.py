@@ -192,22 +192,25 @@ def make_drive_xml() -> str:
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
+      <raAction id="201"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
+      <textIdModel id="21" textId="2" preinst="false"/>
       <raImageModel id="301"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="Vehicle Display">
         <components>
+          <button id="410" action="201" model="21" text="Force Refresh"/>
           <image id="401" model="301">
             <properties>
               <property id="3" value="true"/>
               <property id="9" value="668"/>
-              <property id="10" value="340"/>
+              <property id="10" value="290"/>
               <property id="20" value="0"/>
-              <property id="21" value="0"/>
+              <property id="21" value="50"/>
             </properties>
           </image>
         </components>
@@ -286,6 +289,7 @@ SPECS = [
         make_drive_xml(),
         {
             1: "구동계정보",
+            2: "강제 새로고침 (재연결)",
         },
         True,
     ),

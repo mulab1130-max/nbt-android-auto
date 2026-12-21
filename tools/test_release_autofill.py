@@ -82,17 +82,22 @@ class ReleasePackageTests(unittest.TestCase):
             zf.writestr("OLD/payload/f11_plugins/NbtF11Dtc/libNbtF11Dtc.so", b"dtc-keep")
 
         new_boot = b"#!/bin/sh\r\n--live-telemetry\r\n"
+        new_restart = b"#!/bin/sh\r\nf11-most-retry\r\n"
         new_reader = fake_elf(b"--live-telemetry")
         new_cluster = fake_elf(
             b"6WA CAM HUD send",
             b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90",
         )
         new_decoder = fake_elf(b"f11-most-live", b"dpf_valid=", b"SOOT %+.1fg")
-        new_plugin = fake_elf(b"f11-most-live")
+        new_plugin = fake_elf(b"f11-most-live", b"f11-most-retry")
         new_daemon = fake_elf(b"dpf_valid=")
 
         (aa / "scripts").mkdir(parents=True)
         (aa / "scripts" / "nbt-aa-boot.sh").write_bytes(new_boot)
+        (aa / "scripts" / "nbt-aa-restart.sh").write_bytes(new_restart)
+        res_src = Path(__file__).resolve().parents[1] / "src" / "idrive" / "f11_diag" / "make_f11_diag_resources.py"
+        (aa / "src" / "idrive" / "f11_diag").mkdir(parents=True)
+        (aa / "src" / "idrive" / "f11_diag" / "make_f11_diag_resources.py").write_bytes(res_src.read_bytes())
         (aa / "build" / "most2").mkdir(parents=True)
         (aa / "build" / "most2" / "nbt_cluster").write_bytes(new_cluster)
         (aa / "build" / "most2" / "nbt_decoder").write_bytes(new_decoder)
@@ -113,12 +118,14 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertNotIn("password.txt", gui_src)
             m = json.loads(zf.read(f"{top}/payload/installer/payload/manifest.json"))
             self.assertEqual(m["version"], "NBT-TEST-MOST2-LIVE")
-            self.assertEqual(len(m["files"]), 4)
+            self.assertEqual(len(m["files"]), 5)
             for row in m["files"]:
                 blob = zf.read(f"{top}/payload/installer/payload/{row['source']}")
                 self.assertEqual(len(blob), row["size"])
                 self.assertEqual(hashlib.sha256(blob).hexdigest(), row["sha256"])
             self.assertNotIn(b"\r\n", zf.read(f"{top}/payload/installer/payload/slot/boot.sh"))
+            self.assertNotIn(b"\r\n", zf.read(f"{top}/payload/installer/payload/slot/restart.sh"))
+            self.assertIn(b'action="201"', zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/NbtF11Drive.xml"))
             self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dtc/libNbtF11Dtc.so"), b"dtc-keep")
             self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/libNbtF11Drive.so"), new_plugin)
             self.assertEqual(zf.read(f"{top}/payload/diag/nbt_diagd_x86"), new_daemon)

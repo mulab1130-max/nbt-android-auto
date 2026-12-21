@@ -330,6 +330,8 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         raise ValueError("Missing installer/payload/manifest.json for --most2 overlay")
 
     boot = (root / "scripts" / "nbt-aa-boot.sh").read_bytes().replace(b"\r\n", b"\n")
+    restart_src = root / "scripts" / "nbt-aa-restart.sh"
+    restart = restart_src.read_bytes().replace(b"\r\n", b"\n") if restart_src.is_file() else None
     reader = (diag_root / "build" / "most" / "most_dde").read_bytes()
     cluster = (root / "build" / "most2" / "nbt_cluster").read_bytes()
     decoder = (root / "build" / "most2" / "nbt_decoder").read_bytes()
@@ -354,17 +356,21 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         raise ValueError("Missing --live-telemetry in boot.sh or most_dde")
     if b"f11-most-live" not in decoder or any(b"f11-most-live" not in blob for _, blob in plugins.values()):
         raise ValueError("Missing f11-most-live support in decoder or plugins")
+    if b"f11-most-retry" not in plugins["Drive"][1]:
+        raise ValueError("Rebuild libNbtF11Drive.so with f11-most-retry Force Refresh support")
     if b"6WA CAM HUD send" not in cluster or b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90" not in cluster:
         raise ValueError("Rebuild nbt_cluster with 6WA HUD freeware notice")
     if b"dpf_valid=" not in daemon or b"dpf_valid=" not in decoder or b"SOOT %+.1fg" not in decoder:
         raise ValueError("Rebuild both nbt_diagd_x86 and nbt_decoder for the DPF overlay")
 
-    slot_assets = (
+    slot_assets = [
         ("boot.sh", boot, "700"),
         ("most_dde", reader, "700"),
         ("nbt_cluster", cluster, "700"),
         ("nbt_decoder", decoder, "700"),
-    )
+    ]
+    if restart is not None:
+        slot_assets.append(("restart.sh", restart, "700"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not manifest.get("version", "").endswith("-MOST2-LIVE"):
         manifest["version"] = manifest.get("version", "NBT") + "-MOST2-LIVE"
@@ -389,6 +395,20 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         pdir = payload / "f11_plugins" / f"NbtF11{name}"
         pdir.mkdir(parents=True, exist_ok=True)
         (pdir / so_name).write_bytes(blob)
+
+    res_script = root / "src" / "idrive" / "f11_diag" / "make_f11_diag_resources.py"
+    if res_script.is_file():
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location("make_f11_diag_resources", res_script)
+        res_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(res_mod)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            res_mod.build_resources(Path(tmpdir))
+            drive_dir = payload / "f11_plugins" / "NbtF11Drive"
+            drive_dir.mkdir(parents=True, exist_ok=True)
+            for rname in ("NbtF11Drive.xml", "NbtF11Drive_ALL_Texts.zip"):
+                shutil.copy2(Path(tmpdir) / "NbtF11Drive" / rname, drive_dir / rname)
 
     diag_dir = payload / "diag"
     diag_dir.mkdir(parents=True, exist_ok=True)

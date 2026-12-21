@@ -59,13 +59,12 @@ sleep() { step; }
 
 
 class Most2BootTests(unittest.TestCase):
-    def simulate_most2(self, fake_rc, fake_err="", flags=()):
+    def simulate_most2(self, fake_rc_seq, fake_err="", flags=(), extra_hook=""):
         script = Path(__file__).with_name("nbt-aa-boot.sh").read_text(encoding="utf-8")
         marker = "      *-MOST2-LIVE)\n"
         start = script.index(marker) + len(marker)
         end = script.index("        fi ;;\n", start) + len("        fi")
         block = script[start:end]
-        # Replace only the external most_dde launch with a controlled stub.
         lines = block.splitlines()
         launch_idx = [i for i, line in enumerate(lines) if '"$S/most_dde" --live-telemetry' in line]
         self.assertEqual(len(launch_idx), 1)
@@ -76,6 +75,7 @@ class Most2BootTests(unittest.TestCase):
         fragment = "\n".join(lines).replace("/fs/ram3/", "./")
         self.assertNotIn("/var/", fragment)
         self.assertNotIn("/fs/", fragment)
+        rc_case = "\n".join(f"    {i}) r={rc} ;;" for i, rc in enumerate(fake_rc_seq, 1))
         prefix = f"""
 set +e
 P=. R=. S=. lease=owner service_pid=9
@@ -84,14 +84,24 @@ P=. R=. S=. lease=owner service_pid=9
 : > f11-most-live
 for f in {" ".join(flags)}; do : > "$f"; done
 attempts=0
-sleep() {{ echo "SLEEP $1"; }}
-kill() {{ return 0; }}
+sleep_ticks=0
+sleep() {{
+  sleep_ticks=$((sleep_ticks+1))
+  {extra_hook}
+}}
+kill() {{ test ! -f stop_svc; }}
 pidin() {{ return 1; }}
 fake_most_dde() {{
   attempts=$((attempts+1))
-  echo "LAUNCH $attempts"
+  echo "LAUNCH $attempts after $sleep_ticks"
+  sleep_ticks=0
   if test -n "{fake_err}"; then printf '%s\\n' "{fake_err}" >&2; fi
-  return {fake_rc}
+  r=8
+  case "$attempts" in
+{rc_case}
+  esac
+  if test "$attempts" -ge {max(1, len(fake_rc_seq))}; then : > stop_svc; fi
+  return $r
 }}
 """
         code = prefix + fragment + "\n"
@@ -101,22 +111,38 @@ fake_most_dde() {{
             self.assertEqual(run.returncode, 0, run.stderr)
             live_exists = (Path(temp) / "f11-most-live").exists()
             prev_exists = (Path(temp) / "f11-most-live.prev.log").exists()
-            return run.stdout, live_exists, prev_exists
+            retry_exists = (Path(temp) / "f11-most-retry").exists()
+            return run.stdout, live_exists, prev_exists, retry_exists
 
-    def test_rc5_retries_and_logs_stderr(self):
-        out, live_exists, prev_exists = self.simulate_most2(
-            5, "tunnel NRC=22 ecu=12 did=010C ms=1234", ("most2.on",))
+    def test_persistent_rc5_retries_and_logs_stderr(self):
+        out, live_exists, prev_exists, _ = self.simulate_most2(
+            (5, 5, 5, 5, 5, 5), "tunnel NRC=22 ecu=12 did=010C ms=1234", ("most2.on",))
         launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
-        sleeps = [line for line in out.splitlines() if line.startswith("SLEEP ")]
-        self.assertEqual(len(launches), 5)
-        self.assertEqual(sleeps, ["SLEEP 10", "SLEEP 15", "SLEEP 30", "SLEEP 30", "SLEEP 30"])
+        self.assertEqual(
+            launches,
+            ["LAUNCH 1 after 10", "LAUNCH 2 after 15", "LAUNCH 3 after 30",
+             "LAUNCH 4 after 30", "LAUNCH 5 after 30", "LAUNCH 6 after 30"],
+        )
         self.assertIn("MOST2 reader exited rc=5", out)
         self.assertIn("tunnel NRC=22 ecu=12 did=010C ms=1234", out)
         self.assertFalse(live_exists)
         self.assertTrue(prev_exists)
 
+    def test_rc11_and_retry_flag_wake_immediately(self):
+        out, live_exists, _, retry_exists = self.simulate_most2(
+            (11, 5, 5), "", ("most2.on",),
+            extra_hook='if test "$attempts" -eq 2 -a "$sleep_ticks" -eq 2; then : > f11-most-retry; fi',
+        )
+        launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
+        self.assertEqual(
+            launches,
+            ["LAUNCH 1 after 10", "LAUNCH 2 after 1", "LAUNCH 3 after 2"],
+        )
+        self.assertFalse(live_exists)
+        self.assertFalse(retry_exists)
+
     def test_rc8_breaks_without_retry(self):
-        out, live_exists, prev_exists = self.simulate_most2(8, "", ("most2.on",))
+        out, live_exists, prev_exists, _ = self.simulate_most2((8, 5), "", ("most2.on",))
         launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
         self.assertEqual(len(launches), 1)
         self.assertIn("MOST2 reader exited rc=8", out)
@@ -124,7 +150,7 @@ fake_most_dde() {{
         self.assertFalse(prev_exists)
 
     def test_most_off_prevents_launch(self):
-        out, live_exists, prev_exists = self.simulate_most2(5, "err", ("most2.on", "most.off"))
+        out, live_exists, prev_exists, _ = self.simulate_most2((5,), "err", ("most2.on", "most.off"))
         self.assertNotIn("LAUNCH ", out)
         self.assertTrue(live_exists)
         self.assertFalse(prev_exists)

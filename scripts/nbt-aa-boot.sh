@@ -272,13 +272,37 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
       *-MOST2-LIVE)
         if test -f "$P/most2.on" && test ! -e "$P/most.off" &&
            test -x "$S/most_dde" && test ! -f "$lease"; then
-          # Retry pre-request discovery and transient runtime exits before HSFZ fallback.
-          for delay in 10 15 30 30 30; do
-            sleep "$delay"
+          # Stay on MOST2 across brief engine-off/refuel periods; wake immediately on retry flag.
+          attempt=0
+          force_retry=0
+          while :; do
+            attempt=$((attempt+1))
+            if test "$force_retry" = 1; then
+              delay=1
+              force_retry=0
+            elif test "$attempt" -eq 1; then
+              delay=10
+            elif test "$attempt" -eq 2; then
+              delay=15
+            else
+              delay=30
+            fi
+            slept=0
+            while test "$slept" -lt "$delay"; do
+              kill -0 "$service_pid" 2>/dev/null || break
+              test ! -f "$lease" && test ! -e "$P/disabled" &&
+                test -f "$P/most2.on" && test ! -e "$P/most.off" || break
+              if test -e /fs/ram3/f11-most-retry; then
+                rm -f /fs/ram3/f11-most-retry
+                break
+              fi
+              sleep 1
+              slept=$((slept+1))
+            done
             kill -0 "$service_pid" 2>/dev/null || break
-            test -f "$R/service.lock" || continue
             test ! -f "$lease" && test ! -e "$P/disabled" &&
               test -f "$P/most2.on" && test ! -e "$P/most.off" || break
+            test -f "$R/service.lock" || continue
             if pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then break; fi
             if pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then break; fi
             if test -s /fs/ram3/f11-most-live.log; then
@@ -292,8 +316,14 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
               tail -3 /fs/ram3/f11-most-live.log
             fi
             rm -f /fs/ram3/f11-most-live
+            if test -e /fs/ram3/f11-most-retry; then
+              rm -f /fs/ram3/f11-most-retry
+              force_retry=1
+              continue
+            fi
             case "$rc" in
-              3|5|6|10) ;;
+              11) force_retry=1 ;;
+              3|5|6|10) force_retry=0 ;;
               *) break ;;
             esac
           done

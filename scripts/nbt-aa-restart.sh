@@ -34,4 +34,10 @@ i=0
 while test -e $R/service.lock -a $i -lt 20; do sleep 1; i=$((i+1)); done
 slay -f -Q -s KILL native_service
 rm -f $R/service.lock
+if test -f "$P/most2.on" && test ! -e "$P/most.off" && test ! -f /fs/ram3/f11-commute.lock/owner; then
+  rm -f /fs/ram3/f11-most-retry /fs/ram3/f11-most-live
+  slay -f -Q -s TERM most_dde nbt_diagd_x86 2>/dev/null
+  sleep 1
+  slay -f -Q -s KILL most_dde nbt_diagd_x86 2>/dev/null
+fi
 sh $SLOT/boot.sh

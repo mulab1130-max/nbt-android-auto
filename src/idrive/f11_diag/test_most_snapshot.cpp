@@ -43,6 +43,9 @@ int main() {
     other.most=true;
     other.xdrv_ok=false;
     assert(f11viz::renderXdrivePng(other,png,sizeof png)>0);
+    other.connected=0;
+    assert(f11viz::renderClusterPng(other,png,sizeof png)>0);
+    assert(f11viz::renderClusterPng(t,png,sizeof png)>0);
     size_t n=f11viz::renderXdrivePng(t,png,sizeof png);
     assert(n && n<sizeof png);
     assert(fwrite(png,1,n,stdout)==n);
