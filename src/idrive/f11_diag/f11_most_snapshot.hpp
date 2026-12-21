@@ -20,7 +20,7 @@ inline bool readMostRows(FILE* f, long long now, char* out, size_t cap, int mode
         size_t len = strlen(json);
         if (len<3 || json[len-2]!='}' || json[len-1]!='\n') return false;
         if (stamp<=0 || stamp>now || now-stamp>=ttl[i] || !strstr(json,keys[i])) continue;
-        if ((mode==1 && i!=0) || (mode==3 && i!=1)) continue;
+        if ((mode==1 && i!=0) || (mode==3 && i!=1) || (mode==4 && i==0)) continue;
         const char prefix[] = "{\"connected\":1,";
         if (strncmp(json,prefix,sizeof prefix-1) || used+len>=cap) return false;
         size_t skip = used>1 ? sizeof prefix-1 : 1;

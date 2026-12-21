@@ -17,7 +17,7 @@ int main() {
           "10000 {\"connected\":1,\"xdrv_ok\":1,\"target_nm\":100}\n",f);
     char b[2048];
     rewind(f);
-    assert(readMostRows(f,11000,b,sizeof b,4) && strstr(b,"target_nm") && strstr(b,"boost") && strstr(b,"soot"));
+    assert(readMostRows(f,11000,b,sizeof b,4) && strstr(b,"target_nm") && strstr(b,"boost") && !strstr(b,"soot"));
     assert(!strstr(b+3,"connected"));
     rewind(f);
     assert(readMostRows(f,13000,b,sizeof b,4) && !strstr(b,"target_nm") && strstr(b,"boost"));
@@ -30,9 +30,15 @@ int main() {
     fclose(f);
     static uint8_t png[f11viz::MAX_PNG_BYTES];
     f11viz::Telemetry t={};
-    t.connected=t.xdrv_ok=1; t.most=t.target_ok=t.soot_ok=true; t.mask=511;
+    t.connected=t.xdrv_ok=1; t.most=t.target_ok=true; t.mask=511;
     t.rpm=1950; t.eng_trq_nm=285; t.xdrv_front_nm=410; t.target_nm=435;
-    t.soot_g=17.69f; t.boost_bar=1.12f;
+    t.boost_bar=1.12f;
+    f11viz::Telemetry other=t;
+    other.most=false;
+    assert(f11viz::renderXdrivePng(other,png,sizeof png)>0);
+    other.most=true;
+    other.xdrv_ok=other.target_ok=false;
+    assert(f11viz::renderXdrivePng(other,png,sizeof png)>0);
     size_t n=f11viz::renderXdrivePng(t,png,sizeof png);
     assert(n && n<sizeof png);
     assert(fwrite(png,1,n,stdout)==n);

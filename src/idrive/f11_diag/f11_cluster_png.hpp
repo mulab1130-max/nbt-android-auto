@@ -81,9 +81,9 @@ struct Telemetry {
     float eng_trq_nm;
     float xdrv_front_nm;
     int xdrv_ok;
-    bool most, target_ok, soot_ok;
+    bool most, target_ok;
     unsigned mask;
-    float target_nm, soot_g;
+    float target_nm;
 };
 
 class Canvas {
@@ -786,7 +786,7 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
 
     float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
     float engNm    = ((t.rpm >= 100.0f || (t.most && !(t.mask & 1))) && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
-    float driveNm  = (inParkOrNeutral || (t.most && !t.xdrv_ok)) ? 0.0f : engNm;
+    float driveNm  = (inParkOrNeutral || !t.xdrv_ok) ? 0.0f : engNm;
     float lockFrac = inParkOrNeutral ? 0.0f : (clutchNm / 1000.0f);
     if (lockFrac < 0.0f) lockFrac = 0.0f;
     if (lockFrac > 1.0f) lockFrac = 1.0f;
@@ -880,47 +880,43 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     cv.drawTextCenter(cx, ly + 10, "FRONT", 2, frontOn ? C_BLUE : C_LABEL);
     cv.drawTextCenter(cx, ly + lh - 22, "REAR", 2, rearOn ? C_AMBER_HI : C_LABEL);
 
-    // Right panel: Large Sport Arc Gauge (TORQUE) + FRONT/REAR bars + SPLIT ratio bar
-    const int rx = 352, rw = W - rx - 8; // 308 px
+    // Keep the original torque dial and estimated split. The cards show
+    // VTG clutch measurements independently of the estimated wheel loads.
+    const int rx = 352, rw = W - rx - 8;
     char v[32];
-
-    if (t.most) {
-        // VTG values are clutch capacity, not front/rear wheel torque.
-        const char* labels[] = {"VTG ACT","VTG TGT","ENGINE","BOOST","DPF SOOT"};
-        const char* units[] = {"Nm","Nm","Nm","bar","g"};
-        const float values[] = {t.xdrv_front_nm,t.target_nm,engNm,t.boost_bar,t.soot_g};
-        const float scales[] = {1000,1000,500,2.3f,60};
-        const bool valid[] = {t.xdrv_ok!=0,t.target_ok,(t.mask&256)!=0,(t.mask&6)==6,t.soot_ok};
-        for (int i=0;i<5;++i) {
-            if (valid[i]) snprintf(v,sizeof v,i==3 ? "%.2f" : i==4 ? "%.1f" : "%.0f",values[i]);
-            else strcpy(v,"--");
-            cv.drawCell(rx,6+67*i,rw,60,i==4 ? 5 : 0,labels[i],v,units[i],
-                        valid[i],values[i]/scales[i],i==0 ? C_BLUE : C_AMBER);
-        }
-        return encodeCompressedRgb24Png(cv,H,outPng,outMax);
-    }
-    snprintf(v, sizeof(v), "%.0f", engNm);
+    const bool hasEngine = !t.most || (t.mask & 256);
+    if (hasEngine) snprintf(v,sizeof v,"%.0f",engNm);
+    else strcpy(v,"--");
     cv.drawArcGauge(rx + rw / 2, 78, 68, engNm / 500.0f,
-                    t.connected ? "TORQUE" : "WAIT", v, "Nm", C_AMBER, false);
+                    "TORQUE", v, "Nm", C_AMBER, false);
 
-    snprintf(v, sizeof(v), "%.0f", frontNm);
-    cv.drawCell(rx, 156, rw, 54, 0, "FRONT", v, "Nm", true, fFrac, C_BLUE);
-
-    snprintf(v, sizeof(v), "%.0f", rearNm);
-    cv.drawCell(rx, 216, rw, 54, 0, "REAR", v, "Nm", true, rFrac, C_AMBER);
+    if (t.xdrv_ok) snprintf(v,sizeof v,"%.0f",t.xdrv_front_nm);
+    else strcpy(v,"--");
+    cv.drawCell(rx,156,rw,54,0,"VTG ACT",v,"Nm",t.xdrv_ok!=0,clutchNm/1000.0f,C_BLUE);
+    if (t.most) {
+        if (t.target_ok) snprintf(v,sizeof v,"%.0f",t.target_nm);
+        else strcpy(v,"--");
+        cv.drawCell(rx,216,rw,54,0,"VTG TGT",v,"Nm",t.target_ok,t.target_nm/1000.0f,C_AMBER);
+    } else {
+        // The HSFZ daemon does not publish a target.
+        snprintf(v,sizeof v,"%.2f",t.boost_bar);
+        cv.drawCell(rx,216,rw,54,0,"BOOST",v,"bar",true,t.boost_bar/2.3f,C_AMBER);
+    }
 
     // Split bar card (y = 276..334, h = 58)
     const int by = 276, bh = 58;
     cv.fillRect(rx, by, rw, bh, C_CARD);
     cv.drawRect(rx, by, rw, bh, C_BORDER);
-    snprintf(v, sizeof(v), "F %d%% : R %d%%", fPct, rPct);
+    const bool split = t.xdrv_ok && !inParkOrNeutral && (driveNm > 1.0f || clutchNm > 1.0f);
+    if (split) snprintf(v, sizeof(v), "F %d%% : R %d%%", fPct, rPct);
+    else strcpy(v,"F -- : R --");
     cv.drawTextCenter(rx + rw / 2, by + 8, v, 2, C_VALUE);
 
     const int bx = rx + 10, bw = rw - 20, barY = by + 30, barH = 20;
     cv.fillRect(bx, barY, bw, barH, C_TRACK);
     int fw = (bw * fPct) / 100;
     if (fw > 0) cv.fillRect(bx, barY, fw, barH, C_BLUE);
-    if (bw - fw > 0) cv.fillRect(bx + fw, barY, bw - fw, barH, C_AMBER);
+    if (split && bw - fw > 0) cv.fillRect(bx + fw, barY, bw - fw, barH, C_AMBER);
     cv.drawRect(bx, barY, bw, barH, C_TRACK_BDR);
 
     return encodeCompressedRgb24Png(cv, H, outPng, outMax);
