@@ -205,6 +205,7 @@ class ReleaseInstallerApp:
                 self.log("▶ Android Auto A/B 슬롯 안전 설치 중...")
                 sys.path.insert(0, str(INSTALLER_DIR))
                 import nbt_aa_installer as aa_inst
+                aa_inst.payload_dir = lambda: INSTALLER_DIR / "payload"
                 nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
                 try:
                     aa_inst.install(nbt, self.log)
@@ -250,6 +251,7 @@ class ReleaseInstallerApp:
                 self.log("▶ HU_NBT 안전 재부팅 요청 중...")
                 sys.path.insert(0, str(INSTALLER_DIR))
                 import nbt_aa_installer as aa_inst
+                aa_inst.payload_dir = lambda: INSTALLER_DIR / "payload"
                 nbt = aa_inst.Nbt(host, 22, "root", password=pw, log=self.log)
                 try:
                     aa_inst.reboot(nbt, self.log, host=host)
@@ -257,8 +259,9 @@ class ReleaseInstallerApp:
                     nbt.close()
                 self.log("✔ 재부팅 완료! 빨간 박스 -> 초록 박스 뜰 때까지 시동(이그니션)을 2분간 유지하세요!")
         except Exception as exc:
-            self.log(f"✖ 오류: {exc}")
-            self.root.after(0, lambda: messagebox.showerror("설치 오류", str(exc)))
+            err_msg = str(exc)
+            self.log(f"✖ 오류: {err_msg}")
+            self.root.after(0, lambda m=err_msg: messagebox.showerror("설치 오류", m))
         finally:
             self.busy = False
             self.root.after(0, lambda: self.btn.config(state="normal"))

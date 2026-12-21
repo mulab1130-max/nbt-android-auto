@@ -203,6 +203,9 @@ def reads_only(command):
 
 
 def payload_dir():
+    local = Path(__file__).resolve().parent / 'payload'
+    if (local / 'manifest.json').is_file():
+        return local
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
     return base / 'payload'
 
