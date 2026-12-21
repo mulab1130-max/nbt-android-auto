@@ -255,15 +255,17 @@ public:
             drawArcRing(cx, cy, r - 1, r - 12, tip, af,
                         fillColor == (uint8_t)C_AMBER ? (uint8_t)C_AMBER_HI : (fillColor == (uint8_t)C_BLUE ? (uint8_t)C_VALUE : fillColor));
         }
-        // Large centered value (scale=3), unit (scale=1/2), and bold bottom label (scale=2)
-        int vScale = (strlen(valStr) <= 4) ? 3 : 2;
-        int vY = (vScale == 3) ? (cy - 14) : (cy - 10);
+        // Centered value, unit, and bold bottom label (compact sizing when r < 64 so 4 chars stay clear of ticks)
+        const bool compact = (r < 64);
+        int vScale = (strlen(valStr) <= (compact ? 3 : 4)) ? 3 : 2;
+        int vY = (vScale == 3) ? (cy - (compact ? 16 : 14)) : (cy - 10);
         drawTextCenter(cx, vY, valStr, vScale, C_VALUE);
         if (unitStr && unitStr[0]) {
-            drawTextCenter(cx, cy + 12, unitStr, 2, C_UNIT);
+            if (compact) drawTextCenter(cx, cy + 10, unitStr, 1, C_UNIT);
+            else drawTextCenter(cx, cy + 12, unitStr, 2, C_UNIT);
         }
         if (label && label[0]) {
-            drawTextCenter(cx, cy + r - 22, label, 2, C_LABEL);
+            drawTextCenter(cx, cy + r - (compact ? 20 : 22), label, 2, C_LABEL);
         }
     }
 
