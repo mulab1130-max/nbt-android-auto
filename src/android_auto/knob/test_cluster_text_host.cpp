@@ -84,6 +84,14 @@ int main() {
     check("hard0", ctext::roadPage("가나다라마바사아자", 0), ctext::street("가나다라마바사아", 21));
     check("hard1", ctext::roadPage("가나다라마바사아자", 1), ctext::street("나다라마바사아자", 21));
     check("short", ctext::roadPage("서울역", 1), ctext::street("서울역", 21));
+    check("free_notice0", ctext::roadPage("무료배포판, 유료작업금지", 0), ctext::street("무료배포판", 21));
+    check("free_notice1", ctext::roadPage("무료배포판, 유료작업금지", 1), ctext::street("유료작업금지", 21));
+    check("free_notice_wrap", ctext::roadPage("무료배포판, 유료작업금지", 2), ctext::street("무료배포판", 21));
+    ++g_n;
+    if (ctext::fitStreet(ctext::codePoints("무료배포 유료금지"), 21).size() != 9) {
+        fprintf(stderr, "FAIL free_notice_fit: expected 9 code points\n");
+        ++g_fail;
+    }
     // streets Latin-1 holds: exactly as before (German, French, Spanish, Nordic; the short forms, "Richtung", the
     // 15-character cut on words and hard, empty)
     const char* same[] = {

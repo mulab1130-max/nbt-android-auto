@@ -11,6 +11,8 @@ Usage on developer laptop (after building once with F11_AllInOne_Install.cmd):
 
 import argparse
 import datetime
+import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -73,18 +75,6 @@ DIAG_REMOTE_DIR = "/var/opt/hmi/data/rw/NbtF11Diag"
 F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa"
 F15_HUD_OLD = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
 DEFAULT_HU = "169.254.199.99"
-
-
-def local_password(launcher):
-    # Read only from the enclosing development checkout, never the payload.
-    for root in launcher.resolve().parents:
-        if (root / "tools" / "f11_all_in_one_installer.py").is_file():
-            try:
-                with (root / "local" / "password.txt").open(encoding="utf-8-sig") as f:
-                    return f.readline().strip()
-            except (OSError, UnicodeError):
-                return ""
-    return ""
 
 
 def _import_paramiko():
@@ -164,9 +154,7 @@ class ReleaseInstallerApp:
         self.host_var = tk.StringVar(value=DEFAULT_HU)
         ttk.Entry(conn_f, textvariable=self.host_var, width=20).grid(row=0, column=1, padx=4, pady=6, sticky="w")
         ttk.Label(conn_f, text="SSH Root 비밀번호:").grid(row=0, column=2, padx=(16, 4), pady=6, sticky="w")
-        launcher = Path(sys.executable if getattr(sys, "frozen", False) else __file__)
-        self.pass_var = tk.StringVar(value=local_password(launcher))
-        self.host_var.trace_add("write", self._host_changed)
+        self.pass_var = tk.StringVar(value="")
         ttk.Entry(conn_f, textvariable=self.pass_var, show="*", width=22).grid(row=0, column=3, padx=4, pady=6, sticky="w")
 
         opt_f = ttk.LabelFrame(self.root, text="2. 설치 항목")
@@ -198,10 +186,6 @@ class ReleaseInstallerApp:
             self.txt.insert("end", self.log_q.get_nowait() + "\n")
             self.txt.see("end")
         self.root.after(100, self._poll_log)
-
-    def _host_changed(self, *_):
-        if self.host_var.get().strip() != DEFAULT_HU:
-            self.pass_var.set("")
 
     def on_install(self):
         if self.busy:
@@ -295,13 +279,136 @@ pause
 """
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Build standalone BMW HU_NBT freeware release package")
-    ap.add_argument("--exe", action="store_true", help="Also build single-file .exe using PyInstaller")
-    ap.add_argument("--out", type=str, default=str(DIST_ROOT), help="Output directory path (e.g. C:\\Users\\me\\Desktop\\release)")
-    args = ap.parse_args()
+def _is_elf32_x86(data: bytes) -> bool:
+    return len(data) >= 20 and data[:6] == b"\x7fELF\x01\x01" and data[18:20] == b"\x03\x00"
 
-    out_root = Path(args.out).expanduser().resolve()
+
+def _extract_base_payload(base_zip: Path, dst_payload: Path) -> None:
+    with zipfile.ZipFile(base_zip) as zf:
+        found = False
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            parts = Path(info.filename.replace("\\", "/")).parts
+            if ".." in parts:
+                raise ValueError(f"Unsafe path in base archive: {info.filename}")
+            # Expect "<rel_name>/payload/<subpath...>" (or leading "payload/<subpath...>").
+            if len(parts) >= 3 and parts[1] == "payload":
+                rel = Path(*parts[2:])
+            elif len(parts) >= 2 and parts[0] == "payload":
+                rel = Path(*parts[1:])
+            else:
+                continue
+            target = dst_payload / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(zf.read(info.filename))
+            found = True
+    if not found:
+        raise ValueError(f"No payload/ directory found in base archive: {base_zip}")
+
+
+def _verify_manifest(payload: Path) -> dict:
+    manifest_path = payload / "installer" / "payload" / "manifest.json"
+    if not manifest_path.is_file():
+        return {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    base_dir = manifest_path.parent
+    for row in manifest.get("files", []):
+        fp = base_dir / row["source"]
+        if not fp.is_file():
+            raise ValueError(f"Manifest file missing: {row['source']}")
+        data = fp.read_bytes()
+        if len(data) != row["size"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
+            raise ValueError(f"Manifest mismatch: {row['source']}")
+    return manifest
+
+
+def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
+    slot_dir = payload / "installer" / "payload" / "slot"
+    manifest_path = payload / "installer" / "payload" / "manifest.json"
+    if not manifest_path.is_file() or not slot_dir.is_dir():
+        raise ValueError("Missing installer/payload/manifest.json for --most2 overlay")
+
+    boot = (root / "scripts" / "nbt-aa-boot.sh").read_bytes().replace(b"\r\n", b"\n")
+    reader = (diag_root / "build" / "most" / "most_dde").read_bytes()
+    cluster = (root / "build" / "most2" / "nbt_cluster").read_bytes()
+    decoder = (root / "build" / "most2" / "nbt_decoder").read_bytes()
+    daemon = (diag_root / "build" / "nbt_diagd_x86").read_bytes()
+
+    plugins = {}
+    for name in ("Dpf", "Drive", "Xdrive"):
+        so_name = f"libNbtF11{name}.so"
+        plugins[name] = (so_name, (root / "build" / "most2" / so_name).read_bytes())
+
+    for label, blob in (
+        ("most_dde", reader),
+        ("nbt_cluster", cluster),
+        ("nbt_decoder", decoder),
+        ("nbt_diagd_x86", daemon),
+        *((so_name, blob) for so_name, blob in plugins.values()),
+    ):
+        if not _is_elf32_x86(blob):
+            raise ValueError(f"Expected QNX ELF32 x86 binary for {label}")
+
+    if b"--live-telemetry" not in boot or b"--live-telemetry" not in reader:
+        raise ValueError("Missing --live-telemetry in boot.sh or most_dde")
+    if b"f11-most-live" not in decoder or any(b"f11-most-live" not in blob for _, blob in plugins.values()):
+        raise ValueError("Missing f11-most-live support in decoder or plugins")
+    if b"6WA CAM HUD send" not in cluster or b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90" not in cluster:
+        raise ValueError("Rebuild nbt_cluster with 6WA HUD freeware notice")
+    if b"dpf_valid=" not in daemon or b"dpf_valid=" not in decoder or b"SOOT %+.1fg" not in decoder:
+        raise ValueError("Rebuild both nbt_diagd_x86 and nbt_decoder for the DPF overlay")
+
+    slot_assets = (
+        ("boot.sh", boot, "700"),
+        ("most_dde", reader, "700"),
+        ("nbt_cluster", cluster, "700"),
+        ("nbt_decoder", decoder, "700"),
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not manifest.get("version", "").endswith("-MOST2-LIVE"):
+        manifest["version"] = manifest.get("version", "NBT") + "-MOST2-LIVE"
+
+    for fname, data, mode in slot_assets:
+        (slot_dir / fname).write_bytes(data)
+        source = f"slot/{fname}"
+        row = {
+            "source": source,
+            "target": "{slot}/" + fname,
+            "mode": mode,
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+        matches = [x for x in manifest["files"] if x["source"] == source]
+        if matches:
+            matches[0].update(row)
+        else:
+            manifest["files"].append(row)
+
+    for name, (so_name, blob) in plugins.items():
+        pdir = payload / "f11_plugins" / f"NbtF11{name}"
+        pdir.mkdir(parents=True, exist_ok=True)
+        (pdir / so_name).write_bytes(blob)
+
+    diag_dir = payload / "diag"
+    diag_dir.mkdir(parents=True, exist_ok=True)
+    (diag_dir / "nbt_diagd_x86").write_bytes(daemon)
+    diag_cfg = diag_root / "config" / "n47d20d_dids.cfg"
+    if diag_cfg.is_file():
+        shutil.copy2(diag_cfg, diag_dir / "n47d20d_dids.cfg")
+
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+
+def package_release(
+    out_root: Path,
+    base_zip: Path = None,
+    most2: bool = False,
+    build_exe: bool = False,
+    root: Path = ROOT,
+    diag_root: Path = DIAG_ROOT,
+) -> Path:
+    out_root = out_root.expanduser().resolve()
     out_root.mkdir(parents=True, exist_ok=True)
 
     stamp = datetime.date.today().strftime("%Y%m%d")
@@ -312,37 +419,46 @@ def main():
     payload = stage / "payload"
     payload.mkdir(parents=True)
 
-    # 1. Copy nbt-android-auto installer + prebuilt payload (excluding secrets)
-    aa_inst_dir = ROOT / "installer"
-    if not aa_inst_dir.is_dir():
-        raise SystemExit(f"installer/ not found in {ROOT}")
-    shutil.copytree(aa_inst_dir, payload / "installer",
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "test_*.py", "nbt_hmi_peek"))
-
-    # 2. Copy prebuilt 4 iDrive plugins
-    plugins_dir = ROOT / "build" / "f11_plugins"
-    if plugins_dir.is_dir():
-        shutil.copytree(plugins_dir, payload / "f11_plugins")
+    if base_zip is not None:
+        _extract_base_payload(Path(base_zip), payload)
     else:
-        print(f"[WARN] {plugins_dir} not found — run F11_AllInOne_Install.cmd build first to include 4 iDrive plugins.")
+        aa_inst_dir = root / "installer"
+        if not aa_inst_dir.is_dir():
+            raise SystemExit(f"installer/ not found in {root}")
+        shutil.copytree(
+            aa_inst_dir,
+            payload / "installer",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "test_*.py", "nbt_hmi_peek"),
+        )
+        plugins_dir = root / "build" / "f11_plugins"
+        if plugins_dir.is_dir():
+            shutil.copytree(plugins_dir, payload / "f11_plugins")
+        else:
+            print(f"[WARN] {plugins_dir} not found — run F11_AllInOne_Install.cmd build first to include 4 iDrive plugins.")
 
-    # 3. Copy prebuilt diagnostic daemon + config
-    diag_bin = DIAG_ROOT / "build" / "nbt_diagd_x86"
-    diag_cfg = DIAG_ROOT / "config" / "n47d20d_dids.cfg"
+    diag_bin = diag_root / "build" / "nbt_diagd_x86"
+    diag_cfg = diag_root / "config" / "n47d20d_dids.cfg"
     if diag_bin.is_file():
         (payload / "diag").mkdir(parents=True, exist_ok=True)
         shutil.copy2(diag_bin, payload / "diag" / "nbt_diagd_x86")
         if diag_cfg.is_file():
             shutil.copy2(diag_cfg, payload / "diag" / "n47d20d_dids.cfg")
-    else:
+    elif not most2 and not (payload / "diag" / "nbt_diagd_x86").is_file():
         print(f"[WARN] {diag_bin} not found — run diag build first to include nbt_diagd_x86.")
 
-    # 4. Write standalone installer, CMD launcher, and README
+    if most2:
+        _apply_most2_overlay(payload, root, diag_root)
+
+    manifest = _verify_manifest(payload)
+    if manifest:
+        print(f"✔ Manifest verified: {manifest.get('version', '?')} ({len(manifest.get('files', []))} files)")
+        if manifest.get("f11_cid"):
+            print("[NOTE] f11_cid=true: this package restricts install to existing F11 6WA setups. Build base without NBT_F11_CID=1 for universal fresh-install distribution.")
+
     (stage / "BMW_NBT_Free_Installer.py").write_text(STANDALONE_INSTALLER_PY, encoding="utf-8")
     (stage / "BMW_NBT_Install.cmd").write_text(CMD_LAUNCHER, encoding="utf-8")
     (stage / "README.txt").write_text(README_TEXT, encoding="utf-8")
 
-    # 5. Create distributable ZIP
     zip_path = out_root / f"{rel_name}.zip"
     if zip_path.exists():
         zip_path.unlink()
@@ -350,10 +466,13 @@ def main():
         for p in sorted(stage.rglob("*")):
             if p.is_file():
                 zf.write(p, p.relative_to(out_root))
+    with zipfile.ZipFile(zip_path) as zf:
+        bad = zf.testzip()
+        if bad is not None:
+            raise ValueError(f"ZIP CRC error in {bad}")
     print(f"✔ Portable ZIP created: {zip_path} ({zip_path.stat().st_size / (1024*1024):.2f} MB)")
 
-    # 6. Optional single-file Windows .exe via PyInstaller
-    if args.exe:
+    if build_exe:
         cmd = [
             sys.executable, "-m", "PyInstaller",
             "--onefile", "--windowed",
@@ -365,6 +484,18 @@ def main():
         print("▶ Building standalone Windows .exe via PyInstaller...")
         subprocess.run(cmd, cwd=str(out_root), check=True)
         print(f"✔ Standalone EXE created: {out_root / f'BMW_NBT_Free_Installer_{stamp}.exe'}")
+
+    return zip_path
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Build standalone BMW HU_NBT freeware release package")
+    ap.add_argument("--base", type=Path, default=None, help="Existing release ZIP whose payload/ is used as the starting base")
+    ap.add_argument("--most2", action="store_true", help="Overlay latest MOST2-LIVE boot.sh, most_dde, nbt_cluster, nbt_decoder, plugins, and nbt_diagd_x86")
+    ap.add_argument("--exe", action="store_true", help="Also build single-file .exe using PyInstaller")
+    ap.add_argument("--out", type=str, default=str(DIST_ROOT), help="Output directory path (e.g. C:\\Users\\me\\Desktop\\release)")
+    args = ap.parse_args()
+    package_release(Path(args.out), base_zip=args.base, most2=args.most2, build_exe=args.exe)
 
 
 if __name__ == "__main__":

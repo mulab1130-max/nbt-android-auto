@@ -960,11 +960,13 @@ int main(int argc, char** argv) {
         if (!cam.active || !cam.over_limit) warningStart = -1;
         else if (warningStart < 0) warningStart = t;
         const bool warningPhase = warningStart >= 0 && ((t - warningStart) / 1000) % 2 == 0;
-        std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
-        if (camToast.empty() && !bmw && !cam.active && freewareNoticeActive(t)) {
-            camToast = "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC\xED\x8C\x90-\xEC\x9C\xA0\xEB\xA3\x8C\xEC\x9E\x91\xEC\x97\x85\xEA\xB8\x88\xEC\xA7\x80"; // 무료배포판-유료작업금지
-        }
         const bool wantNav = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+        bool freeNotice = false;
+        std::string camToast = !bmw ? camEngine.syncToast(t) : std::string();
+        if (camToast.empty() && !bmw && !wantNav && !cam.active && freewareNoticeActive(t)) {
+            freeNotice = true;
+            camToast = "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC\xED\x8C\x90, \xEC\x9C\xA0\xEB\xA3\x8C\xEC\x9E\x91\xEC\x97\x85\xEA\xB8\x88\xEC\xA7\x80"; // 무료배포판, 유료작업금지
+        }
         // Start the first camera phase when the line becomes available,
         // including after a turn. Do not use the wall-clock phase.
         if (!cam.active || !camToast.empty() || (wantNav && n.dist >= 0 && n.dist <= 80))
@@ -999,7 +1001,7 @@ int main(int argc, char** argv) {
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
         }
         if (want && shown) {
-            const int big = wantTjaOnly ? -2000 : (wantCamOnly ? -2001 : n.type); // -2000 = TJA icon, -2001 = speed camera icon
+            const int big = wantTjaOnly ? -2000 : (wantCamOnly ? (freeNotice ? -2002 : -2001) : n.type); // -2000 = TJA icon, -2001 = speed camera icon, -2002 = freeware notice (blank icon)
             const long long ang = (!wantTjaOnly && !wantCamOnly && n.hasAngle) ? n.angle : -999;
             const std::string exits = (wantTjaOnly || wantCamOnly) ? std::string() : n.exits;
             if (g_6wa) {
@@ -1017,13 +1019,14 @@ int main(int argc, char** argv) {
                     const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
                     if (changed) {
                         if (wantTjaOnly) printf("[cluster] 6WA TJA vector icon (buf %02X)\n", nextBuf);
+                        else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
                         else if (wantCamOnly) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, nextBuf);
                         else printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     }
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
                     if (wantTjaOnly) drawTjaIcon6wa();
-                    else if (wantCamOnly) drawCamIcon6wa();
+                    else if (wantCamOnly) { if (!freeNotice) drawCamIcon6wa(); }
                     else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
                     usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
@@ -1038,7 +1041,8 @@ int main(int argc, char** argv) {
                 if (wantTjaOnly) {
                     dist = "TJA"; unit = "ON";
                 } else if (wantCamOnly) {
-                    if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
+                    if (freeNotice) { dist = "FREE"; unit = ""; }
+                    else if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
                     else { f11cam::SpeedCamEngine::formatDist(cam.dist_m, dist, unit); }
                 } else {
                     dist = n.distText;
@@ -1058,7 +1062,12 @@ int main(int argc, char** argv) {
                 }
                 std::string roadText;
                 bool roadVisible = false;
-                if (!camToast.empty()) {
+                if (freeNotice) {
+                    roadVisible = !layout.street;
+                    roadText = layout.street
+                        ? "\xEB\xAC\xB4\xEB\xA3\x8C\xEB\xB0\xB0\xED\x8F\xAC \xEC\x9C\xA0\xEB\xA3\x8C\xEA\xB8\x88\xEC\xA7\x80" // 무료배포 유료금지 (17 cols <= 21)
+                        : camToast; // 무료배포판, 유료작업금지 -> roadPage alternates 10 cols / 12 cols
+                } else if (!camToast.empty()) {
                     roadText = camToast;
                 } else if (wantTjaOnly) {
                     roadText = "TJA ACTIVE";
