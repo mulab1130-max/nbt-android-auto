@@ -19,6 +19,21 @@ struct f11_sample {
     int mask,dpf,xdrv_ok,regen,req,blocked,since,avg;
 };
 
+// Reserve a fixed separator. The rear hatch stays anchored to the track
+// while the boundary moves. A missing VTG sample is not 100% rear drive.
+enum { F11_SPLIT_GAP = 5 };
+static inline int f11_split_boundary(int width, int front, int valid) {
+    if (!valid || front < 0 || front > 50 || width <= F11_SPLIT_GAP) return -1;
+    return (front * (width - F11_SPLIT_GAP) + 50) / 100;
+}
+
+static inline int f11_split_level(int x, int y, int split, int white) {
+    if (split < 0) return 28;
+    if (x < split) return white;
+    if (x < split + F11_SPLIT_GAP) return 0;
+    return (x + y) % 10 < 4 ? 53 : 110;
+}
+
 enum f11_phase { F11_NORMAL, F11_REGEN, F11_END };
 struct f11_cycle {
     enum f11_phase phase;

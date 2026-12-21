@@ -55,7 +55,31 @@ static void test_regen(void) {
     assert(c.phase==F11_REGEN && c.started==3002000 && c.change==0);
 }
 
+static void test_split(void) {
+    assert(f11_split_boundary(314,21,1)==65);
+    assert(f11_split_boundary(314,0,0)==-1);
+    assert(f11_split_boundary(314,51,1)==-1);
+    for (int pct=0; pct<=50; ++pct) {
+        int split=f11_split_boundary(314,pct,1);
+        for (int y=0; y<14; ++y) {
+            int front=0, gap=0, rear=0;
+            for (int x=0; x<314; ++x) {
+                int level=f11_split_level(x,y,split,211);
+                assert(f11_split_level(x,y,-1,211)==28);
+                if (level==211) ++front;
+                else if (!level) ++gap;
+                else {
+                    assert(level==((x+y)%10<4 ? 53 : 110));
+                    ++rear;
+                }
+            }
+            assert(front==split && gap==5 && rear==309-front);
+        }
+    }
+}
+
 int main(void) {
+    test_split();
     test_regen();
     const char *expected[]={"--","N","R","P","D","D1","D2","D3","D4","D5","D6","D7","D8","--","--","P"};
     for (int i=0;i<16;++i) assert(!strcmp(f11_gear(i),expected[i]));

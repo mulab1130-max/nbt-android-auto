@@ -876,15 +876,14 @@ static void f11_draw(struct f11_sample v, int gear, const struct f11_cycle *cycl
         f11_right_cell(b, L, y0 + 3 * PANEL_LINE);
 
         const int by = y0 + 4 * PANEL_LINE + 7;
-        const int bh = 12;
-        const int bw = L - R;
-        double frac = (double)fp / 100.0;
-        const int fw = (int)(bw * frac + 0.5);
-        for (int r = by; r < by + bh && r < g_panel.h; ++r) {
-            for (int c = R; c < R + bw && c < g_panel.w; ++c) {
-                const int filled = (c - R) < fw;
-                g_panel.draw[r * g_panel.w + c] = (uint8_t)(filled ? PANEL_FG : (PANEL_BG + 28));
-            }
+        const int left = R + 23, width = L - R - 46;
+        panel_text_at("F", R, by - 6, 0);
+        panel_text_at("R", L, by - 6, 2);
+        const int split = f11_split_boundary(width, fp, v.xdrv_ok && !in_pn);
+        for (int y = 0; y < 14; ++y) {
+            uint8_t *row = g_panel.draw + (by + y) * g_panel.w + left;
+            for (int x = 0; x < width; ++x)
+                row[x] = (uint8_t)(PANEL_BG + f11_split_level(x, y, split, PANEL_FG - PANEL_BG));
         }
     }
 
