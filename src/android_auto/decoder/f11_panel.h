@@ -19,6 +19,44 @@ struct f11_sample {
     int mask,dpf,xdrv_ok,regen,req,blocked,since,avg;
 };
 
+enum f11_phase { F11_NORMAL, F11_REGEN, F11_END };
+struct f11_cycle {
+    enum f11_phase phase;
+    int source;
+    long long started, ended, last;
+    double baseline, change;
+};
+
+// All times are monotonic and local to this decoder. Never infer a falling
+// edge across source changes, data loss or a suspended display.
+static inline void f11_update(struct f11_cycle *c, long long now, int source,
+                              const struct f11_sample *v) {
+    if (!source || !v->dpf || now<c->last || now-c->last>=12000 || c->source!=source)
+        memset(c,0,sizeof *c);
+    if (!source || !v->dpf) return;
+    c->source=source;
+    c->last=now;
+    if (v->regen) {
+        if (c->phase!=F11_REGEN) {
+            c->phase=F11_REGEN;
+            c->started=now;
+            c->baseline=v->soot;
+        }
+        c->change=v->soot-c->baseline;
+    } else if (c->phase==F11_REGEN) {
+        c->phase=F11_END;
+        c->ended=now;
+        c->change=v->soot-c->baseline;
+    } else if (c->phase==F11_END && now-c->ended>=30000) {
+        c->phase=F11_NORMAL;
+    }
+}
+
+static inline void f11_duration(const struct f11_cycle *c,char *out,size_t size) {
+    long long seconds=((c->phase==F11_END ? c->ended : c->last)-c->started)/1000;
+    snprintf(out,size,"%02lld:%02lld",seconds/60,seconds%60);
+}
+
 static inline int f11_num(const char *json,const char *key,double *v) {
     const char *p=strstr(json,key);
     if (!p) return 0;
@@ -43,7 +81,7 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
                 FIELD("dpf_diffp",s->diffp) && FIELD("dpf_active",active) &&
                 FIELD("dpf_req",req) && FIELD("dpf_blocked",blocked) &&
                 FIELD("dpf_since_km",since) && FIELD("dpf_avg_km",avg) &&
-                FIELD("egt_pre_dpf",s->egt)) {
+                FIELD("egt_pre_dpf",s->egt) && (active==0 || active==1) && s->soot>=0) {
                 s->diffp*=1000.0; // bar to hPa
                 s->regen=(int)active; s->req=(int)req; s->blocked=(int)blocked;
                 s->since=(int)since; s->avg=(int)avg; s->dpf=1;

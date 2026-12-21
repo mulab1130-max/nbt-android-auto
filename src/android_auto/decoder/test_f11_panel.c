@@ -9,7 +9,54 @@ static const char fixture[] =
     "\"batt_v\":14.2,\"trans_oil\":78,\"engine_oil\":96,\"eng_trq\":285,\"egt_pre_dpf\":315}\n"
     "10000 {\"connected\":1,\"xdrv_ok\":1,\"xdrv_f\":410,\"target_ok\":1,\"target_nm\":435}\n";
 
+static void test_regen(void) {
+    struct f11_sample v;
+    struct f11_cycle c;
+    char elapsed[24];
+    memset(&v,0,sizeof v);
+    memset(&c,0,sizeof c);
+    v.req=v.dpf=1;
+    v.soot=17.69;
+    f11_update(&c,0,2,&v);
+    assert(c.phase==F11_NORMAL);
+    v.regen=1;
+    f11_update(&c,1000,2,&v);
+    v.soot=11.39;
+    for (int t=2000;t<=523000;t+=1000) f11_update(&c,t,2,&v);
+    f11_duration(&c,elapsed,sizeof elapsed);
+    assert(!strcmp(elapsed,"08:42") && c.phase==F11_REGEN && fabs(c.change+6.3)<0.001);
+    for (int t=524000;t<985000;t+=1000) f11_update(&c,t,2,&v);
+    v.regen=0;
+    v.soot=3.49;
+    f11_update(&c,985000,2,&v);
+    v.soot=4.0;
+    for (int t=986000;t<1015000;t+=1000) f11_update(&c,t,2,&v);
+    f11_duration(&c,elapsed,sizeof elapsed);
+    assert(!strcmp(elapsed,"16:24") && c.phase==F11_END && fabs(c.change+14.2)<0.001);
+    f11_update(&c,1015000,2,&v);
+    assert(c.phase==F11_NORMAL);
+    for (int mode=0; mode<4; ++mode) {
+        v.regen=1;
+        f11_update(&c,2000000,1,&v);
+        assert(c.phase==F11_REGEN);
+        v.regen=0;
+        if (mode==0) f11_update(&c,2000500,0,&v); // paused
+        if (mode==1) { v.dpf=0; f11_update(&c,2000500,1,&v); v.dpf=1; }
+        f11_update(&c,mode==2 ? 2012000 : 2001000,mode==3 ? 2 : 1,&v);
+        assert(c.phase==F11_NORMAL);
+    }
+    v.regen=1;
+    f11_update(&c,3000000,2,&v);
+    v.regen=0;
+    f11_update(&c,3001000,2,&v);
+    assert(c.phase==F11_END);
+    v.regen=1;
+    f11_update(&c,3002000,2,&v);
+    assert(c.phase==F11_REGEN && c.started==3002000 && c.change==0);
+}
+
 int main(void) {
+    test_regen();
     const char *expected[]={"--","N","R","P","D","D1","D2","D3","D4","D5","D6","D7","D8","--","--","P"};
     for (int i=0;i<16;++i) assert(!strcmp(f11_gear(i),expected[i]));
     assert(!strcmp(f11_gear(-1),"--"));
