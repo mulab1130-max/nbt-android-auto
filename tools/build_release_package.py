@@ -74,6 +74,7 @@ INSTALLER_DIR = PAYLOAD / "installer"
 DIAG_REMOTE_DIR = "/var/opt/hmi/data/rw/NbtF11Diag"
 F11_HUD_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa"
 F15_HUD_OLD = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud"
+F11_PAL_TEST_FLAG = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette-test"
 DEFAULT_HU = "169.254.199.99"
 
 
@@ -163,17 +164,21 @@ class ReleaseInstallerApp:
         self.do_hud = tk.BooleanVar(value=True)
         self.do_diag = tk.BooleanVar(value=True)
         self.do_plugins = tk.BooleanVar(value=True)
+        self.do_pal_test = tk.BooleanVar(value=False)
         self.do_reboot = tk.BooleanVar(value=True)
         ttk.Checkbutton(opt_f, text="Android Auto (A/B 슬롯 안전 설치 + HUD 한글/과속카메라 + RVC 복귀)", variable=self.do_aa).pack(anchor="w", padx=10, pady=2)
         ttk.Checkbutton(opt_f, text="6WA + HUD 옵션 활성화 (hud-6wa)", variable=self.do_hud).pack(anchor="w", padx=10, pady=2)
         ttk.Checkbutton(opt_f, text="차량 진단 데몬 설치 (DPF / 구동계 / xDrive 텔레메트리)", variable=self.do_diag).pack(anchor="w", padx=10, pady=2)
         ttk.Checkbutton(opt_f, text="iDrive '차량 정보' 네이티브 메뉴 4종 설치 (DPF / DTC / 구동계 / xDrive)", variable=self.do_plugins).pack(anchor="w", padx=10, pady=2)
+        ttk.Checkbutton(opt_f, text="설치 시 HUD 컬러 팔레트 테스트(0~19, 3초 순환) 함께 활성화", variable=self.do_pal_test).pack(anchor="w", padx=10, pady=2)
         ttk.Checkbutton(opt_f, text="설치 완료 후 안전 재부팅 (재부팅 후 2분 규칙 준수!)", variable=self.do_reboot).pack(anchor="w", padx=10, pady=(2, 6))
 
         btn_f = ttk.Frame(self.root)
         btn_f.pack(fill="x", padx=12, pady=6)
         self.btn = ttk.Button(btn_f, text="▶ 원클릭 설치 시작", command=self.on_install)
         self.btn.pack(side="left")
+        ttk.Button(btn_f, text="팔레트 테스트 ON", command=lambda: self._toggle_pal_test(True)).pack(side="left", padx=(10, 4))
+        ttk.Button(btn_f, text="팔레트 테스트 OFF", command=lambda: self._toggle_pal_test(False)).pack(side="left")
 
         self.txt = scrolledtext.ScrolledText(self.root, height=18, font=("Consolas", 9))
         self.txt.pack(fill="both", expand=True, padx=12, pady=(4, 12))
@@ -186,6 +191,29 @@ class ReleaseInstallerApp:
             self.txt.insert("end", self.log_q.get_nowait() + "\n")
             self.txt.see("end")
         self.root.after(100, self._poll_log)
+
+    def _toggle_pal_test(self, enable: bool):
+        host = self.host_var.get().strip()
+        pw = self.pass_var.get().strip()
+        if not host or not pw:
+            messagebox.showwarning("입력 필요", "HU_NBT IP와 SSH Root 비밀번호를 입력하세요.")
+            return
+        def worker():
+            try:
+                client = ssh_connect(host, pw)
+                try:
+                    cmd = (f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && touch '{F11_PAL_TEST_FLAG}'"
+                           if enable else f"rm -f '{F11_PAL_TEST_FLAG}'")
+                    rc, _, err = ssh_run(client, cmd)
+                    if rc != 0:
+                        raise RuntimeError(err or f"rc={rc}")
+                    self.log("✔ HUD 컬러 팔레트 테스트 ON (0~19, 3초 순환 — 재부팅 불필요)" if enable
+                             else "✔ HUD 컬러 팔레트 테스트 OFF (재부팅 불필요)")
+                finally:
+                    client.close()
+            except Exception as exc:
+                self.log(f"✖ 팔레트 테스트 전환 실패: {exc}")
+        threading.Thread(target=worker, daemon=True).start()
 
     def on_install(self):
         if self.busy:
@@ -220,6 +248,14 @@ class ReleaseInstallerApp:
                     if rc != 0:
                         raise RuntimeError(f"hud-6wa 설정 실패: {err}")
                     self.log("✔ 6WA+HUD 옵션 활성화 완료!")
+
+                if self.do_pal_test.get():
+                    rc, _, err = ssh_run(client, f"mkdir -p /var/opt/hmi/data/rw/NbtAndroidAutoRT && touch '{F11_PAL_TEST_FLAG}'")
+                    if rc != 0:
+                        raise RuntimeError(f"hud-palette-test 설정 실패: {err}")
+                    self.log("✔ HUD 컬러 팔레트 테스트(0~19, 3초 순환) 활성화 완료! (확인 후 버튼 또는 iDrive Advanced에서 OFF)")
+                else:
+                    ssh_run(client, f"rm -f '{F11_PAL_TEST_FLAG}'")
 
                 if self.do_diag.get():
                     bin_p = PAYLOAD / "diag" / "nbt_diagd_x86"
@@ -387,6 +423,41 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
     ]
     if restart is not None:
         slot_assets.append(("restart.sh", restart, "700"))
+    main_so_src = root / "build" / "most2" / "libNbtAndroidAutoMain.so"
+    if main_so_src.is_file():
+        main_so = main_so_src.read_bytes()
+        if not _is_elf32_x86(main_so):
+            raise ValueError("Expected QNX ELF32 x86 binary for libNbtAndroidAutoMain.so")
+        if b"hud-3d-off" not in main_so or b"f11-overlay-off" not in main_so:
+            raise ValueError("Rebuild libNbtAndroidAutoMain.so with HUD/AA overlay live toggles")
+        slot_assets.append(("libNbtAndroidAutoMain.so", main_so, "755"))
+    xml_src = root / "src" / "idrive" / "NbtAndroidAuto.xml"
+    if xml_src.is_file():
+        slot_assets.append(("NbtAndroidAuto.xml", xml_src.read_bytes().replace(b"\r\n", b"\n"), "644"))
+    knob_src = root / "build" / "most2" / "nbt_knob"
+    if knob_src.is_file():
+        knob = knob_src.read_bytes()
+        if not _is_elf32_x86(knob):
+            raise ValueError("Expected QNX ELF32 x86 binary for nbt_knob")
+        if b"MUTE_PAUSE" not in knob:
+            raise ValueError("Rebuild nbt_knob with volume-knob mute/pause link")
+        slot_assets.append(("nbt_knob", knob, "700"))
+    oneplus_src = root / "build" / "most2" / "oneplus_native"
+    if oneplus_src.is_file():
+        oneplus = oneplus_src.read_bytes()
+        if not _is_elf32_x86(oneplus):
+            raise ValueError("Expected QNX ELF32 x86 binary for oneplus_native")
+        if b"nbt-cp-siri-mic-want" not in oneplus:
+            raise ValueError("Rebuild oneplus_native with handsfreed mic prepro support")
+        slot_assets.append(("oneplus_native", oneplus, "700"))
+    svc_src = root / "build" / "most2" / "native_service"
+    if svc_src.is_file():
+        svc = svc_src.read_bytes()
+        if not _is_elf32_x86(svc):
+            raise ValueError("Expected QNX ELF32 x86 binary for native_service")
+        if b"NBT_SYSTEM_SINK" not in svc:
+            raise ValueError("Rebuild native_service with NBT_SYSTEM_SINK support")
+        slot_assets.append(("native_service", svc, "700"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     ver = manifest.get("version", "NBT")
     if ver.endswith("-MOST2-LIVE"):

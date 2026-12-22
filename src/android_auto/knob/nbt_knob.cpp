@@ -1889,6 +1889,7 @@ long long g_voicePausedMs = 0;
 int g_auxState = -1;            // Android Auto's source in the 100E table: 0 playing, 4 muted, -1 not in it
 pthread_mutex_t g_voiceMx = PTHREAD_MUTEX_INITIALIZER;   // the button and the table come on the MOST thread, the timer on main
 
+void clearMutePause();
 void voiceResume(const char* why) {
     g_voicePaused = false;
     const int st = mediaState();
@@ -1921,6 +1922,7 @@ void onVoiceButton(const nbt::most::View& m) {
     } else {
         printf("[Voice] %s press: BMW voice control, pause the phone until it is over\n",
                isLong ? "long" : "short");
+        clearMutePause();
         wheelKeyLine(85, 1, "VOICE_PAUSE");
         wheelKeyLine(85, 0, "VOICE_PAUSE");
         g_voicePaused = true;
@@ -1994,6 +1996,7 @@ void callState(int call, bool other) {
                call);
     } else if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
         printf("[Call] call (connection %03X): pause the phone until it is over\n", call);
+        clearMutePause();
         wheelKeyLine(85, 1, "CALL_PAUSE");
         wheelKeyLine(85, 0, "CALL_PAUSE");
         g_callPaused = true;
@@ -2303,6 +2306,7 @@ void onSource(const nbt::most::View& m, void*) {
     if (!g_auxPause || prev == -1) return;                // -1: the first status after start, nothing changed
     if (nowMs() - g_callBackMs < 3000) return;            // our own switch back after a CarPlay call: no pause
     if (prev == (int)g_auxSource && s != (int)g_auxSource) {
+        clearMutePause();
         const int st = mediaState();
         const bool paused = sessionRunning() && st != 3;   // already paused: nothing to do, nothing to resume
         pthread_mutex_lock(&g_auxMx);
@@ -2509,10 +2513,51 @@ long long g_telVolAt = -100000;
 bool g_volKnobHeld = false;
 bool g_volWheelHeld = false;
 bool g_muted = false;
+pthread_mutex_t g_muteMx = PTHREAD_MUTEX_INITIALIZER;
+bool g_mutePaused = false;
+long long g_volUpAt = -100000;
+long long g_muteActionAt = -100000;
+unsigned g_curVolLevel = 0;
+unsigned g_preMuteLevel = 0;
+uint16_t g_wheelVolSrc = 0;
+uint16_t g_wheelVolDst[2] = {0, 0};
+int g_wheelVolDstN = 0;
+bool g_volRestoreActive = false;
+unsigned g_volRestoreTarget = 0;
+unsigned g_volRestoreLastLevel = 0;
+int g_volRestoreSteps = 0;
+int g_volRestoreStall = 0;
+long long g_volRestoreStartMs = 0;
+long long g_volRestoreNextMs = 0;
+long long g_ownVolStepUntil = 0;
+void cancelVolRestore() {
+    pthread_mutex_lock(&g_muteMx);
+    g_volRestoreActive = false;
+    pthread_mutex_unlock(&g_muteMx);
+}
+void clearMutePause() {
+    pthread_mutex_lock(&g_muteMx);
+    g_mutePaused = false;
+    g_volRestoreActive = false;
+    pthread_mutex_unlock(&g_muteMx);
+}
+bool muteLinkEligible() {
+    return sessionRunning() && g_lastSource == (int)g_auxSource && !g_bmwMicBusy &&
+           !g_callActive && !g_voicePaused && !noPlayInCall("MUTE_LINK");
+}
 // Steering wheel volume +/- (15/02 401: 00 00 02 01 up, 00 00 01 01 down, 00 00 00 00 released)
 void onWheelVolume(const nbt::most::View& m) {
     if (m.len < 2) return;
     const long long now = nowMs();
+    if (now <= g_ownVolStepUntil) return; // ignore echo of our synthetic restore steps
+    pthread_mutex_lock(&g_muteMx);
+    g_wheelVolSrc = m.src;
+    bool seenDst = false;
+    for (int i = 0; i < g_wheelVolDstN; ++i)
+        if (g_wheelVolDst[i] == m.dst) seenDst = true;
+    if (!seenDst && g_wheelVolDstN < 2 && m.dst != 0 && m.dst != g_selfDev)
+        g_wheelVolDst[g_wheelVolDstN++] = m.dst;
+    pthread_mutex_unlock(&g_muteMx);
     bool active = false;
     if (m.len >= 4) active = (m.data[2] == 0x01 || m.data[2] == 0x02) && m.data[3] != 0;
     else {
@@ -2521,6 +2566,8 @@ void onWheelVolume(const nbt::most::View& m) {
     }
     if (active) {
         g_volKeyAt = now;
+        if (m.len >= 4 && m.data[2] == 0x01 && m.data[3] != 0) cancelVolRestore();
+        if (m.len >= 4 && m.data[2] == 0x02 && m.data[3] != 0) g_volUpAt = now;
         g_volWheelHeld = true;
         g_volWheelHeldAt = now;
     } else if (g_volWheelHeld) {
@@ -2570,10 +2617,12 @@ void onVolKnob(const nbt::most::View& m, void*) {
     if (m.len < 1) return;
     const long long now = nowMs();
     if (m.fkt == 0xC04) {
-        if (m.data[0] == 0x01) g_muteKeyAt = g_volKeyAt = now;
+        if (m.data[0] == 0x01) { cancelVolRestore(); g_muteKeyAt = g_volKeyAt = now; }
     } else if (m.fkt == 0xC01) {
         if (m.data[0] == 0x01 || m.data[0] == 0x02) {
             g_volKeyAt = now;
+            if (m.data[0] == 0x01) cancelVolRestore();
+            if (m.data[0] == 0x02) g_volUpAt = now;
             g_volKnobHeld = true;
             g_volKnobHeldAt = now;
         } else if (m.data[0] == 0x00 && g_volKnobHeld) {
@@ -2588,8 +2637,73 @@ void onVolume(const nbt::most::View& m, void*) {
     const long long now = nowMs();
     const unsigned level = be16(m.data + 1), kind = m.data[3], max = m.data[4] ? m.data[4] : 100;
     const unsigned type = kind == 0 ? 1 : kind == 0x19 ? 2 : 0x100 + kind;
+    const bool prevMuted = g_muted;
     if (level == 0 && now - g_muteKeyAt < 1000) g_muted = true;
     else if (level > 0) g_muted = false;
+    if (kind == 0) {
+        if (!sessionRunning()) {
+            clearMutePause();
+        } else {
+            const int st = mediaState();
+            int sendKey = 0; // 0 = none, 1 = pause, 2 = resume
+            const char* reason = "";
+            pthread_mutex_lock(&g_muteMx);
+            g_curVolLevel = level;
+            if (!g_muted && level > 0 && !g_volRestoreActive) g_preMuteLevel = level;
+            if (g_volRestoreActive) {
+                if (level == 0 || level >= g_volRestoreTarget) g_volRestoreActive = false;
+                else if (level > g_volRestoreLastLevel) {
+                    g_volRestoreLastLevel = level;
+                    g_volRestoreStall = 0;
+                }
+            }
+            if (g_mutePaused && st == 2) g_mutePaused = false;
+            if (!muteLinkEligible()) g_volRestoreActive = false;
+            if (!prevMuted && g_muted) {
+                g_volRestoreActive = false;
+                if (muteLinkEligible() && now - g_muteActionAt >= 250 && st == 2) {
+                    g_mutePaused = true;
+                    g_muteActionAt = now;
+                    sendKey = 1;
+                    reason = "volume knob mute";
+                }
+            } else if (prevMuted && !g_muted) {
+                const bool wasMutePaused = g_mutePaused;
+                g_mutePaused = false;
+                const bool byMuteKey = (now - g_muteKeyAt < 1000);
+                const bool byVolUp = (now - g_volUpAt < 1000);
+                if (wasMutePaused && (byMuteKey || byVolUp) && muteLinkEligible() &&
+                    now - g_muteActionAt >= 250 && st != 2) {
+                    g_muteActionAt = now;
+                    sendKey = 2;
+                    reason = byMuteKey ? "mute button unmute" : "volume up unmute";
+                }
+                if (wasMutePaused && byVolUp && !byMuteKey && muteLinkEligible() &&
+                    g_preMuteLevel >= 4 && level > 0 && level + 2 < g_preMuteLevel && g_wheelVolDstN > 0) {
+                    g_volRestoreActive = true;
+                    g_volRestoreTarget = g_preMuteLevel;
+                    g_volRestoreLastLevel = level;
+                    g_volRestoreSteps = 0;
+                    g_volRestoreStall = 0;
+                    g_volRestoreStartMs = now;
+                    g_volRestoreNextMs = now + 80;
+                    printf("[Mute] wheel Vol+ unmuted to %u (was %u): restoring volume\n", level, g_preMuteLevel);
+                }
+            }
+            pthread_mutex_unlock(&g_muteMx);
+            if (sendKey == 1) {
+                const unsigned key = carPlaySession() ? 127 : 85;
+                printf("[Mute] %s -> paused phone (key %u)\n", reason, key);
+                wheelKeyLine(key, 1, "MUTE_PAUSE");
+                wheelKeyLine(key, 0, "MUTE_PAUSE");
+            } else if (sendKey == 2) {
+                const unsigned key = carPlaySession() ? 126 : 85;
+                printf("[Mute] %s -> resumed phone (key %u)\n", reason, key);
+                wheelKeyLine(key, 1, "MUTE_RESUME");
+                wheelKeyLine(key, 0, "MUTE_RESUME");
+            }
+        }
+    }
     // Only show the popup in response to user volume controls (knob, mute, wheel +/-); ignore unsolicited
     // C08 broadcasts that the audio master sends on source switches or prompt/call transitions.
     // Real volume steps arrive within ~150 ms; 100F sends a revert C08 (01 00 entertainment) ~500 ms after
@@ -2620,6 +2734,62 @@ void onVolume(const nbt::most::View& m, void*) {
     if (n <= 20 || (kind && n <= 200))
         printf("[Volume] %u of %u%s (%02x %02x: %s)\n", level, max, g_muted ? ", muted" : "", m.data[0], kind,
                type == 1 ? "entertainment" : type == 2 ? "telephone" : "other");
+}
+
+// Replay synthetic steering-wheel Vol+ pulses (15/02 401) to restore pre-mute level after wheel unmute.
+void volRestoreIfNeeded(nbt::most::Client& most) {
+    if (most.state() != nbt::most::kUp) return;
+    const long long now = nowMs();
+    uint16_t src = 0, dsts[2] = {0, 0};
+    int dstN = 0;
+    const char* stopReason = 0;
+    unsigned cur = 0, target = 0;
+    pthread_mutex_lock(&g_muteMx);
+    if (!g_volRestoreActive || now < g_volRestoreNextMs) {
+        pthread_mutex_unlock(&g_muteMx);
+        return;
+    }
+    cur = g_curVolLevel;
+    target = g_volRestoreTarget;
+    if (!muteLinkEligible()) stopReason = "ineligible";
+    else if (g_muted) stopReason = "re-muted";
+    else if (cur >= target) stopReason = "reached target";
+    else if (g_volRestoreSteps >= 40) stopReason = "step cap";
+    else if (now - g_volRestoreStartMs >= 2500) stopReason = "timeout";
+    else if (g_volRestoreStall >= 4) stopReason = "stalled";
+    else if (g_wheelVolDstN <= 0) stopReason = "no wheel dst";
+    if (stopReason) {
+        g_volRestoreActive = false;
+        pthread_mutex_unlock(&g_muteMx);
+        printf("[Mute] volume restore stopped (%s, level %u -> %u)\n", stopReason, cur, target);
+        return;
+    }
+    ++g_volRestoreSteps;
+    ++g_volRestoreStall;
+    g_volRestoreNextMs = now + 60;
+    g_ownVolStepUntil = now + 150;
+    g_volKeyAt = now;
+    src = g_wheelVolSrc ? g_wheelVolSrc : (uint16_t)0x3002;
+    dstN = g_wheelVolDstN;
+    for (int i = 0; i < dstN; ++i) dsts[i] = g_wheelVolDst[i];
+    pthread_mutex_unlock(&g_muteMx);
+    for (int i = 0; i < dstN; ++i) {
+        nbt::most::Msg m;
+        m.txType = 0; m.varTag = 1; m.varVal = 0;
+        m.dst = dsts[i]; m.src = src; m.fblock = 0x15; m.inst = 0x02; m.fkt = 0x401; m.opType = 0xC; m.hdrTag = 0xFFFFu;
+        const uint8_t press[4] = { 0x00, 0x00, 0x02, 0x01 };
+        m.data.assign(press, press + 4);
+        most.send(m);
+    }
+    usleep(20000);
+    for (int i = 0; i < dstN; ++i) {
+        nbt::most::Msg m;
+        m.txType = 0; m.varTag = 1; m.varVal = 0;
+        m.dst = dsts[i]; m.src = src; m.fblock = 0x15; m.inst = 0x02; m.fkt = 0x401; m.opType = 0xC; m.hdrTag = 0xFFFFu;
+        const uint8_t rel[4] = { 0x00, 0x00, 0x00, 0x00 };
+        m.data.assign(rel, rel + 4);
+        most.send(m);
+    }
 }
 
 void tripIfNeeded(nbt::most::Client& most) {
@@ -3944,6 +4114,7 @@ int main(int argc, char** argv) {
         if (!trace) tuiKeysIfNeeded(most);
         if (!trace) { wheelLongIfNeeded(); tripIfNeeded(most); kl::step(most); }
         if (!trace) promptRouteIfNeeded(most);
+        if (!trace) volRestoreIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
         if (!trace && g_btAudio) btEnsureIfNeeded(most);
         if (!trace && g_btAudio) btCdIfNeeded(most);

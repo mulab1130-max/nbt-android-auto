@@ -234,4 +234,392 @@ inline int barValue(long long distM) {
     return (int)(distM * 255 / kBarFrom);
 }
 
+// ---- 3D perspective filled arrows for F11 6WA+HUD (MOST 21D type 3, <=40 verts/poly) --------------------------------
+enum PolyRole {
+    kRoleMain = 0,
+    kRoleDim = 1
+};
+
+struct Poly3D {
+    int type;
+    PolyRole role;
+    std::vector<Pt> p;
+};
+
+struct Shape3D {
+    PolyRole role;
+    std::vector<V> p;
+};
+
+typedef std::vector<Shape3D> Shapes3D;
+
+inline bool isRampOrFork(int type) {
+    return type >= 13 && type <= 28;
+}
+
+inline bool isInversionEligible(int type) {
+    return (type >= 3 && type <= 35) || (type >= 43 && type <= 46);
+}
+
+// City turn <= 150 m, highway or ramp/fork <= 350 m; Straight and Destination never invert.
+inline bool shouldInvertColor(int type, long long distM, bool isHighway) {
+    if (!isInversionEligible(type) || distM < 0) return false;
+    const long long thresh = (isHighway || isRampOrFork(type)) ? 350 : 150;
+    return distM <= thresh;
+}
+
+inline V project3d(double u, double v) {
+    const double z = v / 100.0;
+    double d = 1.0 + 1.25 * z;
+    if (d < 0.45) d = 0.45;
+    const double scale = 1.0 / d;
+    const double yp = (z / d) * 190.0;
+    return mk(u * scale, -yp);
+}
+
+inline void bezierQuad(V p0, V p1, V p2, int segs, std::vector<V>& out, bool skipFirst) {
+    for (int i = skipFirst ? 1 : 0; i <= segs; ++i) {
+        const double t = (double)i / (double)segs;
+        const double mt = 1.0 - t;
+        out.push_back(mk(
+            mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x,
+            mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y));
+    }
+}
+
+inline Shape3D makeShape3D(PolyRole role, const std::vector<V>& pts) {
+    Shape3D s;
+    s.role = role;
+    s.p = pts;
+    return s;
+}
+
+// Single closed simple polygon along a road-plane polyline (+y UP), ending in an arrowhead.
+// Uses clamped miter normals (c >= 0.45) to keep corners smooth and avoid self-intersections.
+inline std::vector<V> ribbonArrowPoly2d(const std::vector<V>& path, double halfW, double headLen, double headHalf) {
+    std::vector<V> out;
+    const size_t n = path.size();
+    if (n < 2) return out;
+    std::vector<V> left, right;
+    left.reserve(n);
+    right.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        const V d1 = (i == 0)
+            ? norm(mk(path[1].x - path[0].x, path[1].y - path[0].y))
+            : norm(mk(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
+        const V d2 = (i + 1 < n)
+            ? norm(mk(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y))
+            : d1;
+        const V n1 = mk(-d1.y, d1.x);
+        const V n2 = mk(-d2.y, d2.x);
+        const V m = norm(mk(n1.x + n2.x, n1.y + n2.y));
+        double c = m.x * n1.x + m.y * n1.y;
+        if (c < 0.45) c = 0.45;
+        const double k = halfW / c;
+        left.push_back(mk(path[i].x + m.x * k, path[i].y + m.y * k));
+        right.push_back(mk(path[i].x - m.x * k, path[i].y - m.y * k));
+    }
+    const V d = norm(mk(path[n - 1].x - path[n - 2].x, path[n - 1].y - path[n - 2].y));
+    const V nn = mk(-d.y, d.x);
+    const V base = path[n - 1];
+    out.reserve(n * 2 + 3);
+    for (size_t i = 0; i < n; ++i) out.push_back(left[i]);
+    out.push_back(mk(base.x + nn.x * headHalf, base.y + nn.y * headHalf));
+    out.push_back(mk(base.x + d.x * headLen, base.y + d.y * headLen));
+    out.push_back(mk(base.x - nn.x * headHalf, base.y - nn.y * headHalf));
+    for (size_t i = n; i-- > 0;) out.push_back(right[i]);
+    return out;
+}
+
+inline void straight3d(Shapes3D& o) {
+    std::vector<V> path;
+    path.push_back(mk(0.0, 0.0));
+    path.push_back(mk(0.0, 70.0));
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 13.5, 38.0, 32.0)));
+}
+
+inline void slightTurn3d(Shapes3D& o, double side) {
+    std::vector<V> path;
+    path.push_back(mk(0.0, 0.0));
+    path.push_back(mk(0.0, 34.0));
+    bezierQuad(mk(0.0, 34.0), mk(0.0, 58.0), mk(side * 28.0, 82.0), 10, path, true);
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 13.0, 36.0, 30.0)));
+}
+
+inline void turn90_3d(Shapes3D& o, double side) {
+    std::vector<V> path;
+    path.push_back(mk(-side * 16.0, 0.0));
+    path.push_back(mk(-side * 16.0, 48.0));
+    bezierQuad(mk(-side * 16.0, 48.0), mk(-side * 16.0, 76.0), mk(side * 12.0, 76.0), 10, path, true);
+    path.push_back(mk(side * 34.0, 76.0));
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 12.8, 35.0, 30.0)));
+}
+
+inline void sharpTurn3d(Shapes3D& o, double side) {
+    std::vector<V> path;
+    path.push_back(mk(-side * 18.0, 0.0));
+    path.push_back(mk(-side * 18.0, 50.0));
+    bezierQuad(mk(-side * 18.0, 50.0), mk(-side * 18.0, 98.0), mk(side * 18.0, 68.0), 12, path, true);
+    path.push_back(mk(side * 28.0, 52.0));
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 11.2, 32.0, 27.0)));
+}
+
+// 14-segment semicircular arch: 19 path pts -> 37 verts (<= 40 MOST host-test cap).
+inline void uTurn3d(Shapes3D& o, double side) {
+    const double cy = 62.0;
+    const double R = 23.0;
+    const double entryX = -side * R;
+    const double exitX = side * R;
+    std::vector<V> path;
+    path.push_back(mk(entryX, 0.0));
+    path.push_back(mk(entryX, cy));
+    const int segs = 14;
+    for (int i = 1; i <= segs; ++i) {
+        const double frac = (double)i / (double)segs;
+        const double ang = (side > 0.0) ? (kPi * (1.0 - frac)) : (kPi * frac);
+        path.push_back(mk(R * cos(ang), cy + R * sin(ang)));
+    }
+    path.push_back(mk(exitX, 44.0));
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 11.2, 31.0, 26.5)));
+}
+
+// Two-tone fork/ramp/keep: dim straight branch '|' first, active branching arrow on top.
+inline void fork3d(Shapes3D& o, double side) {
+    const double sU = -side * 10.0;
+    std::vector<V> straightPath;
+    straightPath.push_back(mk(sU, 0.0));
+    straightPath.push_back(mk(sU, 88.0));
+    o.push_back(makeShape3D(kRoleDim, ribbonArrowPoly2d(straightPath, 10.0, 28.0, 22.0)));
+
+    std::vector<V> activePath;
+    activePath.push_back(mk(sU, 0.0));
+    activePath.push_back(mk(sU, 26.0));
+    bezierQuad(mk(sU, 26.0), mk(sU, 52.0), mk(side * 30.0, 78.0), 10, activePath, true);
+    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(activePath, 12.2, 33.0, 28.0)));
+}
+
+inline V rdbtPtAt(double cy, double deg, double rad) {
+    const double a = deg * kPi / 180.0;
+    return mk(sin(a) * rad, cy + cos(a) * rad);
+}
+
+inline std::vector<V> rdbtArcBand(double cy, double R, double halfRing, double degStart, double degEnd, int segs) {
+    std::vector<V> pts;
+    pts.reserve((size_t)(segs + 1) * 2);
+    for (int i = 0; i <= segs; ++i) {
+        const double d = degStart + (degEnd - degStart) * ((double)i / (double)segs);
+        pts.push_back(rdbtPtAt(cy, d, R + halfRing));
+    }
+    for (int i = segs; i >= 0; --i) {
+        const double d = degStart + (degEnd - degStart) * ((double)i / (double)segs);
+        pts.push_back(rdbtPtAt(cy, d, R - halfRing));
+    }
+    return pts;
+}
+
+// Two-tone 24-segment perspective roundabout (dim ring first, active stem + arc + exit on top).
+// Clockwise (left-hand traffic) mirrors the counter-clockwise geometry across u = 0.
+inline void roundabout3d(Shapes3D& o, double exitDeg, bool clockwise) {
+    const double cy = 62.0;
+    const double R = 26.0;
+    const double halfRing = 9.0;
+    const double stemHw = 9.0;
+    Shapes3D tmp;
+
+    double ex = clockwise ? -exitDeg : exitDeg;
+    while (ex > 180.0) ex -= 360.0;
+    while (ex <= -180.0) ex += 360.0;
+
+    // 1) Full dimmed ring: 4 quarter-bands x 6 segs = 24-seg ellipse (14 verts each)
+    for (int q = 0; q < 4; ++q) {
+        tmp.push_back(makeShape3D(kRoleDim, rdbtArcBand(cy, R, halfRing, q * 90.0, (q + 1) * 90.0, 6)));
+    }
+
+    // 2) Active entry stem + smooth bottom-right join into CCW arc
+    const double yBot = cy - R - halfRing;
+    const double yIn = cy - R + halfRing;
+    std::vector<V> stem;
+    stem.push_back(mk(-stemHw, 0.0));
+    stem.push_back(mk(stemHw, 0.0));
+    stem.push_back(mk(stemHw, yBot));
+    stem.push_back(rdbtPtAt(cy, 162.0, R + halfRing));
+    stem.push_back(mk(0.0, yIn * 0.99));
+    stem.push_back(mk(-stemHw, yIn * 0.99));
+    tmp.push_back(makeShape3D(kRoleMain, stem));
+
+    // 3) Active CCW arc (180 -> 90 -> 0 -> -90 -> -138)
+    const double target = (fabs(ex) >= 170.0) ? -138.0 : ex;
+    double sweep = 180.0 - target;
+    if (sweep < 0.0) sweep += 360.0;
+    int totalSegs = (int)ceil(sweep / 15.0);
+    if (totalSegs < 6) totalSegs = 6;
+    if (totalSegs <= 12) {
+        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, 180.0, 180.0 - sweep, totalSegs)));
+    } else {
+        const double mid = 180.0 - sweep * 0.5;
+        const int s1 = totalSegs / 2;
+        const int s2 = totalSegs - s1;
+        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, 180.0, mid, s1)));
+        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, mid, 180.0 - sweep, s2)));
+    }
+
+    // 4) Exit arrow emerging cleanly off the ring at target angle
+    std::vector<V> stub;
+    stub.push_back(rdbtPtAt(cy, target, R - 4.0));
+    stub.push_back(rdbtPtAt(cy, target, R + 13.0));
+    tmp.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(stub, 8.6, 28.0, 23.0)));
+
+    for (size_t i = 0; i < tmp.size(); ++i) {
+        if (clockwise) {
+            for (size_t k = 0; k < tmp[i].p.size(); ++k) tmp[i].p[k].x = -tmp[i].p[k].x;
+        }
+        o.push_back(tmp[i]);
+    }
+}
+
+inline void destination3d(Shapes3D& o) {
+    std::vector<V> base;
+    base.push_back(mk(-30.0, 0.0));
+    base.push_back(mk(0.0, 0.0));
+    base.push_back(mk(-3.0, 8.0));
+    base.push_back(mk(-27.0, 8.0));
+    o.push_back(makeShape3D(kRoleDim, base));
+
+    std::vector<V> pole;
+    pole.push_back(mk(-20.0, 2.0));
+    pole.push_back(mk(-11.0, 2.0));
+    pole.push_back(mk(-11.0, 98.0));
+    pole.push_back(mk(-20.0, 98.0));
+    o.push_back(makeShape3D(kRoleMain, pole));
+
+    std::vector<V> flag;
+    bezierQuad(mk(-11.0, 96.0), mk(14.0, 90.0), mk(48.0, 71.0), 4, flag, false);
+    bezierQuad(mk(48.0, 67.0), mk(14.0, 56.0), mk(-11.0, 52.0), 4, flag, false);
+    o.push_back(makeShape3D(kRoleMain, flag));
+}
+
+inline Shapes3D shapes3d(int type, bool hasAngle, long long angle) {
+    Shapes3D o;
+    switch (type) {
+        case 3: fork3d(o, -1.0); break;                       // keep left (two-tone)
+        case 4: fork3d(o, 1.0); break;                        // keep right (two-tone)
+        case 5: slightTurn3d(o, -1.0); break;                 // slight left
+        case 6: slightTurn3d(o, 1.0); break;                  // slight right
+        case 7: turn90_3d(o, -1.0); break;                    // turn left
+        case 8: turn90_3d(o, 1.0); break;                     // turn right
+        case 9: sharpTurn3d(o, -1.0); break;                  // sharp left
+        case 10: sharpTurn3d(o, 1.0); break;                  // sharp right
+        case 11: uTurn3d(o, -1.0); break;                     // U-turn left
+        case 12: uTurn3d(o, 1.0); break;                      // U-turn right
+        case 13: case 15: case 17: case 19: case 21: case 23: case 25: case 27: fork3d(o, -1.0); break;
+        case 14: case 16: case 18: case 20: case 22: case 24: case 26: case 28: fork3d(o, 1.0); break;
+        case 29: case 30: case 31: case 32: case 33: case 34: case 35: case 43: case 44: case 45: case 46: {
+            const bool cw = type == 32 || type == 33 || type == 43 || type == 44;
+            const double exitDeg = !hasAngle ? 0.0 : cw ? (double)angle - 180.0 : 180.0 - (double)angle;
+            roundabout3d(o, exitDeg, cw);
+            break;
+        }
+        case 39: case 40: case 41: case 42: destination3d(o); break;
+        default: straight3d(o); break;
+    }
+    return o;
+}
+
+inline std::vector<Poly3D> place3d(const Shapes3D& in, const Style& s) {
+    std::vector<Poly3D> out;
+    Shapes3D proj;
+    proj.reserve(in.size());
+    double ax = 1e9, ay = 1e9, bx = -1e9, by = -1e9;
+    for (size_t i = 0; i < in.size(); ++i) {
+        Shape3D ps;
+        ps.role = in[i].role;
+        ps.p.reserve(in[i].p.size());
+        for (size_t k = 0; k < in[i].p.size(); ++k) {
+            const V v = project3d(in[i].p[k].x, in[i].p[k].y);
+            if (v.x < ax) ax = v.x;
+            if (v.x > bx) bx = v.x;
+            if (v.y < ay) ay = v.y;
+            if (v.y > by) by = v.y;
+            ps.p.push_back(v);
+        }
+        proj.push_back(ps);
+    }
+    if (bx < ax) return out;
+    const double pad = 2.0;
+    const double kExtrudeY = 4.0;
+    const double tw = (s.x1 - s.x0) - 2.0 * pad;
+    const double th = (s.y1 - s.y0) - 2.0 * pad - kExtrudeY;
+    const double bw = (bx - ax) > 1e-6 ? (bx - ax) : 1e-6;
+    const double bh = (by - ay) > 1e-6 ? (by - ay) : 1e-6;
+    const double fx = tw / bw;
+    const double fy = th / bh;
+    const double sc = fx < fy ? fx : fy;
+    const double dx = (s.x0 + s.x1) * 0.5 - (ax + bx) * 0.5 * sc;
+    const double dy = (s.y1 - pad - kExtrudeY) - by * sc;
+    out.reserve(proj.size() * 2);
+    // Strict kRoleDim-before-kRoleMain order:
+    // 1) Original dim shapes shifted down (+kExtrudeY) to the road surface level.
+    for (size_t i = 0; i < proj.size(); ++i) {
+        if (proj[i].role != kRoleDim) continue;
+        Poly3D q;
+        q.type = 3;
+        q.role = kRoleDim;
+        q.p.reserve(proj[i].p.size());
+        for (size_t k = 0; k < proj[i].p.size(); ++k) {
+            Pt pt;
+            pt.x = (int)floor(proj[i].p[k].x * sc + dx + 0.5);
+            pt.y = (int)floor(proj[i].p[k].y * sc + dy + kExtrudeY + 0.5);
+            if (pt.x < (int)s.x0) pt.x = (int)s.x0;
+            if (pt.x > (int)s.x1) pt.x = (int)s.x1;
+            if (pt.y < (int)s.y0) pt.y = (int)s.y0;
+            if (pt.y > (int)s.y1) pt.y = (int)s.y1;
+            q.p.push_back(pt);
+        }
+        out.push_back(q);
+    }
+    // 2) Extruded 3D slab underside for main shapes shifted down (+kExtrudeY), vertical only for exact mirror symmetry.
+    for (size_t i = 0; i < proj.size(); ++i) {
+        if (proj[i].role != kRoleMain) continue;
+        Poly3D q;
+        q.type = 3;
+        q.role = kRoleDim;
+        q.p.reserve(proj[i].p.size());
+        for (size_t k = 0; k < proj[i].p.size(); ++k) {
+            Pt pt;
+            pt.x = (int)floor(proj[i].p[k].x * sc + dx + 0.5);
+            pt.y = (int)floor(proj[i].p[k].y * sc + dy + kExtrudeY + 0.5);
+            if (pt.x < (int)s.x0) pt.x = (int)s.x0;
+            if (pt.x > (int)s.x1) pt.x = (int)s.x1;
+            if (pt.y < (int)s.y0) pt.y = (int)s.y0;
+            if (pt.y > (int)s.y1) pt.y = (int)s.y1;
+            q.p.push_back(pt);
+        }
+        out.push_back(q);
+    }
+    // 3) Top surface of main shapes (+0 shift).
+    for (size_t i = 0; i < proj.size(); ++i) {
+        if (proj[i].role != kRoleMain) continue;
+        Poly3D q;
+        q.type = 3;
+        q.role = kRoleMain;
+        q.p.reserve(proj[i].p.size());
+        for (size_t k = 0; k < proj[i].p.size(); ++k) {
+            Pt pt;
+            pt.x = (int)floor(proj[i].p[k].x * sc + dx + 0.5);
+            pt.y = (int)floor(proj[i].p[k].y * sc + dy + 0.5);
+            if (pt.x < (int)s.x0) pt.x = (int)s.x0;
+            if (pt.x > (int)s.x1) pt.x = (int)s.x1;
+            if (pt.y < (int)s.y0) pt.y = (int)s.y0;
+            if (pt.y > (int)s.y1) pt.y = (int)s.y1;
+            q.p.push_back(pt);
+        }
+        out.push_back(q);
+    }
+    return out;
+}
+
+inline std::vector<Poly3D> maneuver3d(int type, bool hasAngle, long long angle, const Style& s) {
+    return place3d(shapes3d(type, hasAngle, angle), s);
+}
+
 }  // namespace carrow

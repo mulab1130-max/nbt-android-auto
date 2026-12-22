@@ -127,6 +127,80 @@ int main() {
         snprintf(what, sizeof(what), "bar at %d m: 0..255 and never less than one metre closer", d);
         check(what, carrow::barValue(d) >= carrow::barValue(d - 1) && carrow::barValue(d) <= 255 && carrow::barValue(d) >= 0);
     }
+    // 3D perspective arrows for F11 6WA+HUD
+    const carrow::Style s6wa = carrow::style6wa();
+    for (int type = -3; type <= 70; ++type) {
+        for (int a = -720; a <= 720; a += 15) {
+            const bool isRdbt = (type >= 29 && type <= 35) || (type >= 43 && type <= 46);
+            if (!isRdbt && a != 0) continue;
+            for (int ha = 0; ha < 2; ++ha) {
+                const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, ha != 0, a, s6wa);
+                bool ok = !v.empty();
+                bool sawMain = false;
+                for (size_t i = 0; ok && i < v.size(); ++i) {
+                    if (v[i].type != 3 || v[i].p.size() < 3 || v[i].p.size() > 40) ok = false;
+                    if (v[i].role == carrow::kRoleMain) sawMain = true;
+                    else if (sawMain) ok = false; // kRoleDim must precede kRoleMain
+                    for (size_t k = 0; ok && k < v[i].p.size(); ++k) {
+                        if (v[i].p[k].x < s6wa.x0 || v[i].p[k].x > s6wa.x1 ||
+                            v[i].p[k].y < s6wa.y0 || v[i].p[k].y > s6wa.y1) ok = false;
+                    }
+                }
+                snprintf(what, sizeof(what), "3D 6WA type %d angle %d (%d): valid & in box", type, a, ha);
+                check(what, ok);
+            }
+        }
+    }
+    // 3D left/right mirror symmetry
+    const int pairs3d[][2] = { {3, 4}, {5, 6}, {7, 8}, {9, 10}, {11, 12}, {13, 14} };
+    for (size_t i = 0; i < sizeof(pairs3d) / sizeof(pairs3d[0]); ++i) {
+        const std::vector<carrow::Poly3D> lv = carrow::maneuver3d(pairs3d[i][0], false, 0, s6wa);
+        const std::vector<carrow::Poly3D> rv = carrow::maneuver3d(pairs3d[i][1], false, 0, s6wa);
+        bool ok = lv.size() == rv.size();
+        int lx0 = 1 << 30, lx1 = -(1 << 30), ly0 = 1 << 30, ly1 = -(1 << 30);
+        int rx0 = 1 << 30, rx1 = -(1 << 30), ry0 = 1 << 30, ry1 = -(1 << 30);
+        for (size_t j = 0; j < lv.size(); ++j)
+            for (size_t k = 0; k < lv[j].p.size(); ++k) {
+                if (lv[j].p[k].x < lx0) lx0 = lv[j].p[k].x;
+                if (lv[j].p[k].x > lx1) lx1 = lv[j].p[k].x;
+                if (lv[j].p[k].y < ly0) ly0 = lv[j].p[k].y;
+                if (lv[j].p[k].y > ly1) ly1 = lv[j].p[k].y;
+            }
+        for (size_t j = 0; j < rv.size(); ++j)
+            for (size_t k = 0; k < rv[j].p.size(); ++k) {
+                if (rv[j].p[k].x < rx0) rx0 = rv[j].p[k].x;
+                if (rv[j].p[k].x > rx1) rx1 = rv[j].p[k].x;
+                if (rv[j].p[k].y < ry0) ry0 = rv[j].p[k].y;
+                if (rv[j].p[k].y > ry1) ry1 = rv[j].p[k].y;
+            }
+        ok = ok && abs((lx0 + rx1) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
+                   abs((lx1 + rx0) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
+                   abs(ly0 - ry0) <= 1 && abs(ly1 - ry1) <= 1;
+        snprintf(what, sizeof(what), "3D 6WA types %d and %d mirror each other", pairs3d[i][0], pairs3d[i][1]);
+        check(what, ok);
+    }
+    // Two-tone dim-before-main checks for forks and roundabouts
+    const int twoToneTypes[] = { 3, 4, 13, 14, 28, 29, 32, 43, 46 };
+    for (size_t i = 0; i < sizeof(twoToneTypes) / sizeof(twoToneTypes[0]); ++i) {
+        const std::vector<carrow::Poly3D> v = carrow::maneuver3d(twoToneTypes[i], true, 90, s6wa);
+        bool sawDim = false, sawMain = false, dimBeforeMain = true;
+        for (size_t j = 0; j < v.size(); ++j) {
+            if (v[j].role == carrow::kRoleDim) { sawDim = true; if (sawMain) dimBeforeMain = false; }
+            else sawMain = true;
+        }
+        snprintf(what, sizeof(what), "3D type %d has dim before main", twoToneTypes[i]);
+        check(what, sawDim && sawMain && dimBeforeMain);
+    }
+    // 150m / 350m color inversion rules
+    check("inv: straight never inverts", !carrow::shouldInvertColor(0, 50, false) && !carrow::shouldInvertColor(1, 50, true) && !carrow::shouldInvertColor(2, 50, true));
+    check("inv: destination never inverts", !carrow::shouldInvertColor(39, 10, false) && !carrow::shouldInvertColor(42, 10, true));
+    check("inv: negative distance never inverts", !carrow::shouldInvertColor(7, -1, false));
+    check("inv: city turn 150m yes / 151m no", carrow::shouldInvertColor(7, 150, false) && !carrow::shouldInvertColor(7, 151, false));
+    check("inv: highway turn 350m yes / 351m no", carrow::shouldInvertColor(8, 350, true) && !carrow::shouldInvertColor(8, 351, true));
+    check("inv: ramp/fork 350m yes even in city", carrow::shouldInvertColor(13, 350, false) && !carrow::shouldInvertColor(13, 351, false));
+    check("inv: ramp/fork 28 350m yes", carrow::shouldInvertColor(28, 350, false));
+    check("inv: uturn city 150m yes / 151m no", carrow::shouldInvertColor(11, 150, false) && !carrow::shouldInvertColor(11, 151, false));
+    check("inv: roundabout city 150m yes / hwy 350m yes", carrow::shouldInvertColor(29, 150, false) && !carrow::shouldInvertColor(29, 151, false) && carrow::shouldInvertColor(29, 350, true));
     printf("%d/%d checks passed\n", g_n - g_fail, g_n);
     return g_fail ? 1 : 0;
 }

@@ -699,25 +699,38 @@ void* promptWriter(void*) {
             const bool pending = gLive || sLive || g_voiceMedia;
             if (pending) lastPrompt = now;
             if (!pending && !requested && now - lastPrompt >= kPromptTailMs) {
-                g_elsewhere = !onAa;      // only between prompts, never in the middle of one
+                const bool nextElsewhere = !onAa;
+                if (nextElsewhere != g_elsewhere) {
+                    printf("AA_MEDIA_OUT prompts -> %s (src=%04x muteOnPrompt=%d)\n",
+                           nextElsewhere ? "b8" : "main mix", src < 0 ? 0xffff : src, muteOnPrompt ? 1 : 0);
+                }
+                g_elsewhere = nextElsewhere;      // only between prompts, never in the middle of one
                 gaveUp = false;
             }
             const bool want = g_elsewhere && !gaveUp && (pending || now - lastPrompt < kPromptTailMs);
             pthread_mutex_unlock(&g_mx);
             if (want && !requested) {
-                // kPromptReady is not removed here (car 2026-11-20): nbt_knob may already have built b8 for the
-                // Assistant and then never writes it again; nbt_knob removes it itself whenever b8 goes
-                if (FILE* f = fopen(kPromptReq, "w")) fclose(f);
-                requested = true;
-                requestedAt = now;
-                printf("AA_MEDIA_OUT prompt while source %04x plays: b8 requested\n", src < 0 ? 0xffff : src);
-                if (!g_prompt.h) openOut(g_prompt);
+                if (!g_prompt.h && !openOut(g_prompt)) {
+                    printf("AA_MEDIA_OUT prompt output open failed: falling back to main mix\n");
+                    pthread_mutex_lock(&g_mx);
+                    gaveUp = true;
+                    g_elsewhere = false;
+                    g_ready = false;
+                    pthread_mutex_unlock(&g_mx);
+                } else {
+                    // kPromptReady is not removed here (car 2026-11-20): nbt_knob may already have built b8 for the
+                    // Assistant and then never writes it again; nbt_knob removes it itself whenever b8 goes
+                    if (FILE* f = fopen(kPromptReq, "w")) fclose(f);
+                    requested = true;
+                    requestedAt = now;
+                    printf("AA_MEDIA_OUT prompt while source %04x plays: b8 requested\n", src < 0 ? 0xffff : src);
+                }
             }
             if (requested) {
-                const bool ready = access(kPromptReady, F_OK) == 0;
+                const bool ready = (access(kPromptReady, F_OK) == 0) && (g_prompt.h != 0);
                 pthread_mutex_lock(&g_mx);
                 if (ready && !g_ready) printf("AA_MEDIA_OUT b8 built after %lld ms: prompt plays\n", now - requestedAt);
-                g_ready = ready && g_prompt.h;
+                g_ready = ready;
                 if (!ready && now - requestedAt > kPromptWaitMs && !gaveUp) {
                     gaveUp = true;            // no b8: let the main output take the prompt (inaudible, but no stall)
                     g_elsewhere = false;

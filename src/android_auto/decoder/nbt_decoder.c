@@ -1266,18 +1266,19 @@ enum { SUB_BOX_FIRST = 1, SUB_BOX_STEPS = 9 };
 enum { VOL_DARK = 10, VOL_LIGHT, VOL_EDGE, VOL_TRACK, VOL_CREAM, VOL_PALE };
 /* the stability notice's state and picture (shared with the emulator's scripts/emulator/notice_emu.c): its text in
  * entry 0 (NOTICE_TEXT), its panel and outline in the volume popup's entries */
-#define NOTICE_BG VOL_DARK
+#define NOTICE_BG VOL_TRACK
 #define NOTICE_EDGE VOL_LIGHT
 #define NOTICE_CORNER VOL_TRACK
 #include "nbt_notice.h"
+#include "nbt_vol_kr_labels.h"
 static int g_notice_colour;   /* the colour entry 0 holds now (g_notice_rgb) */
 static const unsigned char g_vol_rgb[6][3] = {
-    {26, 29, 31},     /* VOL_DARK: the panel */
-    {83, 86, 87},     /* VOL_LIGHT: the panel's 1 px outline, as the box's: a quarter of the way to white */
-    {180, 190, 192},  /* VOL_EDGE: the bar's outline */
-    {4, 8, 12},       /* VOL_TRACK: the bar's empty part */
-    {250, 246, 196},  /* VOL_CREAM: the bar's fill */
-    {252, 253, 246},  /* VOL_PALE: the fill's edges and bright end, the speaker */
+    {94, 100, 100},   /* VOL_DARK: OEM translucent metallic grey glass body */
+    {146, 152, 152},  /* VOL_LIGHT: OEM translucent upper sheen & bottom border */
+    {214, 220, 220},  /* VOL_EDGE: crisp 1 px panel border & slider outline */
+    {24, 28, 28},     /* VOL_TRACK: dark translucent empty track (also NOTICE_BG) */
+    {228, 216, 174},  /* VOL_CREAM: OEM warm champagne/cream-beige fill */
+    {252, 251, 246},  /* VOL_PALE: fill bright edge, speaker, crisp white Korean label */
 };
 
 static struct {
@@ -1506,7 +1507,7 @@ static void sub_palette_make(uint8_t palette[48])
         sub_ycrcb(g_bg_r + (fg - g_bg_r) * k / n, g_bg_g + (fg - g_bg_g) * k / n, g_bg_b + (fg - g_bg_b) * k / n,
                   palette + 3 * (SUB_BOX_FIRST + k));
     for (int k = 0; k < 6; ++k)
-        sub_ycrcb(g_vol_rgb[k][0], g_vol_rgb[k][1], g_vol_rgb[k][2], palette + 3 * (VOL_DARK + k));
+        sub_ycrcb(g_vol_rgb[k][2], g_vol_rgb[k][1], g_vol_rgb[k][0], palette + 3 * (VOL_DARK + k));
     if (g_notice_colour) {   /* OnSubPicturePalette writes [R, G, B, 0xff] from (Y, Cr, Cb) without clamping, while
                               * NVVAOutputSurfacePutBitsIndexed reads little-endian 0xAARRGGBB ([B, G, R, A]). Swap
                               * R and B on input so the output stays in 0-255 (swapping Cr/Cb after sub_ycrcb wrapped
@@ -1676,38 +1677,34 @@ static void box_take(void)
  * not measured), only while Android Auto's window is shown (otherwise iDrive's own popup is on screen).
  * decoder.novolume (file in the package): never shown. */
 #define VOL_FILE "/fs/ram3/nbt-aa-volume"
-enum { VOL_W = 540, VOL_H = 84, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
-enum { VOL_ICON_X = 48, VOL_ICON_W = 22, VOL_ICON_H = 26 };
-enum { VOL_BAR_X = 108, VOL_BAR_Y = 11, VOL_BAR_W = VOL_W - VOL_BAR_X - 50, VOL_BAR_H = 22, VOL_GLOW = 12 };
-enum { VOL_TEXT_TOP = 40 };   /* the name's glyph box (its capitals from about 5 px lower) */
-enum { VOL_RADIUS = PANEL_RADIUS, VOL_ALPHA = 12 };   /* corners as the box's; the panel's opacity (of 15) */
+enum { VOL_W = 540, VOL_H = 74, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
+enum { VOL_ICON_X = 34, VOL_ICON_W = 20, VOL_ICON_H = 22 };
+enum { VOL_BAR_X = 68, VOL_BAR_Y = 14, VOL_BAR_W = VOL_W - VOL_BAR_X - 34, VOL_BAR_H = 14, VOL_GLOW = 10 };
+enum { VOL_TEXT_TOP = 38 };   /* left-aligned Korean label under the slim OEM bar */
+enum { VOL_RADIUS = 1, VOL_ALPHA = 9 };   /* OEM NBT ID4 sharp glass corners & ~60% translucent panel */
 /* dismissed: faded out in VOL_FADE_STEPS uploads over VOL_FADE_MS (user 2026-11-27) */
 enum { VOL_FADE_MS = 300, VOL_FADE_STEPS = 6 };
 static uint8_t g_vol_faded[VOL_W * VOL_H];
 static uint8_t g_vol_px[VOL_W * VOL_H];
 static uint8_t g_vol_text[VOL_W * VOL_H];   /* the name's coverage */
 
-/* the name into g_vol_text: bold = each glyph twice, the second 1 px to the right */
-static void vol_text(const char* t, int x, int top)
+/* Blit a pre-rendered 8-bit Korean label left-aligned with the progress bar into g_vol_text */
+static void vol_blit_kr(const struct vol_kr_label* lbl, int top)
 {
     memset(g_vol_text, 0, sizeof(g_vol_text));
-    for (; *t; ++t) {
-        const int g = panel_glyph((unsigned char)*t);
-        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
-        const int gw = panel_glyphs[g].width;
-        for (int pass = 0; pass < 2; ++pass) {
-            const int gx = x + panel_glyphs[g].left + pass;
-            for (int row = 0; row < PANEL_FONT_HEIGHT; ++row)
-                for (int col = 0; col < gw; ++col) {
-                    const int px = gx + col, py = top + row;
-                    if (px < 0 || px >= VOL_W || py < 0 || py >= VOL_H)
-                        continue;
-                    uint8_t* d = &g_vol_text[py * VOL_W + px];
-                    if (bits[row * gw + col] > *d)
-                        *d = bits[row * gw + col];
-                }
+    if (!lbl || !lbl->bits || lbl->w <= 0 || lbl->h <= 0)
+        return;
+    const int x0 = VOL_BAR_X;
+    for (int row = 0; row < lbl->h; ++row) {
+        const int py = top + row;
+        if (py < 0 || py >= VOL_H)
+            continue;
+        for (int col = 0; col < lbl->w; ++col) {
+            const int px = x0 + col;
+            if (px < 0 || px >= VOL_W)
+                continue;
+            g_vol_text[py * VOL_W + px] = lbl->bits[row * lbl->w + col];
         }
-        x += panel_glyphs[g].advance;
     }
 }
 
@@ -1778,38 +1775,51 @@ static uint8_t g_vol_base[VOL_W * VOL_H];
 static int g_vol_base_muted = -1, g_vol_base_type = -1;
 static void vol_base(int muted, int type)
 {
+    static const unsigned char bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
     const int by = VOL_BAR_Y, iy = VOL_BAR_Y + (VOL_BAR_H - VOL_ICON_H) / 2;
-    vol_text(type == 1 ? "Entertainment" : type == 2 ? "Telephone call" : "Volume", VOL_BAR_X, VOL_TEXT_TOP);
+    vol_blit_kr(type == 1 ? &kVolKrEnt : type == 2 ? &kVolKrTel : &kVolKrGen, VOL_TEXT_TOP);
     for (int row = 0; row < VOL_H; ++row)
         for (int col = 0; col < VOL_W; ++col) {
-            const int cover = vol_cover(col, row, 0), inner = vol_cover(col, row, 1);
+            const int cover = vol_cover(col, row, 0);
             int index, alpha;
-            {   /* the panel and its 1 px outline over it, as the box's (sub_box): the outline at least as opaque as
-                 * the panel, half way to opaque, a quarter of the way to white (VOL_LIGHT) */
-                const double a = VOL_ALPHA / 15.0, ola = (1 + a) / 2;
-                const double w = cover > 0 && cover > inner ? (double)(cover - inner) / cover : 0;
-                const double oa = ola * w, na = oa + a * (1 - oa);
-                index = na > 0 && oa / na >= 0.5 ? VOL_LIGHT : VOL_DARK;
-                alpha = (int)(na * 15 + 0.5);
+            if (row == 0 || col == 0 || col == VOL_W - 1) {
+                /* crisp 1 px top/side metallic rim */
+                index = VOL_EDGE;
+                alpha = 13;
+            } else if (row == VOL_H - 1) {
+                /* slightly softer bottom edge */
+                index = VOL_LIGHT;
+                alpha = 11;
+            } else {
+                /* vertical metallic glass sheen: VOL_LIGHT near top fading to VOL_DARK toward bottom */
+                const int half = VOL_H / 2;
+                const int lit = (row < half) && ((row * 16) < ((half - bayer[row & 3][col & 3] * half / 16) * 16));
+                index = lit ? VOL_LIGHT : VOL_DARK;
+                alpha = VOL_ALPHA;
             }
             const int bx = col - VOL_BAR_X, bry = row - by;
             if (bx >= 0 && bx < VOL_BAR_W && bry >= 0 && bry < VOL_BAR_H) {   /* the bar */
-                alpha = 15;
-                if (bx == 0 || bx == VOL_BAR_W - 1 || bry == 0 || bry == VOL_BAR_H - 1)
+                if (bx == 0 || bx == VOL_BAR_W - 1 || bry == 0 || bry == VOL_BAR_H - 1) {
                     index = VOL_EDGE;
-                else
+                    alpha = 14;
+                } else {
                     index = VOL_TRACK;
+                    alpha = 11;
+                }
             }
             const int ix = col - VOL_ICON_X, iry = row - iy;
             if (ix >= -2 && ix < VOL_ICON_W + 2 && iry >= -2 && iry < VOL_ICON_H + 2 && vol_speaker(ix + 0.5, iry + 0.5, muted)) {
                 index = VOL_PALE;
                 alpha = 15;
             }
-            /* the name: its coverage in the popup's own colours, darkest to lightest (no colour in between) */
+            /* the name: crisp white text with subtle anti-aliased edge */
             const unsigned tc = g_vol_text[row * VOL_W + col];
-            if (tc >= 40) {
-                index = tc < 110 ? VOL_LIGHT : tc < 190 ? VOL_EDGE : VOL_PALE;
+            if (tc >= 160) {
+                index = VOL_PALE;
                 alpha = 15;
+            } else if (tc >= 70) {
+                index = VOL_EDGE;
+                alpha = 12;
             }
             alpha = alpha * cover / 16;
             g_vol_base[row * VOL_W + col] = alpha ? (uint8_t)(alpha << 4 | index) : 0;
@@ -2706,8 +2716,11 @@ static int camera_coming(long long now)
             parking_inhibit = 1;
             if (!was_active) say("parking: inhibit AA gear=%d pdc=%d", gear, pdc);
         } else if (was_active) {
-            release_at = now + 1000;
-            say("parking: reverse and PDC clear, waiting 1000 ms");
+            long guard = read_number(RT_DIR "/rvc-guard-ms", 350);
+            if (guard < 250) guard = 250;
+            if (guard > 2000) guard = 2000;
+            release_at = now + guard;
+            say("parking: reverse and PDC clear, waiting %ld ms", guard);
         } else if (parking_inhibit && now >= release_at) {
             parking_inhibit = 0;
             say("parking: AA presentation allowed");

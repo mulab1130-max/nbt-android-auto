@@ -128,19 +128,23 @@ int main() {
     // Elapsed clock advance (2 min after last E0 515)
     checkStr("eta_elapsed", f11hud::formatEta(10 * 60, 10 * 60, 130000, 10000), "도착 10:12 (10분)");
 
-    // 5. Nav top-line schedule (14 s road, 3 s remaining dist, 3 s ETA; road-only <= 80 m)
+    // 5. Nav top-line schedule (14 s road, 3 s remaining dist, 3 s ETA, 3 s date/time; road-only <= 80 m)
     checkInt("mode_0", f11hud::navTopMode(0, true, true, 500), f11hud::kTopRoad);
     checkInt("mode_13", f11hud::navTopMode(13900, true, true, 500), f11hud::kTopRoad);
     checkInt("mode_14", f11hud::navTopMode(14000, true, true, 500), f11hud::kTopRemainDist);
     checkInt("mode_16", f11hud::navTopMode(16900, true, true, 500), f11hud::kTopRemainDist);
     checkInt("mode_17", f11hud::navTopMode(17000, true, true, 500), f11hud::kTopEta);
     checkInt("mode_19", f11hud::navTopMode(19900, true, true, 500), f11hud::kTopEta);
-    checkInt("mode_20", f11hud::navTopMode(20000, true, true, 500), f11hud::kTopRoad);
+    checkInt("mode_20", f11hud::navTopMode(20000, true, true, 500), f11hud::kTopDateTime);
+    checkInt("mode_22", f11hud::navTopMode(22900, true, true, 500), f11hud::kTopDateTime);
+    checkInt("mode_23", f11hud::navTopMode(23000, true, true, 500), f11hud::kTopRoad);
     checkInt("mode_near_80", f11hud::navTopMode(15000, true, true, 80), f11hud::kTopRoad);
     checkInt("mode_near_0", f11hud::navTopMode(18000, true, true, 0), f11hud::kTopRoad);
     checkInt("mode_no_eta", f11hud::navTopMode(15000, true, false, 500), f11hud::kTopRoad);
     checkInt("mode_no_road_0", f11hud::navTopMode(0, false, true, 500), f11hud::kTopRemainDist);
     checkInt("mode_no_road_3", f11hud::navTopMode(3000, false, true, 500), f11hud::kTopEta);
+    checkInt("mode_no_road_6", f11hud::navTopMode(6000, false, true, 500), f11hud::kTopDateTime);
+    checkInt("mode_no_road_9", f11hud::navTopMode(9000, false, true, 500), f11hud::kTopRemainDist);
 
     // 6. Gear label/text/file parsing (must match f11_panel.h f11_gear())
     static const char* const kWantGears[16] = {
@@ -198,7 +202,112 @@ int main() {
         }
     }
 
-    // 9. SpeedCamEngine::heading() prefers instantaneous CDS/UBX Doppler heading over lagged 8 m chord bearing
+    // 9. TJA-integrated idle polygons & top-line helpers
+    const std::vector<f11hud::Poly> idleOff = f11hud::gearTapePolys("D4", true, 241.0, false);
+    const std::vector<f11hud::Poly> idleTja = f11hud::gearTapePolys("D4", true, 241.0, true);
+    checkBool("gt_tja_more_polys", idleTja.size() == idleOff.size() + 13);
+    // Verify 17 px vertical gap between gear (<=63) and compass letters (>=80)
+    {
+        const std::vector<f11hud::Poly> gapPs = f11hud::gearTapePolys("D4", true, 0.0, false);
+        int gearMaxY = 0;
+        int compMinY = 999;
+        for (size_t i = 0; i < gapPs.size(); ++i) {
+            int pMinY = 999, pMaxY = 0;
+            for (size_t j = 0; j < gapPs[i].p.size(); ++j) {
+                if (gapPs[i].p[j].y < pMinY) pMinY = gapPs[i].p[j].y;
+                if (gapPs[i].p[j].y > pMaxY) pMaxY = gapPs[i].p[j].y;
+            }
+            if (pMaxY <= 65 && pMaxY > gearMaxY) gearMaxY = pMaxY;
+            if (pMinY >= 70 && pMinY < compMinY) compMinY = pMinY;
+        }
+        checkBool("gt_gear_bottom_63", gearMaxY <= 63);
+        checkBool("gt_compass_top_80", compMinY >= 80);
+        checkBool("gt_gap_ge_17", (compMinY - gearMaxY) >= 17);
+    }
+    // navCamIconPhase alternation checks
+    checkBool("cam_icon_no_nav", !f11hud::navCamIconPhase(false, true, false, 0));
+    checkBool("cam_icon_no_cam", !f11hud::navCamIconPhase(true, false, false, 0));
+    checkBool("cam_icon_near_turn", !f11hud::navCamIconPhase(true, true, true, 0));
+    checkBool("cam_icon_neg_elapsed", !f11hud::navCamIconPhase(true, true, false, -1));
+    checkBool("cam_icon_phase_0", f11hud::navCamIconPhase(true, true, false, 0));
+    checkBool("cam_icon_phase_2999", f11hud::navCamIconPhase(true, true, false, 2999));
+    checkBool("cam_icon_phase_3000", !f11hud::navCamIconPhase(true, true, false, 3000));
+    checkBool("cam_icon_phase_5999", !f11hud::navCamIconPhase(true, true, false, 5999));
+    checkBool("cam_icon_phase_6000", f11hud::navCamIconPhase(true, true, false, 6000));
+    for (size_t i = 0; i < idleTja.size(); ++i) {
+        const std::vector<f11hud::Pt>& pts = idleTja[i].p;
+        checkBool("gt_tja_vcount", pts.size() == 3 || pts.size() == 4);
+        int sign = 0;
+        for (size_t j = 0; j < pts.size(); ++j) {
+            checkBool("gt_tja_bounds", pts[j].x >= f11hud::kCanvasX0 && pts[j].x <= f11hud::kCanvasX1 &&
+                                       pts[j].y >= f11hud::kCanvasY0 && pts[j].y <= f11hud::kCanvasY1);
+            const f11hud::Pt& a = pts[j];
+            const f11hud::Pt& b = pts[(j + 1) % pts.size()];
+            const f11hud::Pt& c = pts[(j + 2) % pts.size()];
+            const int cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+            if (cross != 0) {
+                const int s = cross > 0 ? 1 : -1;
+                if (sign == 0) sign = s;
+                else checkBool("gt_tja_convex", s == sign);
+            }
+        }
+    }
+    checkStr("idle_top_off", f11hud::formatIdleTopLine("12/21(월) 23:25", false), "12/21(월) 23:25");
+    checkStr("idle_top_tja", f11hud::formatIdleTopLine("12/21(월) 23:25", true), "TJA 12/21(월) 23:25");
+    checkBool("idle_top_tja_cols", cols(f11hud::formatIdleTopLine("12/21(월) 23:25", true)) <= 21);
+    checkStr("idle_top_tja_empty", f11hud::formatIdleTopLine("", true), "TJA ACTIVE");
+    checkStr("cam_top_off", f11hud::formatCamTopLineWithTja("CAM 60km/h", false), "CAM 60km/h");
+    checkStr("cam_top_tja", f11hud::formatCamTopLineWithTja("CAM 60km/h", true), "[TJA] CAM 60km/h");
+    checkStr("cam_top_tja_over", f11hud::formatCamTopLineWithTja("! 60km/h", true), "![TJA] 60km/h");
+    checkStr("cam_top_tja_empty", f11hud::formatCamTopLineWithTja("", true), "");
+
+    // Multi-color compass tape roles: 'N' -> kIdleNorth, center pointer -> kIdlePointer, E/S/W -> kIdleNormal
+    {
+        const std::vector<f11hud::Poly> northPs = f11hud::gearTapePolys("D", true, 0.0, false);
+        int nNorth = 0, nPtr = 0;
+        for (size_t i = 0; i < northPs.size(); ++i) {
+            if (northPs[i].role == f11hud::kIdleNorth) ++nNorth;
+            else if (northPs[i].role == f11hud::kIdlePointer) ++nPtr;
+        }
+        checkInt("role_north_3", nNorth, 3);
+        checkInt("role_ptr_1", nPtr, 1);
+
+        const std::vector<f11hud::Poly> eastPs = f11hud::gearTapePolys("D", true, 90.0, false);
+        int eNorth = 0, ePtr = 0;
+        for (size_t i = 0; i < eastPs.size(); ++i) {
+            if (eastPs[i].role == f11hud::kIdleNorth) ++eNorth;
+            else if (eastPs[i].role == f11hud::kIdlePointer) ++ePtr;
+        }
+        checkInt("role_east_no_north", eNorth, 0);
+        checkInt("role_east_ptr_1", ePtr, 1);
+    }
+
+    // 10. Last driving heading parse & flash-wear-safe persistence throttle
+    {
+        double parsed = -1.0;
+        checkBool("hdg_parse_ok", f11hud::parseHeadingText("241.5\n", parsed) && fabs(parsed - 241.5) < 0.01);
+        checkBool("hdg_parse_360", f11hud::parseHeadingText("360.0", parsed) && fabs(parsed - 0.0) < 0.01);
+        checkBool("hdg_parse_ws", f11hud::parseHeadingText("  12.3  ", parsed) && fabs(parsed - 12.3) < 0.01);
+        checkBool("hdg_parse_empty", !f11hud::parseHeadingText("", parsed));
+        checkBool("hdg_parse_null", !f11hud::parseHeadingText(0, parsed));
+        checkBool("hdg_parse_bad", !f11hud::parseHeadingText("abc", parsed));
+        checkBool("hdg_parse_neg", !f11hud::parseHeadingText("-1.0", parsed));
+        checkBool("hdg_parse_over", !f11hud::parseHeadingText("361.0", parsed));
+        checkBool("hdg_parse_nan", !f11hud::parseHeadingText("nan", parsed));
+
+        // First fix always persists
+        checkBool("persist_first", f11hud::shouldPersistHeading(120.0, false, 0.0, 1000, 0, 30.0));
+        // Driving: throttled within 15 s or < 10 deg change
+        checkBool("persist_drive_too_soon", !f11hud::shouldPersistHeading(180.0, true, 120.0, 10000, 1000, 50.0));
+        checkBool("persist_drive_small_diff", !f11hud::shouldPersistHeading(128.0, true, 120.0, 20000, 1000, 50.0));
+        checkBool("persist_drive_ok", f11hud::shouldPersistHeading(130.5, true, 120.0, 16000, 1000, 50.0));
+        // Stopped (< 2 km/h): persists after 5 s if >= 3 deg change
+        checkBool("persist_stop_too_soon", !f11hud::shouldPersistHeading(125.0, true, 120.0, 4000, 1000, 0.0));
+        checkBool("persist_stop_small", !f11hud::shouldPersistHeading(122.0, true, 120.0, 10000, 1000, 0.0));
+        checkBool("persist_stop_ok", f11hud::shouldPersistHeading(123.5, true, 120.0, 6000, 1000, 0.0));
+    }
+
+    // 11. SpeedCamEngine::heading() prefers instantaneous CDS/UBX Doppler heading over lagged 8 m chord bearing
     f11cam::SpeedCamEngine eng;
     double hdg = -1.0;
     checkBool("eng_no_hdg", !eng.heading(hdg));

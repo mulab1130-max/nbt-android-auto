@@ -942,6 +942,7 @@ int main(int argc, char** argv)
          * Bluetooth audio mode, "nav prompts over Bluetooth"; without Bluetooth audio the phone then spoke the
          * navigation prompts on its own speaker) */
         setenv("NBT_GUIDANCE_BT", "0", 1);
+        setenv("NBT_SYSTEM_SINK", "1", 0);
         /* prompts while another source plays: input_stereo_3 over connection b8 (nbt_knob builds it); file prompts-off
          * = only on Android Auto's own source */
         if (access("prompts-off", F_OK) != 0) setenv("NBT_AA_PROMPT_OUT", "input_stereo_3", 0);
