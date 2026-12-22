@@ -305,9 +305,29 @@ void drawManeuver(const carrow::Style& st, int type, bool hasAngle, long long an
     for (size_t i = 0; i < v.size(); ++i) polyline(v[i].p, v[i].type);
 }
 
-// F11 6WA+HUD TJA (5AR) state fed by nbt_diagd_x86 via /fs/ram3/nbt-f11-diag-overlay.
-// Ignores stale files (>10 s old) so HUD clears cleanly if nbt_diagd is stopped.
+// F11 6WA+HUD TJA (5AR) state: prefer MOST2 /fs/ram3/f11-most-live 4th line (ICM 1C DC3B, <=5 s TTL),
+// falling back to nbt_diagd_x86 /fs/ram3/nbt-f11-diag-overlay (<=10 s mtime TTL).
 bool readTjaActive() {
+    FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
+    if (mf) {
+        char line[600];
+        bool haveLine = false;
+        for (int i = 0; i < 4; ++i) {
+            if (!fgets(line, sizeof(line), mf)) { haveLine = false; break; }
+            haveLine = true;
+        }
+        fclose(mf);
+        if (haveLine) {
+            long long stamp = 0;
+            if (sscanf(line, "%lld", &stamp) == 1 && stamp > 0) {
+                const long long now = nowMs();
+                if (stamp <= now && now - stamp <= 5000) {
+                    const char* sp = strchr(line, ' ');
+                    if (sp) return strstr(sp + 1, "\"tja\":1") != 0;
+                }
+            }
+        }
+    }
     struct stat st;
     if (stat(kF11Overlay, &st) != 0) return false;
     if (time(0) - st.st_mtime > 10) return false;
@@ -321,46 +341,47 @@ bool readTjaActive() {
     return p && atoi(p + 4) > 0;
 }
 
-// Vector TJA icon in 6WA cluster box (x 48..124, y 37..107, centre 86,72).
-// Setting g_xf=true maps it automatically onto the 6WA windscreen HUD surface (0x07/0x08).
-void drawTjaIcon6wa() {
-    // Left and right perspective lane lines
-    std::vector<Pt> leftLane;
-    leftLane.push_back(P(52, 102)); leftLane.push_back(P(62, 42));
-    polyline(leftLane, 2);
-
-    std::vector<Pt> rightLane;
-    rightLane.push_back(P(120, 102)); rightLane.push_back(P(110, 42));
-    polyline(rightLane, 2);
-
-    // Steering wheel outer ring (16-segment closed polyline, centre 86,74, radius 20)
-    const double cx = 86.0, cy = 74.0, r = 20.0;
-    std::vector<Pt> rim;
-    for (int i = 0; i <= 16; ++i) {
-        const double a = (double)i * (2.0 * 3.141592653589793 / 16.0);
-        rim.push_back(P(cx + r * cos(a), cy + r * sin(a)));
-    }
-    polyline(rim, 2);
-
-    // Steering wheel horizontal spoke + lower vertical spoke
-    std::vector<Pt> hSpoke;
-    hSpoke.push_back(P(67, 72)); hSpoke.push_back(P(105, 72));
-    polyline(hSpoke, 2);
-
-    std::vector<Pt> vSpoke;
-    vSpoke.push_back(P(86, 72)); vSpoke.push_back(P(86, 94));
-    polyline(vSpoke, 2);
-
-    // Small filled centre hub
-    std::vector<Pt> hub;
-    hub.push_back(P(82, 69)); hub.push_back(P(90, 69));
-    hub.push_back(P(90, 77)); hub.push_back(P(82, 77));
-    polyline(hub, 3);
-}
 void fillRect(int x0, int y0, int x1, int y1) {
     std::vector<Pt> r;
     r.push_back(P(x0, y0)); r.push_back(P(x1, y0)); r.push_back(P(x1, y1)); r.push_back(P(x0, y1));
     polyline(r, 3);
+}
+
+// Filled-polygon TJA icon (type 3) in 6WA cluster box (x 48..124, y 37..107, centre 86,72).
+// Thin type-2 outlines vanish on the F11 6WA+HUD mirror.
+void drawTjaIcon6wa() {
+    // Left and right thick perspective lane quads
+    std::vector<Pt> leftLane;
+    leftLane.push_back(P(50, 104)); leftLane.push_back(P(56, 104));
+    leftLane.push_back(P(65, 42));  leftLane.push_back(P(59, 42));
+    polyline(leftLane, 3);
+
+    std::vector<Pt> rightLane;
+    rightLane.push_back(P(107, 42));  rightLane.push_back(P(113, 42));
+    rightLane.push_back(P(122, 104)); rightLane.push_back(P(116, 104));
+    polyline(rightLane, 3);
+
+    // Steering wheel annular ring (16 convex quads, centre 86,74, rIn=15, rOut=20)
+    const double cx = 86.0, cy = 74.0, rIn = 15.0, rOut = 20.0;
+    const int segs = 16;
+    Pt outer[16], inner[16];
+    for (int i = 0; i < segs; ++i) {
+        const double a = (double)i * (2.0 * 3.141592653589793 / (double)segs);
+        outer[i] = P(cx + rOut * cos(a), cy + rOut * sin(a));
+        inner[i] = P(cx + rIn * cos(a), cy + rIn * sin(a));
+    }
+    for (int i = 0; i < segs; ++i) {
+        const int next = (i + 1) % segs;
+        std::vector<Pt> q;
+        q.push_back(outer[i]); q.push_back(outer[next]);
+        q.push_back(inner[next]); q.push_back(inner[i]);
+        polyline(q, 3);
+    }
+
+    // Thick horizontal spoke, lower vertical spoke, and filled centre hub
+    fillRect(68, 71, 104, 76);
+    fillRect(83, 74, 89, 93);
+    fillRect(81, 69, 91, 79);
 }
 // Speed camera icon from FILLED polygons only (type 3): thin type-2 outlines vanish on the 6WA HUD mirror, the
 // arrows there are all thick/filled shapes. Cluster box x 48..124, y 37..107.
