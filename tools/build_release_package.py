@@ -363,23 +363,43 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         raise ValueError("Rebuild libNbtF11Dpf.so with f11-most-retry Force Refresh support")
     if b"6WA CAM HUD send" not in cluster or b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90" not in cluster:
         raise ValueError("Rebuild nbt_cluster with 6WA HUD freeware notice")
+    if b"6WA idle gear=" not in cluster:
+        raise ValueError("Rebuild nbt_cluster with idle gear+compass tape HUD")
     if b"dpf_valid=" not in daemon or b"dpf_valid=" not in decoder or b"SOOT %+.1fg" not in decoder:
         raise ValueError("Rebuild both nbt_diagd_x86 and nbt_decoder for the DPF overlay")
+
+    notice_font_src = root / "src" / "android_auto" / "decoder" / "nbt_notice.font"
+    if not notice_font_src.is_file():
+        raise ValueError(f"Missing {notice_font_src}")
+
+    inst_src = root / "installer" / "nbt_aa_installer.py"
+    if inst_src.is_file():
+        inst_dst = payload / "installer" / "nbt_aa_installer.py"
+        inst_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(inst_src, inst_dst)
 
     slot_assets = [
         ("boot.sh", boot, "700"),
         ("most_dde", reader, "700"),
         ("nbt_cluster", cluster, "700"),
         ("nbt_decoder", decoder, "700"),
+        ("nbt_notice.font", notice_font_src.read_bytes(), "644"),
     ]
     if restart is not None:
         slot_assets.append(("restart.sh", restart, "700"))
-    notice_font_src = root / "src" / "android_auto" / "decoder" / "nbt_notice.font"
-    if notice_font_src.is_file():
-        slot_assets.append(("nbt_notice.font", notice_font_src.read_bytes(), "644"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not manifest.get("version", "").endswith("-MOST2-LIVE"):
-        manifest["version"] = manifest.get("version", "NBT") + "-MOST2-LIVE"
+    ver = manifest.get("version", "NBT")
+    if ver.endswith("-MOST2-LIVE"):
+        ver = ver[:-len("-MOST2-LIVE")]
+    if (root / ".git").exists():
+        res = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, check=False,
+        )
+        sha = res.stdout.strip()
+        if res.returncode == 0 and sha and not ver.endswith(f"-{sha}"):
+            ver = f"{ver}-{sha}"
+    manifest["version"] = ver + "-MOST2-LIVE"
 
     for fname, data, mode in slot_assets:
         (slot_dir / fname).write_bytes(data)

@@ -955,7 +955,7 @@ int main(int argc, char** argv) {
     // the texts go again every k6waRefreshMs, whether or not they changed (double-buffered, no flicker).
     const long long k6waRefreshMs = 10000;
     const long long kArrowDebounceMs = 350;
-    const long long kCompassDebounceMs = 1200;
+    const long long kCompassDebounceMs = 400;
     long long lastRefresh = 0;
     long long lastArrowDraw = 0;
     long long camStart = -1;
@@ -966,7 +966,6 @@ int main(int argc, char** argv) {
     bool wasRoadVisible = false;
     std::string etaCycleRoad;
     long long etaCycleStart = 0;
-    double shownIdleHdg = -1.0;
     std::string drawnGear;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
@@ -1041,7 +1040,7 @@ int main(int argc, char** argv) {
             }
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
-            shownIdleHdg = -1.0; wasRoadVisible = false; drawnGear.clear();
+            wasRoadVisible = false; drawnGear.clear();
         }
         if (want && shown) {
             const int big = wantTjaOnly ? -2000 : (wantCamOnly ? (freeNotice ? -2002 : -2001) : (wantIdleOnly ? -2003 : n.type)); // -2000 = TJA, -2001 = cam, -2002 = freeware notice, -2003 = idle clock+gear+tape
@@ -1054,7 +1053,7 @@ int main(int argc, char** argv) {
                 const bool gearChanged = idleStay && (idleGear != drawnGear);
                 const bool hdgChanged = idleStay &&
                     (((ang >= 0) != (drawnAngle >= 0)) ||
-                     (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 5.0));
+                     (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 2.0));
                 const bool changed = idleStay ? (gearChanged || hdgChanged)
                                               : (big != drawn || ang != drawnAngle || exits != drawnExits);
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
@@ -1064,7 +1063,9 @@ int main(int argc, char** argv) {
                     lastRefresh = t;
                     shownDist = shownUnit = shownStreet = "\x01";
                     visible(layout.area, true);
-                    visible(0x02, true); visible(k6waHudStreet, true);
+                    if (!layout.street) {
+                        visible(0x02, true); visible(k6waHudStreet, true);
+                    }
                     visible(layout.dist, true); visible(layout.unit, true);
                 } else if (big != drawn && (wantCamOnly || wantNav)) {
                     visible(layout.area, true);
@@ -1088,7 +1089,6 @@ int main(int argc, char** argv) {
                     else if (wantCamOnly) { if (!freeNotice) drawCamIcon6wa(); }
                     else if (wantIdleOnly) {
                         drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0));
-                        shownIdleHdg = (idleAng >= 0) ? (double)idleAng : -1.0;
                     }
                     else drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
@@ -1111,9 +1111,9 @@ int main(int argc, char** argv) {
                     else if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
                     else { f11cam::SpeedCamEngine::formatDist(cam.dist_m, dist, unit); }
                 } else if (wantIdleOnly) {
-                    if (shownIdleHdg >= 0.0) {
-                        dist = f11hud::cardinal8(shownIdleHdg);
-                        unit = f11hud::formatAngle(shownIdleHdg, true);
+                    if (haveGpsHdg) {
+                        dist = f11hud::cardinal8(gpsHdg);
+                        unit = f11hud::formatAngle(gpsHdg, true);
                     } else {
                         dist = "--";
                         unit = "";

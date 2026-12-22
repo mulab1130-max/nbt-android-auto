@@ -84,6 +84,14 @@ int main() {
     // Small clock drift (+2 min car clock vs UTC) stays on correct date
     checkStr("dt_drift", f11hud::formatDateTime(tMonUtc, 23 * 60 + 27, 10000, 10000), "12/21(월) 23:27");
 
+    // Midnight drift: UTC 14:59:50 = KST 12/21 23:59:50, car clock 00:00 -> 12/22(화) 00:00
+    const time_t tPreMidUtc = makeUtcEpoch(2026, 12, 21, 14, 59, 50);
+    checkStr("dt_drift_next_day", f11hud::formatDateTime(tPreMidUtc, 0, 10000, 10000), "12/22(화) 00:00");
+
+    // Midnight drift: UTC 15:00:10 = KST 12/22 00:00:10, car clock 23:59 -> 12/21(월) 23:59
+    const time_t tPostMidUtc = makeUtcEpoch(2026, 12, 21, 15, 0, 10);
+    checkStr("dt_drift_prev_day", f11hud::formatDateTime(tPostMidUtc, 23 * 60 + 59, 10000, 10000), "12/21(월) 23:59");
+
     // Fallback when E0 515 not yet received (QNX UTC -> KST)
     checkStr("dt_fallback_kst", f11hud::formatDateTime(tMonUtc, -1, 10000, 10000), "12/21(월) 23:25");
 
@@ -134,24 +142,7 @@ int main() {
     checkInt("mode_no_road_0", f11hud::navTopMode(0, false, true, 500), f11hud::kTopRemainDist);
     checkInt("mode_no_road_3", f11hud::navTopMode(3000, false, true, 500), f11hud::kTopEta);
 
-    // 6. Hybrid compass polygons stay strictly inside verified 6WA+HUD box
-    const double testHdgs[] = { 0, 8, 45, 90, 135, 180, 225, 270, 315, 359 };
-    const std::vector<f11hud::Poly> noHdg = f11hud::compassPolys(false, 0.0);
-    checkInt("compass_no_hdg_count", (long long)noHdg.size(), 25);
-    for (size_t h = 0; h < sizeof(testHdgs) / sizeof(testHdgs[0]); ++h) {
-        const std::vector<f11hud::Poly> ps = f11hud::compassPolys(true, testHdgs[h]);
-        checkBool("compass_nonempty", ps.size() >= 32 && ps.size() <= 48);
-        for (size_t i = 0; i < ps.size(); ++i) {
-            checkBool("compass_vcount", ps[i].p.size() == 3 || ps[i].p.size() == 4);
-            for (size_t j = 0; j < ps[i].p.size(); ++j) {
-                const f11hud::Pt& pt = ps[i].p[j];
-                checkBool("compass_bounds", pt.x >= f11hud::kBoxX0 && pt.x <= f11hud::kBoxX1 &&
-                                            pt.y >= f11hud::kBoxY0 && pt.y <= f11hud::kBoxY1);
-            }
-        }
-    }
-
-    // 7. Gear label/text/file parsing (must match f11_panel.h f11_gear())
+    // 6. Gear label/text/file parsing (must match f11_panel.h f11_gear())
     static const char* const kWantGears[16] = {
         "--", "N", "R", "P", "D", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "--", "--", "P"
     };
@@ -191,8 +182,8 @@ int main() {
                 checkBool("gt_vcount", pts.size() == 3 || pts.size() == 4);
                 int sign = 0;
                 for (size_t j = 0; j < pts.size(); ++j) {
-                    checkBool("gt_bounds", pts[j].x >= f11hud::kBoxX0 && pts[j].x <= f11hud::kBoxX1 &&
-                                           pts[j].y >= f11hud::kBoxY0 && pts[j].y <= f11hud::kBoxY1);
+                    checkBool("gt_bounds", pts[j].x >= f11hud::kCanvasX0 && pts[j].x <= f11hud::kCanvasX1 &&
+                                           pts[j].y >= f11hud::kCanvasY0 && pts[j].y <= f11hud::kCanvasY1);
                     const f11hud::Pt& a = pts[j];
                     const f11hud::Pt& b = pts[(j + 1) % pts.size()];
                     const f11hud::Pt& c = pts[(j + 2) % pts.size()];
@@ -207,13 +198,21 @@ int main() {
         }
     }
 
-    // 9. SpeedCamEngine::heading() getter
+    // 9. SpeedCamEngine::heading() prefers instantaneous CDS/UBX Doppler heading over lagged 8 m chord bearing
     f11cam::SpeedCamEngine eng;
     double hdg = -1.0;
     checkBool("eng_no_hdg", !eng.heading(hdg));
     eng.setFix(36.3504, 127.3845, 45.0, true, 60.0, 1000);
     checkBool("eng_has_hdg", eng.heading(hdg));
     checkBool("eng_hdg_45", fabs(hdg - 45.0) < 0.001);
+    // Move ~111 m north (chord bearing ~0 deg) while reporting live Doppler heading 123 deg
+    eng.setFix(36.3514, 127.3845, 123.0, true, 60.0, 2000);
+    checkBool("eng_hdg_prefers_cds", eng.heading(hdg) && fabs(hdg - 123.0) < 0.001);
+    // Without CDS heading, falls back to chord bearing (~0 deg)
+    f11cam::SpeedCamEngine engChord;
+    engChord.setFix(36.3504, 127.3845, 0.0, false, 60.0, 1000);
+    engChord.setFix(36.3514, 127.3845, 0.0, false, 60.0, 2000);
+    checkBool("eng_hdg_chord_fallback", engChord.heading(hdg) && f11hud::angleDiffDeg(hdg, 0.0) < 1.0);
 
     printf("test_f11_hud_idle_host: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;

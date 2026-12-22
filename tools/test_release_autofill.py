@@ -87,6 +87,7 @@ class ReleasePackageTests(unittest.TestCase):
         new_cluster = fake_elf(
             b"6WA CAM HUD send",
             b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90",
+            b"6WA idle gear=",
         )
         new_decoder = fake_elf(b"f11-most-live", b"dpf_valid=", b"SOOT %+.1fg")
         new_plugin = fake_elf(b"f11-most-live", b"f11-most-retry")
@@ -95,6 +96,11 @@ class ReleasePackageTests(unittest.TestCase):
         (aa / "scripts").mkdir(parents=True)
         (aa / "scripts" / "nbt-aa-boot.sh").write_bytes(new_boot)
         (aa / "scripts" / "nbt-aa-restart.sh").write_bytes(new_restart)
+        (aa / "installer").mkdir(parents=True)
+        new_installer = b"# refreshed installer\n"
+        (aa / "installer" / "nbt_aa_installer.py").write_bytes(new_installer)
+        (aa / "src" / "android_auto" / "decoder").mkdir(parents=True)
+        (aa / "src" / "android_auto" / "decoder" / "nbt_notice.font").write_bytes(b"FONT")
         res_src = Path(__file__).resolve().parents[1] / "src" / "idrive" / "f11_diag" / "make_f11_diag_resources.py"
         (aa / "src" / "idrive" / "f11_diag").mkdir(parents=True)
         (aa / "src" / "idrive" / "f11_diag" / "make_f11_diag_resources.py").write_bytes(res_src.read_bytes())
@@ -118,7 +124,9 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertNotIn("password.txt", gui_src)
             m = json.loads(zf.read(f"{top}/payload/installer/payload/manifest.json"))
             self.assertEqual(m["version"], "NBT-TEST-MOST2-LIVE")
-            self.assertEqual(len(m["files"]), 5)
+            self.assertEqual(len(m["files"]), 6)
+            self.assertIn("slot/nbt_notice.font", [r["source"] for r in m["files"]])
+            self.assertEqual(zf.read(f"{top}/payload/installer/nbt_aa_installer.py"), new_installer)
             for row in m["files"]:
                 blob = zf.read(f"{top}/payload/installer/payload/{row['source']}")
                 self.assertEqual(len(blob), row["size"])

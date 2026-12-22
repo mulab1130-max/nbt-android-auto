@@ -179,8 +179,8 @@ public:
     double speedKmh() const { return speedKmh_; }
     bool heading(double& degOut) const {
         pthread_mutex_lock(&gpsMx_);
-        const bool ok = hasGpsHeading_ || hasCdsHeading_;
-        if (ok) degOut = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
+        const bool ok = hasCdsHeading_ || hasGpsHeading_;
+        if (ok) degOut = hasCdsHeading_ ? cdsHeading_ : gpsHeading_;
         pthread_mutex_unlock(&gpsMx_);
         return ok;
     }

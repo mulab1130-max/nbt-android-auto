@@ -1,4 +1,4 @@
-// f11_hud_idle.hpp - F11 6WA+HUD idle date/time + hybrid compass (ring arrow + thick scrolling tape)
+// f11_hud_idle.hpp - F11 6WA+HUD idle date/time + bold gear glyph with wide scrolling compass tape
 // and navigation top-line remaining distance / ETA glance formatting.
 // Strict C++98 (-fno-exceptions -fno-rtti) for QNX 6.5.0 GCC 4.4.2 and host unit tests.
 #ifndef F11_HUD_IDLE_HPP
@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <string>
@@ -32,11 +33,15 @@ enum NavTopMode {
     kTopEta = 2
 };
 
-// Verified F11 6WA+HUD draw box (same bounds as carrow::style6wa()).
+// Verified F11 6WA+HUD gear box (same bounds as carrow::style6wa()) and widened compass tape canvas.
 const int kBoxX0 = 48;
 const int kBoxY0 = 37;
 const int kBoxX1 = 124;
 const int kBoxY1 = 107;
+const int kCanvasX0 = 10;
+const int kCanvasX1 = 162;
+const int kCanvasY0 = 37;
+const int kCanvasY1 = 107;
 
 inline int clampInt(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -133,15 +138,21 @@ inline std::string formatDateTime(time_t nowSec, int carMin, long long nowMs, lo
             int diff = curMin - utcMin;
             while (diff > 720) diff -= 1440;
             while (diff < -720) diff += 1440;
-            // Round to nearest 30 minutes so small car/NBT clock drift never jitters the date.
+            // Round to nearest 30 minutes so small car/NBT clock drift never jitters the date,
+            // then adjust by the residual minute drift so midnight rollover picks the exact date.
             const int offMin = ((diff >= 0 ? diff + 15 : diff - 15) / 30) * 30;
-            const time_t carSec = nowSec + (time_t)offMin * 60;
-            struct tm loc;
-            if (utcTm(carSec, loc)) {
-                const int w = (loc.tm_wday >= 0 && loc.tm_wday < 7) ? loc.tm_wday : 0;
-                snprintf(buf, sizeof(buf), "%02d/%02d(%s) %02d:%02d",
-                         loc.tm_mon + 1, loc.tm_mday, kWday[w], curMin / 60, curMin % 60);
-                return std::string(buf);
+            const time_t approxCarSec = nowSec + (time_t)offMin * 60;
+            struct tm approxLoc, loc;
+            if (utcTm(approxCarSec, approxLoc)) {
+                int driftMin = curMin - (approxLoc.tm_hour * 60 + approxLoc.tm_min);
+                while (driftMin > 720) driftMin -= 1440;
+                while (driftMin < -720) driftMin += 1440;
+                if (utcTm(approxCarSec + (time_t)driftMin * 60, loc)) {
+                    const int w = (loc.tm_wday >= 0 && loc.tm_wday < 7) ? loc.tm_wday : 0;
+                    snprintf(buf, sizeof(buf), "%02d/%02d(%s) %02d:%02d",
+                             loc.tm_mon + 1, loc.tm_mday, kWday[w], curMin / 60, curMin % 60);
+                    return std::string(buf);
+                }
             }
         }
     }
@@ -222,10 +233,10 @@ inline NavTopMode navTopMode(long long elapsedMs, bool hasRoad, bool hasEtaInfo,
 }
 
 inline Poly makeQuad(int x0, int y0, int x1, int y1) {
-    x0 = clampInt(x0, kBoxX0, kBoxX1);
-    x1 = clampInt(x1, kBoxX0, kBoxX1);
-    y0 = clampInt(y0, kBoxY0, kBoxY1);
-    y1 = clampInt(y1, kBoxY0, kBoxY1);
+    x0 = clampInt(x0, kCanvasX0, kCanvasX1);
+    x1 = clampInt(x1, kCanvasX0, kCanvasX1);
+    y0 = clampInt(y0, kCanvasY0, kCanvasY1);
+    y1 = clampInt(y1, kCanvasY0, kCanvasY1);
     Poly q;
     q.p.push_back(Pt(x0, y0));
     q.p.push_back(Pt(x1, y0));
@@ -236,9 +247,9 @@ inline Poly makeQuad(int x0, int y0, int x1, int y1) {
 
 inline Poly makeTri(Pt a, Pt b, Pt c) {
     Poly t;
-    a.x = clampInt(a.x, kBoxX0, kBoxX1); a.y = clampInt(a.y, kBoxY0, kBoxY1);
-    b.x = clampInt(b.x, kBoxX0, kBoxX1); b.y = clampInt(b.y, kBoxY0, kBoxY1);
-    c.x = clampInt(c.x, kBoxX0, kBoxX1); c.y = clampInt(c.y, kBoxY0, kBoxY1);
+    a.x = clampInt(a.x, kCanvasX0, kCanvasX1); a.y = clampInt(a.y, kCanvasY0, kCanvasY1);
+    b.x = clampInt(b.x, kCanvasX0, kCanvasX1); b.y = clampInt(b.y, kCanvasY0, kCanvasY1);
+    c.x = clampInt(c.x, kCanvasX0, kCanvasX1); c.y = clampInt(c.y, kCanvasY0, kCanvasY1);
     t.p.push_back(a);
     t.p.push_back(b);
     t.p.push_back(c);
@@ -246,50 +257,50 @@ inline Poly makeTri(Pt a, Pt b, Pt c) {
 }
 
 // Vector letter strokes (convex filled quads/parallelograms) for N / E / S / W on the scrolling tape.
-// Each letter is 6 px wide x 9 px tall, stroke 2 px so glyphs survive the F11 6WA+HUD mirror.
+// Each letter is 10 px wide x 13 px tall, stroke 3 px ('W' 12 px wide) for crisp legibility on F11 6WA+HUD.
 inline void appendCardinalLetter(std::vector<Poly>& out, char ch, int cx, int y0) {
-    const int x0 = cx - 3;
-    const int x1 = cx + 3;
-    const int y1 = y0 + 9;
-    if (x0 < kBoxX0 || x1 > kBoxX1) return;
+    const int x0 = cx - 5;
+    const int x1 = cx + 5;
+    const int y1 = y0 + 13;
+    if (x0 < kCanvasX0 + 2 || x1 > kCanvasX1 - 2) return;
     if (ch == 'N') {
-        out.push_back(makeQuad(x0, y0, x0 + 2, y1));
-        out.push_back(makeQuad(x1 - 2, y0, x1, y1));
+        out.push_back(makeQuad(x0, y0, x0 + 3, y1));
+        out.push_back(makeQuad(x1 - 3, y0, x1, y1));
         Poly d;
         d.p.push_back(Pt(x0, y0));
-        d.p.push_back(Pt(x0 + 2, y0));
+        d.p.push_back(Pt(x0 + 3, y0));
         d.p.push_back(Pt(x1, y1));
-        d.p.push_back(Pt(x1 - 2, y1));
+        d.p.push_back(Pt(x1 - 3, y1));
         out.push_back(d);
     } else if (ch == 'E') {
-        out.push_back(makeQuad(x0, y0, x0 + 2, y1));
-        out.push_back(makeQuad(x0, y0, x1, y0 + 2));
-        out.push_back(makeQuad(x0, y0 + 4, x1 - 1, y0 + 6));
-        out.push_back(makeQuad(x0, y1 - 2, x1, y1));
+        out.push_back(makeQuad(x0, y0, x0 + 3, y1));
+        out.push_back(makeQuad(x0, y0, x1, y0 + 3));
+        out.push_back(makeQuad(x0, y0 + 5, x1 - 1, y0 + 8));
+        out.push_back(makeQuad(x0, y1 - 3, x1, y1));
     } else if (ch == 'S') {
-        out.push_back(makeQuad(x0, y0, x1, y0 + 2));
-        out.push_back(makeQuad(x0, y0, x0 + 2, y0 + 5));
-        out.push_back(makeQuad(x0, y0 + 4, x1, y0 + 6));
-        out.push_back(makeQuad(x1 - 2, y0 + 4, x1, y1));
-        out.push_back(makeQuad(x0, y1 - 2, x1, y1));
+        out.push_back(makeQuad(x0, y0, x1, y0 + 3));
+        out.push_back(makeQuad(x0, y0, x0 + 3, y0 + 8));
+        out.push_back(makeQuad(x0, y0 + 5, x1, y0 + 8));
+        out.push_back(makeQuad(x1 - 3, y0 + 5, x1, y1));
+        out.push_back(makeQuad(x0, y1 - 3, x1, y1));
     } else if (ch == 'W') {
-        // Bold compact W (8 px wide) made of 4 crisp filled bars with solid joins.
-        const int wx0 = cx - 4;
-        const int wx1 = cx + 4;
-        if (wx0 < kBoxX0 || wx1 > kBoxX1) return;
-        out.push_back(makeQuad(wx0, y0, wx0 + 2, y1));
-        out.push_back(makeQuad(wx1 - 2, y0, wx1, y1));
+        // Bold compact W (12 px wide) made of 4 crisp filled bars with solid joins.
+        const int wx0 = cx - 6;
+        const int wx1 = cx + 6;
+        if (wx0 < kCanvasX0 + 2 || wx1 > kCanvasX1 - 2) return;
+        out.push_back(makeQuad(wx0, y0, wx0 + 3, y1));
+        out.push_back(makeQuad(wx1 - 3, y0, wx1, y1));
         Poly l;
-        l.p.push_back(Pt(wx0 + 1, y1 - 2));
-        l.p.push_back(Pt(wx0 + 2, y1));
-        l.p.push_back(Pt(cx + 1, y0 + 5));
-        l.p.push_back(Pt(cx - 1, y0 + 3));
+        l.p.push_back(Pt(wx0 + 2, y1 - 3));
+        l.p.push_back(Pt(wx0 + 3, y1));
+        l.p.push_back(Pt(cx + 1, y0 + 7));
+        l.p.push_back(Pt(cx - 1, y0 + 4));
         out.push_back(l);
         Poly r;
-        r.p.push_back(Pt(cx - 1, y0 + 5));
-        r.p.push_back(Pt(cx + 1, y0 + 3));
-        r.p.push_back(Pt(wx1 - 1, y1 - 2));
-        r.p.push_back(Pt(wx1 - 2, y1));
+        r.p.push_back(Pt(cx - 1, y0 + 7));
+        r.p.push_back(Pt(cx + 1, y0 + 4));
+        r.p.push_back(Pt(wx1 - 2, y1 - 3));
+        r.p.push_back(Pt(wx1 - 3, y1));
         out.push_back(r);
     }
 }
@@ -327,10 +338,10 @@ inline int readGearFile(const char* path) {
 
 inline Poly makeQuad4(Pt a, Pt b, Pt c, Pt d) {
     Poly q;
-    a.x = clampInt(a.x, kBoxX0, kBoxX1); a.y = clampInt(a.y, kBoxY0, kBoxY1);
-    b.x = clampInt(b.x, kBoxX0, kBoxX1); b.y = clampInt(b.y, kBoxY0, kBoxY1);
-    c.x = clampInt(c.x, kBoxX0, kBoxX1); c.y = clampInt(c.y, kBoxY0, kBoxY1);
-    d.x = clampInt(d.x, kBoxX0, kBoxX1); d.y = clampInt(d.y, kBoxY0, kBoxY1);
+    a.x = clampInt(a.x, kCanvasX0, kCanvasX1); a.y = clampInt(a.y, kCanvasY0, kCanvasY1);
+    b.x = clampInt(b.x, kCanvasX0, kCanvasX1); b.y = clampInt(b.y, kCanvasY0, kCanvasY1);
+    c.x = clampInt(c.x, kCanvasX0, kCanvasX1); c.y = clampInt(c.y, kCanvasY0, kCanvasY1);
+    d.x = clampInt(d.x, kCanvasX0, kCanvasX1); d.y = clampInt(d.y, kCanvasY0, kCanvasY1);
     q.p.push_back(a);
     q.p.push_back(b);
     q.p.push_back(c);
@@ -338,27 +349,27 @@ inline Poly makeQuad4(Pt a, Pt b, Pt c, Pt d) {
     return q;
 }
 
-// Shared slim scrolling compass tape in the bottom band (x 48..124, y 80..107).
+// Wide scrolling compass tape in the bottom band (x 10..162, y 78..107).
 inline void appendTapePolys(std::vector<Poly>& out, bool hasHeading, double headingDeg) {
     const double cx = 86.0;
-    out.push_back(makeQuad(48, 97, 124, 99));   // slim baseline bar (2 px thick)
-    out.push_back(makeQuad(48, 94, 50, 101));   // left end cap
-    out.push_back(makeQuad(122, 94, 124, 101)); // right end cap
-    out.push_back(makeTri(Pt(86, 100), Pt(82, 107), Pt(90, 107))); // fixed bottom center pointer
+    out.push_back(makeQuad(kCanvasX0, 97, kCanvasX1, 99));           // wide baseline bar (2 px thick)
+    out.push_back(makeQuad(kCanvasX0, 93, kCanvasX0 + 3, 102));      // left end cap
+    out.push_back(makeQuad(kCanvasX1 - 3, 93, kCanvasX1, 102));      // right end cap
+    out.push_back(makeTri(Pt(86, 100), Pt(81, 107), Pt(91, 107)));   // fixed bottom center pointer
 
     if (!hasHeading) return;
     static const char kCards[4] = { 'N', 'E', 'S', 'W' };
     const double hdg = normDeg(headingDeg);
     const double halfSpanDeg = 60.0;
-    const double tapeHalfW = 34.0;              // inner span x 52..120 (clears end caps)
+    const double tapeHalfW = 70.0;              // inner span x 16..156 (clears end caps)
     const double pxPerDeg = tapeHalfW / halfSpanDeg;
     for (int deg = 0; deg < 360; deg += 15) {
         const double diff = signedAngleDiffDeg((double)deg, hdg);
         if (fabs(diff) > halfSpanDeg - 2.0) continue;
         const int tx = roundInt(cx + diff * pxPerDeg);
         if (deg % 90 == 0) {
-            out.push_back(makeQuad(tx - 1, 91, tx + 1, 97));
-            appendCardinalLetter(out, kCards[(deg / 90) % 4], tx, 80);
+            out.push_back(makeQuad(tx - 1, 92, tx + 2, 97));
+            appendCardinalLetter(out, kCards[(deg / 90) % 4], tx, 78);
         } else if (deg % 45 == 0) {
             out.push_back(makeQuad(tx - 1, 93, tx + 1, 97));
         } else {
@@ -446,7 +457,7 @@ inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
     }
 }
 
-// Idle HUD layout: bold gear indicator (upper y 38..72) + slim scrolling compass tape (lower y 80..107).
+// Idle HUD layout: bold gear indicator (upper y 38..72) + wide scrolling compass tape (lower y 78..107).
 inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg) {
     std::vector<Poly> out;
     if (gear == "--" || gear.empty()) {
@@ -458,57 +469,6 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
         appendGearChar(out, gear[0], 62, 21);
         appendGearChar(out, gear[1], 89, 20);
     }
-    appendTapePolys(out, hasHeading, headingDeg);
-    return out;
-}
-
-// Alternative hybrid compass icon (seamless 20-seg ring + rotating arrow + scrolling tape).
-inline std::vector<Poly> compassPolys(bool hasHeading, double headingDeg) {
-    std::vector<Poly> out;
-    const double cx = 86.0;
-    const double cy = 56.0;
-    const double rIn = 14.0;
-    const double rOut = 17.5;
-    const int segs = 20;
-    const double kPi = 3.14159265358979323846;
-
-    // 1. Seamless annular compass ring (20 convex quads sharing exact modulo vertices)
-    int ox[20], oy[20], ix[20], iy[20];
-    for (int i = 0; i < segs; ++i) {
-        const double a = (double)i * (2.0 * kPi / (double)segs);
-        const double ca = cos(a), sa = sin(a);
-        ox[i] = clampInt(roundInt(cx + rOut * ca), kBoxX0, kBoxX1);
-        oy[i] = clampInt(roundInt(cy + rOut * sa), kBoxY0, kBoxY1);
-        ix[i] = clampInt(roundInt(cx + rIn * ca), kBoxX0, kBoxX1);
-        iy[i] = clampInt(roundInt(cy + rIn * sa), kBoxY0, kBoxY1);
-    }
-    for (int i = 0; i < segs; ++i) {
-        const int next = (i + 1) % segs;
-        Poly q;
-        q.p.push_back(Pt(ox[i], oy[i]));
-        q.p.push_back(Pt(ox[next], oy[next]));
-        q.p.push_back(Pt(ix[next], iy[next]));
-        q.p.push_back(Pt(ix[i], iy[i]));
-        out.push_back(q);
-    }
-
-    // 2. Slim North triangle crest atop the ring
-    out.push_back(makeTri(Pt(86, 37), Pt(82, 41), Pt(90, 41)));
-
-    // 3. Sleek rotating directional arrow inside the ring (2 convex triangles)
-    if (hasHeading) {
-        const double rad = normDeg(headingDeg) * (kPi / 180.0);
-        const double fx = sin(rad), fy = -cos(rad);   // forward (0 deg = North / up)
-        const double rx = cos(rad), ry = sin(rad);    // right perpendicular
-        const Pt tip(roundInt(cx + fx * 11.5), roundInt(cy + fy * 11.5));
-        const Pt left(roundInt(cx - fx * 7.5 - rx * 6.8), roundInt(cy - fy * 7.5 - ry * 6.8));
-        const Pt right(roundInt(cx - fx * 7.5 + rx * 6.8), roundInt(cy - fy * 7.5 + ry * 6.8));
-        const Pt notch(roundInt(cx - fx * 3.8), roundInt(cy - fy * 3.8));
-        out.push_back(makeTri(tip, left, notch));
-        out.push_back(makeTri(tip, notch, right));
-    }
-
-    // 4. Lower slim scrolling compass tape
     appendTapePolys(out, hasHeading, headingDeg);
     return out;
 }
