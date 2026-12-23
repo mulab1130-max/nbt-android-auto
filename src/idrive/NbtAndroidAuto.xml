@@ -276,6 +276,51 @@
       <raBoolModel id="984"/>
       <raBoolModel id="985"/>
       <raBoolModel id="986"/>
+      <textIdModel id="1200" textId="200" preinst="false"/>
+      <textIdModel id="1201" textId="201" preinst="false"/>
+      <textIdModel id="1202" textId="202" preinst="false"/>
+      <textIdModel id="1203" textId="203" preinst="false"/>
+      <textIdModel id="1204" textId="204" preinst="false"/>
+      <textIdModel id="1205" textId="205" preinst="false"/>
+      <textIdModel id="1206" textId="206" preinst="false"/>
+      <textIdModel id="1207" textId="207" preinst="false"/>
+      <textIdModel id="1208" textId="208" preinst="false"/>
+      <textIdModel id="1209" textId="209" preinst="false"/>
+      <textIdModel id="1210" textId="210" preinst="false"/>
+      <textIdModel id="1211" textId="211" preinst="false"/>
+      <textIdModel id="1212" textId="212" preinst="false"/>
+      <textIdModel id="1213" textId="213" preinst="false"/>
+      <textIdModel id="1214" textId="214" preinst="false"/>
+      <textIdModel id="1215" textId="215" preinst="false"/>
+      <textIdModel id="1216" textId="216" preinst="false"/>
+      <textIdModel id="1217" textId="217" preinst="false"/>
+      <textIdModel id="1218" textId="218" preinst="false"/>
+      <textIdModel id="1219" textId="219" preinst="false"/>
+      <textIdModel id="1220" textId="220" preinst="false"/>
+      <textIdModel id="1221" textId="221" preinst="false"/>
+      <textIdModel id="1222" textId="222" preinst="false"/>
+      <textIdModel id="1223" textId="223" preinst="false"/>
+      <textIdModel id="1224" textId="224" preinst="false"/>
+      <textIdModel id="1225" textId="225" preinst="false"/>
+      <textIdModel id="1226" textId="226" preinst="false"/>
+      <textIdModel id="1227" textId="227" preinst="false"/>
+      <textIdModel id="1228" textId="228" preinst="false"/>
+      <textIdModel id="1229" textId="229" preinst="false"/>
+      <textIdModel id="1230" textId="230" preinst="false"/>
+      <textIdModel id="1231" textId="231" preinst="false"/>
+      <textIdModel id="1232" textId="232" preinst="false"/>
+      <textIdModel id="1233" textId="233" preinst="false"/>
+      <textIdModel id="1234" textId="234" preinst="false"/>
+      <textIdModel id="1235" textId="235" preinst="false"/>
+      <textIdModel id="1236" textId="236" preinst="false"/>
+      <textIdModel id="1237" textId="237" preinst="false"/>
+      <textIdModel id="1238" textId="238" preinst="false"/>
+      <textIdModel id="1239" textId="239" preinst="false"/>
+      <textIdModel id="1240" textId="240" preinst="false"/>
+      <textIdModel id="1241" textId="241" preinst="false"/>
+      <textIdModel id="1242" textId="242" preinst="false"/>
+      <textIdModel id="1243" textId="243" preinst="false"/>
+      <textIdModel id="1244" textId="244" preinst="false"/>
     </models>
     <events>
       <actionEvent id="785" action="727"/>
@@ -311,15 +356,15 @@
       <hmiState id="40" parentId="13" textModel="751" text="Settings">
         <components>
           <!-- the texts: the user's (2026-12-06); a row shows about 52 characters (emulator), longer ones were shortened -->
-          <checkbox id="827" action="702" model="790" text="Connect automatically when a device is plugged in"/>
+          <checkbox id="827" action="702" model="790" textModel="1200" text="Connect automatically when a device is plugged in"/>
           <!-- its text by the phone (model 757: "Listen to CarPlay" / "Listen to Android Auto"; user 2026-12-06: the only
                setting whose text follows the phone, as it changes while the driver uses the system) -->
           <checkbox id="828" action="703" model="791" textModel="757" text="Listen to CarPlay / Android Auto"/>
           <!-- user 2026-12-08: resume playback when returning to CarPlay / Android Auto if it was playing when left -->
-          <checkbox id="1110" action="1108" model="1109" text="Resume playback when coming back"/>
+          <checkbox id="1110" action="1108" model="1109" textModel="1201" text="Resume playback when coming back"/>
           <!-- also without a session (2026-12-06): with no menu entry, this is the way in -->
-          <checkbox id="822" action="712" model="793" text="Hold BACK button to open CarPlay / Android Auto"/>
-          <checkbox id="823" action="713" model="794" text="Display Trip / Vehicle overlay"/>
+          <checkbox id="822" action="712" model="793" textModel="1202" text="Hold BACK button to open CarPlay / Android Auto"/>
+          <checkbox id="823" action="713" model="794" textModel="1203" text="Display Trip / Vehicle overlay"/>
           <button id="825" action="715" model="752" text="Advanced"/>
           <!-- page 52 (user 2026-12-06) -->
           <button id="1025" action="1026" model="1027" text="About"/>
@@ -349,39 +394,39 @@
           <!-- user 2026-12-07: Logging, the last row before the checkboxes -->
           <!-- Logging (user 2026-12-07): opens page 56, persistent logging -->
           <button id="1088" action="1089" model="1090" text="Logging"/>
-          <checkbox id="1142" action="1140" model="1141" text="HUD 3D perspective arrows"/>
-          <checkbox id="1145" action="1143" model="1144" text="HUD arrow color inversion (150m / 350m)"/>
-          <checkbox id="1148" action="1146" model="1147" text="HUD idle screen (clock, gear, compass)"/>
-          <checkbox id="1151" action="1149" model="1150" text="HUD remaining distance and ETA glance"/>
-          <checkbox id="1154" action="1152" model="1153" text="Show AA vehicle / DPF overlay"/>
-          <checkbox id="1157" action="1155" model="1156" text="HUD color palette test (0..19)"/>
-          <checkbox id="1160" action="1158" model="1159" text="HUD cold-engine warning"/>
-          <checkbox id="902" action="903" model="904" text="Resume playback when connected"/>
-          <checkbox id="905" action="906" model="907" text="Hold voice button for Siri / Android assistant"/>
-          <checkbox id="1163" action="1161" model="1162" text="Short press voice button for Assistant (SVS off)"/>
-          <checkbox id="834" action="724" model="799" text="Show volume changes in CarPlay / Android Auto"/>
-          <checkbox id="1117" action="1115" model="1116" text="Always mute audio when announcing navigation"/>
-          <checkbox id="824" action="714" model="795" text="Use large Trip / Vehicle overlay"/>
-          <checkbox id="821" action="711" model="792" text="Use entire display width for CarPlay / Android Auto *"/>
-          <checkbox id="831" action="721" model="796" text="Decode picture from device in software *"/>
-          <checkbox id="832" action="722" model="797" text="Limit display rate to 30 FPS *"/>
-          <checkbox id="833" action="723" model="798" text="Show frame rate overlay"/>
+          <checkbox id="1142" action="1140" model="1141" textModel="1204" text="HUD 3D perspective arrows"/>
+          <checkbox id="1145" action="1143" model="1144" textModel="1205" text="HUD arrow color inversion (150m / 350m)"/>
+          <checkbox id="1148" action="1146" model="1147" textModel="1206" text="HUD idle screen (clock, gear, compass)"/>
+          <checkbox id="1151" action="1149" model="1150" textModel="1207" text="HUD remaining distance and ETA glance"/>
+          <checkbox id="1154" action="1152" model="1153" textModel="1208" text="Show AA vehicle / DPF overlay"/>
+          <checkbox id="1157" action="1155" model="1156" textModel="1209" text="HUD color palette test (0..19)"/>
+          <checkbox id="1160" action="1158" model="1159" textModel="1210" text="HUD cold-engine warning"/>
+          <checkbox id="902" action="903" model="904" textModel="1211" text="Resume playback when connected"/>
+          <checkbox id="905" action="906" model="907" textModel="1212" text="Hold voice button for Siri / Android assistant"/>
+          <checkbox id="1163" action="1161" model="1162" textModel="1213" text="Short press voice button for Assistant (SVS off)"/>
+          <checkbox id="834" action="724" model="799" textModel="1214" text="Show volume changes in CarPlay / Android Auto"/>
+          <checkbox id="1117" action="1115" model="1116" textModel="1215" text="Always mute audio when announcing navigation"/>
+          <checkbox id="824" action="714" model="795" textModel="1216" text="Use large Trip / Vehicle overlay"/>
+          <checkbox id="821" action="711" model="792" textModel="1217" text="Use entire display width for CarPlay / Android Auto *"/>
+          <checkbox id="831" action="721" model="796" textModel="1218" text="Decode picture from device in software *"/>
+          <checkbox id="832" action="722" model="797" textModel="1219" text="Limit display rate to 30 FPS *"/>
+          <checkbox id="833" action="723" model="798" textModel="1220" text="Show frame rate overlay"/>
           <!-- CarPlay's rounded corners (Android Auto has no such request: its text names both all the same, user
                2026-12-06); unticked square ones, from the next connection on -->
-          <checkbox id="838" action="736" model="788" text="Prefer rounded corners in CarPlay / Android Auto"/>
+          <checkbox id="838" action="736" model="788" textModel="1221" text="Prefer rounded corners in CarPlay / Android Auto"/>
           <!-- for iPhones that leave USB right after CarPlay's authentication (#157, #162): from the next connection on -->
-          <checkbox id="1132" action="1130" model="1131" text="Charge iPhone with 500 mA instead of 1 A"/>
+          <checkbox id="1132" action="1130" model="1131" textModel="1222" text="Charge iPhone with 500 mA instead of 1 A"/>
           <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
-          <checkbox id="839" action="737" model="780" text="Always keep telephone connected via Bluetooth *"/>
+          <checkbox id="839" action="737" model="780" textModel="1223" text="Always keep telephone connected via Bluetooth *"/>
           <!-- Maintain Bluetooth unticked only (greyed out while it is ticked, plugin): the steering wheel's PHONE key
                shows the iPhone's favourites first in the cluster -->
-          <checkbox id="845" action="739" model="782" text="Steering wheel button shows Favourites first"/>
+          <checkbox id="845" action="739" model="782" textModel="1224" text="Steering wheel button shows Favourites first"/>
           <!-- the car's icon in CarPlay / Android Auto: favourite button 8 instead of MENU -->
-          <checkbox id="847" action="741" model="784" text="BMW app in CarPlay / Android Auto opens button 8"/>
+          <checkbox id="847" action="741" model="784" textModel="1225" text="BMW app in CarPlay / Android Auto opens button 8"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
-          <checkbox id="836" action="733" model="786" text="Restore audio source when disconnected"/>
+          <checkbox id="836" action="733" model="786" textModel="1226" text="Restore audio source when disconnected"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
-          <checkbox id="835" action="725" model="789" text="Hide CarPlay / Android Auto picture (debug)"/>
+          <checkbox id="835" action="725" model="789" textModel="1227" text="Hide CarPlay / Android Auto picture (debug)"/>
           <!-- a gauge (user 2026-12-08): Android Auto's DPI, 100 .. 200 in 10 DPI steps, 150 (the default) at the centre;
                its text by the value (plugin); right above Reset and Reboot (user 2026-12-08) -->
           <gauge action="1105" id="1104" model="1107" textModel="1106"/>
@@ -395,27 +440,27 @@
         <components>
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1001" model="1002" text="Open when connected"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <radiobutton id="914" action="917" model="920" text="Never"/>
-          <radiobutton id="915" action="918" model="921" text="At startup"/>
-          <radiobutton id="916" action="919" model="922" text="Always"/>
+          <radiobutton id="914" action="917" model="920" textModel="1228" text="Never"/>
+          <radiobutton id="915" action="918" model="921" textModel="1229" text="At startup"/>
+          <radiobutton id="916" action="919" model="922" textModel="1230" text="Always"/>
         </components>
       </hmiState>
       <hmiState id="48" parentId="42" textModel="964" text="Driver side">
         <components>
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1005" model="1006" text="Driver side"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <radiobutton id="965" action="968" model="971" text="Automatic"/>
-          <radiobutton id="966" action="969" model="972" text="Left"/>
-          <radiobutton id="967" action="970" model="973" text="Right"/>
+          <radiobutton id="965" action="968" model="971" textModel="1231" text="Automatic"/>
+          <radiobutton id="966" action="969" model="972" textModel="1232" text="Left"/>
+          <radiobutton id="967" action="970" model="973" textModel="1233" text="Right"/>
         </components>
       </hmiState>
       <hmiState id="49" parentId="42" textModel="977" text="Color scheme">
         <components>
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1007" model="1008" text="Color scheme"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <radiobutton id="978" action="981" model="984" text="Automatic"/>
-          <radiobutton id="979" action="982" model="985" text="Day"/>
-          <radiobutton id="980" action="983" model="986" text="Night"/>
+          <radiobutton id="978" action="981" model="984" textModel="1234" text="Automatic"/>
+          <radiobutton id="979" action="982" model="985" textModel="1235" text="Day"/>
+          <radiobutton id="980" action="983" model="986" textModel="1236" text="Night"/>
         </components>
       </hmiState>
       <!-- the trip box's side (2026-12-06): radiobuttons as the other selection pages -->
@@ -423,8 +468,8 @@
         <components>
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1014" model="1015" text="Trip / Vehicle overlay position"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <radiobutton id="1016" action="1018" model="1020" text="Right"/>
-          <radiobutton id="1017" action="1019" model="1021" text="Left"/>
+          <radiobutton id="1016" action="1018" model="1020" textModel="1237" text="Right"/>
+          <radiobutton id="1017" action="1019" model="1021" textModel="1238" text="Left"/>
         </components>
       </hmiState>
       <!-- the audio source (2026-12-13): radiobuttons as the other selection pages -->
@@ -432,8 +477,8 @@
         <components>
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1123" model="1122" text="Play CarPlay / Android Auto sound as source"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <radiobutton id="1124" action="1126" model="1128" text="F3 (Online Entertainment)"/>
-          <radiobutton id="1125" action="1127" model="1129" text="F6 (as in 2026.12.04)"/>
+          <radiobutton id="1124" action="1126" model="1128" textModel="1239" text="F3 (Online Entertainment)"/>
+          <radiobutton id="1125" action="1127" model="1129" textModel="1240" text="F6 (as in 2026.12.04)"/>
         </components>
       </hmiState>
       <!-- the forwarded buttons (2026-12-06; renamed and described 2026-12-08): checkboxes, each its own -->
@@ -442,9 +487,9 @@
           <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
           <label id="1009" model="1010" text="When connected, forward these buttons"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1023" model="1024" text="to CarPlay / Android Auto:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <checkbox id="995" action="996" model="997" text="MEDIA opens current music app"/>
-          <checkbox id="840" action="738" model="781" text="TEL opens Phone app when no telephone in iDrive"/>
-          <checkbox id="846" action="740" model="783" text="NAV opens current navigation app"/>
+          <checkbox id="995" action="996" model="997" textModel="1241" text="MEDIA opens current music app"/>
+          <checkbox id="840" action="738" model="781" textModel="1242" text="TEL opens Phone app when no telephone in iDrive"/>
+          <checkbox id="846" action="740" model="783" textModel="1243" text="NAV opens current navigation app"/>
         </components>
       </hmiState>
       <hmiState id="44" parentId="42" textModel="753" text="Reset">
@@ -483,7 +528,7 @@
            while logging is off and was off at this start), then the note on the * -->
       <hmiState id="56" parentId="42" textModel="1090" text="Logging">
         <components>
-          <checkbox id="1091" action="1092" model="1093" text="Enable persistent logging *"/>
+          <checkbox id="1091" action="1092" model="1093" textModel="1244" text="Enable persistent logging *"/>
           <label id="1094" model="1098" text="Logging since the last start"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1095" model="1099" text="Sessions logged: 0"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1096" model="1100" text="Space used: 0.0 MB of 20 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>

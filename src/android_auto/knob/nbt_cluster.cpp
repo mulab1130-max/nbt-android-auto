@@ -530,22 +530,24 @@ bool readTjaActive() {
     return p && atoi(p + 4) > 0;
 }
 
-// F11 6WA+HUD cold-engine telemetry: MOST2 /fs/ram3/f11-most-live line 3 (drive, <= 10 s TTL).
+// F11 6WA+HUD cold-engine telemetry: MOST2 /fs/ram3/f11-most-live drivetrain row ("drive_mask":, <= 10 s TTL).
 f11hud::ColdSample readColdLive(long long nowMs) {
     f11hud::ColdSample out;
     FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
     if (!mf) return out;
     char line[600];
     bool haveLine = false;
-    for (int i = 0; i < 3; ++i) {
-        if (!fgets(line, sizeof(line), mf)) { haveLine = false; break; }
-        haveLine = true;
+    while (fgets(line, sizeof(line), mf)) {
+        if (strstr(line, "\"drive_mask\":")) {
+            haveLine = true;
+            break;
+        }
     }
     fclose(mf);
     if (!haveLine) return out;
     long long stamp = 0;
     if (sscanf(line, "%lld", &stamp) != 1 || stamp <= 0) return out;
-    if (stamp > nowMs || nowMs - stamp > 10000LL) return out;
+    if (stamp - nowMs > 2000LL || nowMs - stamp > 10000LL) return out;
     const char* sp = strchr(line, ' ');
     if (!sp) return out;
     f11hud::parseDriveLiveJson(sp + 1, out);
@@ -1194,6 +1196,7 @@ int main(int argc, char** argv) {
     bool drawnTja = false;
     bool drawnColdIcon = false;
     bool drawnColdAlert = false;
+    int lastColdLevel = -1;
     f11hud::ColdTracker coldTracker;
     double savedHdg = 0.0;
     bool haveSavedHdg = f11hud::readLastHeadingFile(kLastHeadingFile, savedHdg);
@@ -1265,6 +1268,15 @@ int main(int argc, char** argv) {
         const bool tja = !bmw && inDriveGear && readTjaActive();
         const f11hud::ColdSample coldSample = (!bmw && !hudColdOff) ? readColdLive(t) : f11hud::ColdSample();
         const f11hud::ColdLevel coldLevel = coldTracker.update(coldSample, t, !bmw && !hudColdOff);
+        if ((int)coldLevel != lastColdLevel) {
+            lastColdLevel = (int)coldLevel;
+            printf("[cluster] cold level=%d valid=%d cool=%d(%d) oil=%.1f(%d) rpm=%.0f boost=%.2f\n",
+                   (int)coldLevel, (int)coldSample.valid,
+                   coldSample.coolantC, (int)coldSample.hasCoolant,
+                   coldSample.oilC, (int)coldSample.hasOil,
+                   coldSample.rpm, coldSample.boostBar);
+        }
+        const bool wantColdWarm = (coldLevel == f11hud::kColdWarming);
         const bool wantColdIcon = (!tja && (coldLevel == f11hud::kColdWarming || coldLevel == f11hud::kColdOverload));
         const bool wantColdAlert = (coldLevel == f11hud::kColdOverload);
         const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
@@ -1303,7 +1315,7 @@ int main(int argc, char** argv) {
         const double idleHdgDeg = haveGpsHdg ? gpsHdg : savedHdg;
         const bool nearTurn = wantNav && n.dist >= 0 && n.dist <= 80;
         const bool hasEtaInfo = wantNav && !hudEtaOff && n.destM >= 0 && n.destM < 20000000 && n.etaS >= 0 && g_carMin >= 0;
-        if (!wantNav || nearTurn || cam.active || !hasEtaInfo || n.road != etaCycleRoad) {
+        if (!wantNav || nearTurn || cam.active || (!hasEtaInfo && !wantColdWarm) || n.road != etaCycleRoad) {
             etaCycleRoad = wantNav ? n.road : std::string();
             etaCycleStart = t;
         }
@@ -1516,15 +1528,19 @@ int main(int argc, char** argv) {
                     }
                 } else if (!nearTurn && coldLevel == f11hud::kColdOverload) {
                     roadText = f11hud::coldAlertText();
+                } else if (!nearTurn && coldLevel == f11hud::kColdWarmReady) {
+                    roadText = f11hud::coldWarmReadyText();
                 } else {
-                    // Mostly road name (14 s), brief remaining distance (3 s), ETA (3 s), and date/time (3 s); road-only within 80 m of a turn.
-                    const f11hud::NavTopMode topMode = f11hud::navTopMode(t - etaCycleStart, !n.road.empty(), hasEtaInfo, n.dist);
+                    // Mostly road name, brief remaining distance, ETA, date/time (and cold temp when warming up); road-only within 80 m of a turn.
+                    const f11hud::NavTopMode topMode = f11hud::navTopMode(t - etaCycleStart, !n.road.empty(), hasEtaInfo, n.dist, wantColdWarm);
                     if (topMode == f11hud::kTopRemainDist) {
                         roadText = f11hud::formatRemainingDist(n.destM);
                     } else if (topMode == f11hud::kTopEta) {
                         roadText = f11hud::formatEta(n.etaS, g_carMin, t, g_carMinAt);
                     } else if (topMode == f11hud::kTopDateTime) {
                         roadText = f11hud::formatIdleTopLine(f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt), tja);
+                    } else if (topMode == f11hud::kTopColdTemp) {
+                        roadText = f11hud::formatColdTempLine(coldSample);
                     } else {
                         roadVisible = true;
                         roadText = tja ? ("[TJA] " + n.road) : n.road;

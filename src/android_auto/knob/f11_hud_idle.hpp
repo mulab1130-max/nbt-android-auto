@@ -44,7 +44,8 @@ enum NavTopMode {
     kTopRoad = 0,
     kTopRemainDist = 1,
     kTopEta = 2,
-    kTopDateTime = 3
+    kTopDateTime = 3,
+    kTopColdTemp = 4
 };
 
 // Verified F11 6WA+HUD gear box (same bounds as carrow::style6wa()) and widened compass tape canvas.
@@ -231,25 +232,46 @@ inline std::string formatEta(long long etaS, int carMin, long long nowMs, long l
 }
 
 // Top-line selector during active guidance:
-//   - Near a turn (0..80 m) or no ETA info -> road name only.
-//   - With road name + ETA info -> 23 s cycle: 14 s road, 3 s remaining distance, 3 s ETA, 3 s date/time.
-//   - Without road name + ETA info -> 9 s cycle: 3 s remaining distance, 3 s ETA, 3 s date/time.
-inline NavTopMode navTopMode(long long elapsedMs, bool hasRoad, bool hasEtaInfo, long long turnDistM) {
-    if (!hasEtaInfo) return kTopRoad;
+//   - Near a turn (0..80 m) -> road name only.
+//   - No ETA info: road name only unless warming up (10 s road / 5 s cold temp, or cold temp only if no road).
+//   - With ETA info, normal: road+ETA -> 23 s (14 s road, 3 s dist, 3 s ETA, 3 s date/time); no-road -> 9 s (3/3/3).
+//   - With ETA info, warming up: road+ETA -> 25 s (12 s road, 3 s dist, 3 s ETA, 3 s date/time, 4 s cold temp);
+//                                no-road -> 13 s (3 s dist, 3 s ETA, 3 s date/time, 4 s cold temp).
+inline NavTopMode navTopMode(long long elapsedMs, bool hasRoad, bool hasEtaInfo, long long turnDistM, bool isColdWarming = false) {
     if (turnDistM >= 0 && turnDistM <= 80) return kTopRoad;
     if (elapsedMs < 0) elapsedMs = 0;
     const long long sec = elapsedMs / 1000LL;
-    if (!hasRoad) {
-        const long long slot = (sec / 3) % 3;
-        if (slot == 0) return kTopRemainDist;
-        if (slot == 1) return kTopEta;
+    if (!hasEtaInfo) {
+        if (!isColdWarming) return kTopRoad;
+        if (!hasRoad) return kTopColdTemp;
+        return ((sec % 15) >= 10) ? kTopColdTemp : kTopRoad;
+    }
+    if (!isColdWarming) {
+        if (!hasRoad) {
+            const long long slot = (sec / 3) % 3;
+            if (slot == 0) return kTopRemainDist;
+            if (slot == 1) return kTopEta;
+            return kTopDateTime;
+        }
+        const long long phase = sec % 23;
+        if (phase < 14) return kTopRoad;
+        if (phase < 17) return kTopRemainDist;
+        if (phase < 20) return kTopEta;
         return kTopDateTime;
     }
-    const long long phase = sec % 23;
-    if (phase < 14) return kTopRoad;
-    if (phase < 17) return kTopRemainDist;
-    if (phase < 20) return kTopEta;
-    return kTopDateTime;
+    if (!hasRoad) {
+        const long long phase = sec % 13;
+        if (phase < 3) return kTopRemainDist;
+        if (phase < 6) return kTopEta;
+        if (phase < 9) return kTopDateTime;
+        return kTopColdTemp;
+    }
+    const long long phase = sec % 25;
+    if (phase < 12) return kTopRoad;
+    if (phase < 15) return kTopRemainDist;
+    if (phase < 18) return kTopEta;
+    if (phase < 21) return kTopDateTime;
+    return kTopColdTemp;
 }
 
 // Alternate 3 s speedcam camcorder icon / 3 s turn arrow during active guidance when > 80 m from a turn.

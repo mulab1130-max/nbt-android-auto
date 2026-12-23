@@ -145,6 +145,20 @@ int main() {
     checkInt("mode_no_road_3", f11hud::navTopMode(3000, false, true, 500), f11hud::kTopEta);
     checkInt("mode_no_road_6", f11hud::navTopMode(6000, false, true, 500), f11hud::kTopDateTime);
     checkInt("mode_no_road_9", f11hud::navTopMode(9000, false, true, 500), f11hud::kTopRemainDist);
+    // Cold-warming nav top-line schedule
+    checkInt("mode_cw_0", f11hud::navTopMode(0, true, true, 500, true), f11hud::kTopRoad);
+    checkInt("mode_cw_11", f11hud::navTopMode(11900, true, true, 500, true), f11hud::kTopRoad);
+    checkInt("mode_cw_12", f11hud::navTopMode(12000, true, true, 500, true), f11hud::kTopRemainDist);
+    checkInt("mode_cw_15", f11hud::navTopMode(15000, true, true, 500, true), f11hud::kTopEta);
+    checkInt("mode_cw_18", f11hud::navTopMode(18000, true, true, 500, true), f11hud::kTopDateTime);
+    checkInt("mode_cw_21", f11hud::navTopMode(21000, true, true, 500, true), f11hud::kTopColdTemp);
+    checkInt("mode_cw_24", f11hud::navTopMode(24900, true, true, 500, true), f11hud::kTopColdTemp);
+    checkInt("mode_cw_25", f11hud::navTopMode(25000, true, true, 500, true), f11hud::kTopRoad);
+    checkInt("mode_cw_noroad_9", f11hud::navTopMode(9000, false, true, 500, true), f11hud::kTopColdTemp);
+    checkInt("mode_cw_noroad_13", f11hud::navTopMode(13000, false, true, 500, true), f11hud::kTopRemainDist);
+    checkInt("mode_cw_noeta_0", f11hud::navTopMode(0, true, false, 500, true), f11hud::kTopRoad);
+    checkInt("mode_cw_noeta_10", f11hud::navTopMode(10000, true, false, 500, true), f11hud::kTopColdTemp);
+    checkInt("mode_cw_near_80", f11hud::navTopMode(22000, true, true, 80, true), f11hud::kTopRoad);
 
     // 6. Gear label/text/file parsing (must match f11_panel.h f11_gear())
     static const char* const kWantGears[16] = {
