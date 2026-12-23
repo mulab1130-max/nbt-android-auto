@@ -1910,7 +1910,7 @@ void onVoiceButton(const nbt::most::View& m) {
     g_voiceHeld = false;
     if (v == 3) return;                             // cancelled
     const char* invEnv = getenv("NBT_PTT_INVERT");
-    const bool pttInvert = invEnv && invEnv[0] == '1';
+    const bool pttInvert = (invEnv && invEnv[0] == '1') || (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/ptt-invert", F_OK) == 0);
     const bool isLong = (t - g_voiceDownMs >= 750);
     const bool isBmwVoice = pttInvert ? isLong : !isLong;
     if (!isBmwVoice) return;                        // routed to Google Assistant / Siri (CcsInput)

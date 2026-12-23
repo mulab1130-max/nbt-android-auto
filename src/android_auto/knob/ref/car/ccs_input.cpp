@@ -3,6 +3,7 @@
 #include "car/ccs_input.hpp"
 
 #include <stdio.h>
+#include <unistd.h>
 
 namespace nbt {
 namespace car {
@@ -68,8 +69,10 @@ void CcsInput::onPtt(const most::View& m) {
     if (r.kind == PttTracker::kIgnored) { printf("[PTT] voice button state %u (ignored)\n", v); return; }
     if (r.kind == PttTracker::kCancelled) { printf("[PTT] voice button cancelled\n"); return; }
     bool lng = r.kind == PttTracker::kReleasedLong;
-    bool toAssistant = pttInvert_ ? true : lng;
-    printf("[PTT] voice button released after %u ms (%s press%s)\n", (unsigned)r.heldMs, lng ? "long" : "short",
+    const bool inv = pttInvert_ || (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/ptt-invert", F_OK) == 0);
+    bool toAssistant = inv ? !lng : lng;
+    printf("[PTT] voice button released after %u ms (%s press, invert=%d%s)\n", (unsigned)r.heldMs, lng ? "long" : "short",
+           inv ? 1 : 0,
            toAssistant ? (pttAssistant_ ? ": Google Assistant" : "; NBT_PTT_ASSISTANT=1 would start the Assistant") : ": iDrive voice");
     if (toAssistant && pttAssistant_ && cb_) {
         CcsEvent ev;

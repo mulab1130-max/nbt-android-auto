@@ -271,7 +271,8 @@ enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFl
             kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
             kFlagNavPhone, kFlagBmwFav8, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
             kFlagResumeBackOff, kFlagPromptsMute, kFlagCp500,
-            kFlagHud3dOff, kFlagHudInvertOff, kFlagHudIdleOff, kFlagHudEtaOff, kFlagF11OverlayOff, kFlagHudPalTest, kFlagHudColdOff, kFlags };
+            kFlagHud3dOff, kFlagHudInvertOff, kFlagHudIdleOff, kFlagHudEtaOff, kFlagF11OverlayOff, kFlagHudPalTest, kFlagHudColdOff,
+            kFlagPttInvert, kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
@@ -279,7 +280,7 @@ const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel
                                      "voice-off","media-to-phone","session-logs","resume-back-off",
                                      "prompts-mute","carplay.500ma",
                                      "hud-3d-off","hud-invert-off","hud-idle-off","hud-eta-off","f11-overlay-off",
-                                     "hud-palette-test","hud-cold-off"};
+                                     "hud-palette-test","hud-cold-off","ptt-invert"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
 // 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
 // decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob;
@@ -318,7 +319,7 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {1140,1141,kFlagHud3dOff,false},{1143,1144,kFlagHudInvertOff,false},
                     {1146,1147,kFlagHudIdleOff,false},{1149,1150,kFlagHudEtaOff,false},
                     {1152,1153,kFlagF11OverlayOff,false},{1155,1156,kFlagHudPalTest,true},
-                    {1158,1159,kFlagHudColdOff,false}};
+                    {1158,1159,kFlagHudColdOff,false},{1161,1162,kFlagPttInvert,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 // The selection pages (user 2026-12-06): a row in Advanced, its text by the choice ("Driver side: Automatic"), opens a
 // page of radiobuttons (iDrive's one-of-many look: a checkmark, no box; the checkbox class underneath, so the plugin

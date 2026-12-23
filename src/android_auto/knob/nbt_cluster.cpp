@@ -140,9 +140,55 @@ HudPalette readHudPalette() {
     return p;
 }
 
-// Car day/night strictly from /fs/ram3/nbt-aa-headlights (never AA phone screen dark-mode color-scheme).
+pthread_mutex_t g_vehMx = PTHREAD_MUTEX_INITIALIZER;
+unsigned g_vehAddr = 0, g_vehInst = 0;
+bool g_vehAsk = false;
+int g_mostDayNight = -1;      // 0 = day, 1 = night, -1 = not yet received/valid
+int g_mostDayNightRaw = -1;
+int g_mostDimmerRaw = -1;     // diagnostic passive tap of 05/222 Dimmer
+
+void onMostInfo(uint32_t id, const uint8_t* p, uint32_t len, void*) {
+    if (id != 0xC0000001u || len < 4) return;
+    const uint32_t n = nbt::most::rdLe32(p);
+    unsigned addr = 0, inst = 0;
+    bool have = false;
+    for (uint32_t i = 0; i < n && 4 + i * 4 + 4 <= len; ++i) {
+        const unsigned a = nbt::most::rdLe16(p + 4 + i * 4);
+        const unsigned key = nbt::most::rdLe16(p + 6 + i * 4);
+        if ((key >> 8) != 0x05) continue;
+        const unsigned ins = key & 0xff;
+        if (!have || ins == 0x00) {
+            addr = a;
+            inst = ins;
+            have = true;
+            if (ins == 0x00) break;
+        }
+    }
+    if (!have) return;
+    pthread_mutex_lock(&g_vehMx);
+    if (addr != g_vehAddr || inst != g_vehInst) {
+        g_vehAddr = addr;
+        g_vehInst = inst;
+        g_vehAsk = true;
+    }
+    pthread_mutex_unlock(&g_vehMx);
+}
+
+int readMostDayNightRaw() {
+    pthread_mutex_lock(&g_vehMx);
+    const int raw = g_mostDayNightRaw;
+    pthread_mutex_unlock(&g_vehMx);
+    return raw;
+}
+
+// Car day/night: prefer MOST 05/C31 DayNight_ChangeOver (1 = day, 2 = night),
+// falling back to /fs/ram3/nbt-aa-headlights until a valid MOST value arrives.
 // Returns 1 = night, 0 = day, -1 = unknown.
 int readCarNight() {
+    pthread_mutex_lock(&g_vehMx);
+    const int dn = g_mostDayNight;
+    pthread_mutex_unlock(&g_vehMx);
+    if (dn >= 0) return dn;
     char b[96];
     FILE* hf = fopen(kHeadlightsFile, "r");
     if (!hf) return -1;
@@ -191,6 +237,29 @@ bool freewareNoticeActive(long long nowMs) {
 
 nbt::most::Client g_most;
 
+void vehicleDayNightIfNeeded() {
+    if (g_most.state() != nbt::most::kUp) return;
+    const unsigned me = g_most.deviceId();
+    if (!me) return;
+    pthread_mutex_lock(&g_vehMx);
+    const bool ask = g_vehAsk && g_vehAddr;
+    const unsigned addr = g_vehAddr, inst = g_vehInst;
+    if (ask) g_vehAsk = false;
+    pthread_mutex_unlock(&g_vehMx);
+    if (!ask) return;
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0;
+    m.dst = (uint16_t)addr; m.src = (uint16_t)me; m.fblock = 0x05; m.inst = (uint8_t)inst; m.hdrTag = 0xFFFFu;
+    m.fkt = 0x001; m.opType = 0x0;
+    const uint8_t reg[5] = { 0x01, (uint8_t)(me >> 8), (uint8_t)me, 0x0C, 0x31 };
+    m.data.assign(reg, reg + 5);
+    bool ok = g_most.send(m);
+    m.fkt = 0xC31; m.opType = 0x1;
+    m.data.clear();
+    ok = g_most.send(m) && ok;
+    printf("[cluster] Vehicle 05/%02X at %04X: DayNight_ChangeOver (0xC31) notify+Get: %s\n", inst, addr, ok ? "sent" : "FAILED");
+}
+
 // ---- own commands vs. the iDrive navigation's ----------------------------------------------------------------------
 struct Pending { uint16_t fkt; uint8_t inst0, inst1; long long t; bool used; };
 Pending g_pend[128];
@@ -220,6 +289,43 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
+    if (m.fblock == 0x05 && m.fkt == 0xC31) {
+        if (m.op == 0xC && m.len >= 1) {
+            const int v = (int)m.data[0];
+            bool changed = false;
+            pthread_mutex_lock(&g_vehMx);
+            if (v != g_mostDayNightRaw) {
+                g_mostDayNightRaw = v;
+                changed = true;
+            }
+            if (v == 1) g_mostDayNight = 0;
+            else if (v == 2) g_mostDayNight = 1;
+            pthread_mutex_unlock(&g_vehMx);
+            if (changed)
+                printf("[cluster] MOST 05/C31 DayNight_ChangeOver=%d (src=%04X inst=%02X)\n",
+                       v, (unsigned)m.src, (unsigned)m.inst);
+        } else if (m.op == 0xF || m.op == 0x9) {
+            static bool errLogged = false;
+            if (!errLogged) {
+                errLogged = true;
+                printf("[cluster] MOST 05/C31 error op=%X (src=%04X inst=%02X)\n",
+                       (unsigned)m.op, (unsigned)m.src, (unsigned)m.inst);
+            }
+        }
+    }
+    if (m.fblock == 0x05 && m.fkt == 0x222 && m.op == 0xC && m.len >= 1) {
+        const int v = (int)m.data[0];
+        bool changed = false;
+        pthread_mutex_lock(&g_vehMx);
+        if (v != g_mostDimmerRaw) {
+            g_mostDimmerRaw = v;
+            changed = true;
+        }
+        pthread_mutex_unlock(&g_vehMx);
+        if (changed)
+            printf("[cluster] MOST 05/222 Dimmer=%u (src=%04X inst=%02X)\n",
+                   (unsigned)v, (unsigned)m.src, (unsigned)m.inst);
+    }
     if (m.fblock == 0xE0 && m.src == kKombi && m.fkt == 0x515 && m.op == 0xC && m.len >= 5 && m.data[3] < 24 && m.data[4] < 60) {
         g_carMinAt = nowMs(); g_carMin = m.data[3] * 60 + m.data[4];   // the car's clock, for the arrival time
     }
@@ -1018,6 +1124,7 @@ int main(int argc, char** argv) {
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
+    g_most.setInfoTap(&onMostInfo, NULL);
     if (!g_most.setTap(&onMsg, NULL) || !g_most.start("NBTPROJ_CLUSTER")) return 3;
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
@@ -1133,6 +1240,7 @@ int main(int argc, char** argv) {
             palTest = (access(kHudPaletteTest, F_OK) == 0);
             pal = readHudPalette();
             carNight = readCarNight();
+            vehicleDayNightIfNeeded();
         }
         camEngine.pollUsbSync(t);
         camEngine.pollUbxDevice(t);
@@ -1291,8 +1399,8 @@ int main(int argc, char** argv) {
                         if (wantPalTest) printf("[cluster] 6WA palette test idx=%d (buf %02X)\n", palIdx, nextBuf);
                         else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
                         else if (wantCamOnly || showNavCamIcon) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, nav=%d, tja=%d, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, (int)wantNav, (int)tja, nextBuf);
-                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d night=%d col=%u north=%u (buf %02X)\n",
-                                                      idleGear.c_str(), ang, (int)tja, carNight, (unsigned)normalCol, (unsigned)idleNorthCol, nextBuf);
+                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d night=%d col=%u north=%u dn=%d (buf %02X)\n",
+                                                      idleGear.c_str(), ang, (int)tja, carNight, (unsigned)normalCol, (unsigned)idleNorthCol, readMostDayNightRaw(), nextBuf);
                         else printf("[cluster] 6WA arrow: type %d (%lld m, %s, night=%d inv=%d col=%u dim=%u, buf %02X)\n",
                                     big, n.dist, hud3dOff ? "2D" : "3D", carNight, (int)invertArrow, (unsigned)mainCol, (unsigned)dimCol, nextBuf);
                     }

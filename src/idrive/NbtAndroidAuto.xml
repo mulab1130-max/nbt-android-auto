@@ -146,6 +146,7 @@
       <raAction id="1152"/>
       <raAction id="1155"/>
       <raAction id="1158"/>
+      <raAction id="1161"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -240,6 +241,7 @@
       <raBoolModel id="1153"/>
       <raBoolModel id="1156"/>
       <raBoolModel id="1159"/>
+      <raBoolModel id="1162"/>
       <raBoolModel id="786"/>
       <raBoolModel id="1020"/>
       <raBoolModel id="1021"/>
@@ -356,6 +358,7 @@
           <checkbox id="1160" action="1158" model="1159" text="HUD cold-engine warning"/>
           <checkbox id="902" action="903" model="904" text="Resume playback when connected"/>
           <checkbox id="905" action="906" model="907" text="Hold voice button for Siri / Android assistant"/>
+          <checkbox id="1163" action="1161" model="1162" text="Short press voice button for Assistant (SVS off)"/>
           <checkbox id="834" action="724" model="799" text="Show volume changes in CarPlay / Android Auto"/>
           <checkbox id="1117" action="1115" model="1116" text="Always mute audio when announcing navigation"/>
           <checkbox id="824" action="714" model="795" text="Use large Trip / Vehicle overlay"/>

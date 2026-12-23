@@ -54,7 +54,7 @@ const int kBoxX1 = 124;
 const int kBoxY1 = 107;
 const int kCanvasX0 = 10;
 const int kCanvasX1 = 162;
-const int kCanvasY0 = 28;
+const int kCanvasY0 = 14;
 const int kCanvasY1 = 107;
 
 inline int clampInt(int v, int lo, int hi) {
@@ -455,55 +455,55 @@ inline void appendTapePolys(std::vector<Poly>& out, bool hasHeading, double head
     }
 }
 
-// Crisp motorsport-style geometric glyph strokes (all convex quads) in y 28..60 (32 px tall, 20 px gap above compass tape).
+// Crisp motorsport-style geometric glyph strokes (all convex quads) in y 16..60 (44 px tall, 20 px gap above compass tape).
 inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
-    const int y0 = 28;
-    const int h = 32;
-    const int t = 4;
+    const int y0 = 16;
+    const int h = 44;
+    const int t = 5;
     const int x1 = x0 + w;
     const int y1 = y0 + h;
     const int ym = y0 + h / 2;
-    const int yt = ym - 2; // centered 4 px middle bar: yt .. yt+4 (48..52)
+    const int yt = ym - 2; // centered 5 px middle bar: yt .. yt+5 (36..41)
     const int yb = yt + t;
 
     if (ch == 'D') {
         out.push_back(makeQuad(x0, y0, x0 + t, y1));
-        out.push_back(makeQuad(x0, y0, x1 - 3, y0 + t));
-        out.push_back(makeQuad(x0, y1 - t, x1 - 3, y1));
-        out.push_back(makeQuad(x1 - t, y0 + 3, x1, y1 - 3));
-        out.push_back(makeQuad4(Pt(x1 - 4, y0), Pt(x1, y0 + 3), Pt(x1 - t, y0 + 5), Pt(x1 - 5, y0 + t)));
-        out.push_back(makeQuad4(Pt(x1 - 4, y1), Pt(x1 - 5, y1 - t), Pt(x1 - t, y1 - 5), Pt(x1, y1 - 3)));
+        out.push_back(makeQuad(x0, y0, x1 - 4, y0 + t));
+        out.push_back(makeQuad(x0, y1 - t, x1 - 4, y1));
+        out.push_back(makeQuad(x1 - t, y0 + 4, x1, y1 - 4));
+        out.push_back(makeQuad4(Pt(x1 - 5, y0), Pt(x1, y0 + 4), Pt(x1 - t, y0 + 6), Pt(x1 - 6, y0 + t)));
+        out.push_back(makeQuad4(Pt(x1 - 5, y1), Pt(x1 - 6, y1 - t), Pt(x1 - t, y1 - 6), Pt(x1, y1 - 4)));
     } else if (ch == 'P') {
         out.push_back(makeQuad(x0, y0, x0 + t, y1));
-        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
-        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb - 1));
+        out.push_back(makeQuad(x0, y0, x1 - 3, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x1 - t, y0 + 3, x1, yb - 1));
     } else if (ch == 'R') {
         out.push_back(makeQuad(x0, y0, x0 + t, y1));
-        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
-        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb - 1));
-        out.push_back(makeQuad4(Pt(x0 + 7, yb - 1), Pt(x0 + 12, yb - 1), Pt(x1, y1), Pt(x1 - 5, y1)));
+        out.push_back(makeQuad(x0, y0, x1 - 3, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x1 - t, y0 + 3, x1, yb - 1));
+        out.push_back(makeQuad4(Pt(x0 + 8, yb - 1), Pt(x0 + 14, yb - 1), Pt(x1, y1), Pt(x1 - 6, y1)));
     } else if (ch == 'N') {
         out.push_back(makeQuad(x0, y0, x0 + t, y1));
         out.push_back(makeQuad(x1 - t, y0, x1, y1));
         out.push_back(makeQuad4(Pt(x0, y0), Pt(x0 + t + 1, y0), Pt(x1, y1), Pt(x1 - t - 1, y1)));
     } else if (ch == '1') {
         const int xm = x0 + w / 2;
-        out.push_back(makeQuad(xm - 2, y0, xm + 2, y1));
-        out.push_back(makeQuad4(Pt(xm - 6, y0 + 6), Pt(xm + 1, y0), Pt(xm + 1, y0 + 4), Pt(xm - 5, y0 + 9)));
-        out.push_back(makeQuad(xm - 6, y1 - t, xm + 6, y1));
+        out.push_back(makeQuad(xm - 2, y0, xm + 3, y1));
+        out.push_back(makeQuad4(Pt(xm - 7, y0 + 7), Pt(xm + 1, y0), Pt(xm + 1, y0 + 5), Pt(xm - 6, y0 + 11)));
+        out.push_back(makeQuad(xm - 7, y1 - t, xm + 8, y1));
     } else if (ch == '2') {
-        out.push_back(makeQuad(x0, y0, x1 - 2, y0 + t));
-        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yb));
-        out.push_back(makeQuad(x0 + 2, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x0, yt, x0 + t, y1 - 2));
+        out.push_back(makeQuad(x0, y0, x1 - 3, y0 + t));
+        out.push_back(makeQuad(x1 - t, y0 + 3, x1, yb));
+        out.push_back(makeQuad(x0 + 3, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x0, yt, x0 + t, y1 - 3));
         out.push_back(makeQuad(x0, y1 - t, x1, y1));
     } else if (ch == '3') {
-        out.push_back(makeQuad(x0 + 1, y0, x1 - 2, y0 + t));
-        out.push_back(makeQuad(x0 + 3, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x0 + 1, y1 - t, x1 - 2, y1));
-        out.push_back(makeQuad(x1 - t, y0 + 2, x1, y1 - 2));
+        out.push_back(makeQuad(x0 + 1, y0, x1 - 3, y0 + t));
+        out.push_back(makeQuad(x0 + 3, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x0 + 1, y1 - t, x1 - 3, y1));
+        out.push_back(makeQuad(x1 - t, y0 + 3, x1, y1 - 3));
     } else if (ch == '4') {
         out.push_back(makeQuad(x0, y0, x0 + t, yb + 1));
         out.push_back(makeQuad(x0, yt, x1, yb));
@@ -511,26 +511,26 @@ inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
     } else if (ch == '5') {
         out.push_back(makeQuad(x0, y0, x1, y0 + t));
         out.push_back(makeQuad(x0, y0, x0 + t, yb));
-        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x1 - t, yt + 2, x1, y1 - 2));
-        out.push_back(makeQuad(x0, y1 - t, x1 - 2, y1));
+        out.push_back(makeQuad(x0, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x1 - t, yt + 3, x1, y1 - 3));
+        out.push_back(makeQuad(x0, y1 - t, x1 - 3, y1));
     } else if (ch == '6') {
-        out.push_back(makeQuad(x0, y0 + 2, x0 + t, y1 - 2));
-        out.push_back(makeQuad(x0 + 2, y0, x1 - 1, y0 + t));
-        out.push_back(makeQuad(x0, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x1 - t, yt + 2, x1, y1 - 2));
-        out.push_back(makeQuad(x0 + 2, y1 - t, x1 - 2, y1));
+        out.push_back(makeQuad(x0, y0 + 3, x0 + t, y1 - 3));
+        out.push_back(makeQuad(x0 + 3, y0, x1 - 1, y0 + t));
+        out.push_back(makeQuad(x0, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x1 - t, yt + 3, x1, y1 - 3));
+        out.push_back(makeQuad(x0 + 3, y1 - t, x1 - 3, y1));
     } else if (ch == '7') {
         out.push_back(makeQuad(x0, y0, x1, y0 + t));
-        out.push_back(makeQuad4(Pt(x1 - t, y0 + t - 1), Pt(x1, y0 + t - 1), Pt(x0 + 8, y1), Pt(x0 + 3, y1)));
+        out.push_back(makeQuad4(Pt(x1 - t, y0 + t - 1), Pt(x1, y0 + t - 1), Pt(x0 + 9, y1), Pt(x0 + 3, y1)));
     } else if (ch == '8') {
-        out.push_back(makeQuad(x0 + 2, y0, x1 - 2, y0 + t));
-        out.push_back(makeQuad(x0 + 2, yt, x1 - 2, yb));
-        out.push_back(makeQuad(x0 + 2, y1 - t, x1 - 2, y1));
-        out.push_back(makeQuad(x0, y0 + 2, x0 + t, yt + 1));
-        out.push_back(makeQuad(x0, yb - 1, x0 + t, y1 - 2));
-        out.push_back(makeQuad(x1 - t, y0 + 2, x1, yt + 1));
-        out.push_back(makeQuad(x1 - t, yb - 1, x1, y1 - 2));
+        out.push_back(makeQuad(x0 + 3, y0, x1 - 3, y0 + t));
+        out.push_back(makeQuad(x0 + 3, yt, x1 - 3, yb));
+        out.push_back(makeQuad(x0 + 3, y1 - t, x1 - 3, y1));
+        out.push_back(makeQuad(x0, y0 + 3, x0 + t, yt + 1));
+        out.push_back(makeQuad(x0, yb - 1, x0 + t, y1 - 3));
+        out.push_back(makeQuad(x1 - t, y0 + 3, x1, yt + 1));
+        out.push_back(makeQuad(x1 - t, yb - 1, x1, y1 - 3));
     }
 }
 
@@ -711,28 +711,28 @@ inline bool idleColdTempPhase(long long nowMs) {
     return ((nowMs / 1000LL) % 15LL) >= 10LL;
 }
 
-// Idle HUD layout: bold gear indicator (upper y 28..60, 32 px) + 20 px gap + wide scrolling compass tape (lower y 80..107).
+// Idle HUD layout: bold gear indicator (upper y 16..60, 44 px) + 20 px gap + wide scrolling compass tape (lower y 80..107).
 // When tjaActive is true, adds perspective lane bars flanking the gear glyph and a compact steering-wheel icon on the left.
 // Otherwise when coldIcon is true, draws a compact thermometer icon in the left margin (orange role on overload).
 inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg,
                                        bool tjaActive = false, bool coldIcon = false, bool coldAlert = false) {
     std::vector<Poly> out;
     if (gear == "--" || gear.empty()) {
-        out.push_back(makeQuad(67, 42, 81, 46));
-        out.push_back(makeQuad(91, 42, 105, 46));
+        out.push_back(makeQuad(64, 36, 80, 41));
+        out.push_back(makeQuad(92, 36, 108, 41));
     } else if (gear.size() == 1) {
-        appendGearChar(out, gear[0], 76, 19);
+        appendGearChar(out, gear[0], 74, 24);
     } else {
-        appendGearChar(out, gear[0], 64, 18);
-        appendGearChar(out, gear[1], 89, 18);
+        appendGearChar(out, gear[0], 60, 22);
+        appendGearChar(out, gear[1], 90, 22);
     }
     if (tjaActive) {
-        // Perspective lane bars flanking the gear digits (clear of D4 x 64..107)
-        out.push_back(makeQuad4(Pt(48, 61), Pt(52, 61), Pt(58, 29), Pt(54, 29)));
-        out.push_back(makeQuad4(Pt(114, 29), Pt(118, 29), Pt(124, 61), Pt(120, 61)));
+        // Perspective lane bars flanking the gear digits (clear of D4 x 60..112)
+        out.push_back(makeQuad4(Pt(44, 61), Pt(48, 61), Pt(56, 17), Pt(52, 17)));
+        out.push_back(makeQuad4(Pt(116, 17), Pt(120, 17), Pt(128, 61), Pt(124, 61)));
 
-        // Compact steering-wheel icon on the left (centre 29,44; 8 segments for faster MOST draw)
-        const double wcx = 29.0, wcy = 44.0, rIn = 8.0, rOut = 11.5;
+        // Compact steering-wheel icon on the left (centre 27,38; 8 segments for faster MOST draw)
+        const double wcx = 27.0, wcy = 38.0, rIn = 8.0, rOut = 11.5;
         const int segs = 8;
         Pt outer[8], inner[8];
         for (int i = 0; i < segs; ++i) {
@@ -744,16 +744,16 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
             const int next = (i + 1) % segs;
             out.push_back(makeQuad4(outer[i], outer[next], inner[next], inner[i]));
         }
-        out.push_back(makeQuad(19, 42, 39, 46));  // horizontal spoke
-        out.push_back(makeQuad(27, 44, 31, 55));  // lower vertical spoke
-        out.push_back(makeQuad(25, 41, 33, 48));  // centre hub
+        out.push_back(makeQuad(17, 36, 37, 40));  // horizontal spoke
+        out.push_back(makeQuad(25, 38, 29, 49));  // lower vertical spoke
+        out.push_back(makeQuad(23, 35, 31, 42));  // centre hub
     } else if (coldIcon) {
         const IdleColorRole r = coldAlert ? kIdleNorth : kIdleNormal;
-        out.push_back(withRole(makeQuad(27, 31, 31, 49), r)); // tube
-        out.push_back(withRole(makeQuad(24, 49, 34, 55), r)); // bulb wide
-        out.push_back(withRole(makeQuad(26, 47, 32, 57), r)); // bulb vertical
-        out.push_back(withRole(makeQuad(32, 35, 36, 37), r)); // upper tick
-        out.push_back(withRole(makeQuad(32, 41, 36, 43), r)); // lower tick
+        out.push_back(withRole(makeQuad(27, 25, 31, 44), r)); // tube
+        out.push_back(withRole(makeQuad(24, 44, 34, 51), r)); // bulb wide
+        out.push_back(withRole(makeQuad(26, 42, 32, 53), r)); // bulb vertical
+        out.push_back(withRole(makeQuad(32, 29, 36, 31), r)); // upper tick
+        out.push_back(withRole(makeQuad(32, 36, 36, 38), r)); // lower tick
     }
     appendTapePolys(out, hasHeading, headingDeg);
     return out;
