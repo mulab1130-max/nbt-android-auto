@@ -99,7 +99,6 @@ const char* const kHud3dOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-3d-off"
 const char* const kHudInvertOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-invert-off";
 const char* const kHudPaletteFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette";
 const char* const kHudPaletteTest = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette-test";
-const char* const kColorSchemeFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/color-scheme";
 const char* const kHeadlightsFile = "/fs/ram3/nbt-aa-headlights";
 const char* const kGearFile = "/fs/ram3/nbt-aa-gear";
 const char* const kLastHeadingFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/last-heading";
@@ -140,20 +139,10 @@ HudPalette readHudPalette() {
     return p;
 }
 
-// Car day/night matching aa_video_capture.cpp: color-scheme override, else /fs/ram3/nbt-aa-headlights.
+// Car day/night strictly from /fs/ram3/nbt-aa-headlights (never AA phone screen dark-mode color-scheme).
 // Returns 1 = night, 0 = day, -1 = unknown.
 int readCarNight() {
     char b[96];
-    FILE* cf = fopen(kColorSchemeFile, "r");
-    if (cf) {
-        const size_t cn = fread(b, 1, sizeof(b) - 1, cf);
-        fclose(cf);
-        if (cn > 0) {
-            b[cn] = 0;
-            if (!strncmp(b, "night", 5)) return 1;
-            if (!strncmp(b, "day", 3)) return 0;
-        }
-    }
     FILE* hf = fopen(kHeadlightsFile, "r");
     if (!hf) return -1;
     const size_t n = fread(b, 1, sizeof(b) - 1, hf);
@@ -1210,6 +1199,8 @@ int main(int argc, char** argv) {
             const int palIdx = (int)((t / 3000) % 20);
             const bool invertArrow = wantNav && !hudInvertOff && carNight >= 0 && carrow::shouldInvertColor(n.type, n.dist, isHighway);
             const uint8_t normalCol = (carNight == 1) ? pal.orange : pal.white;
+            const uint8_t idleNorthCol = (carNight == 1) ? pal.white : pal.north;
+            const uint8_t idlePtrCol = (carNight == 1) ? pal.white : pal.pointer;
             const uint8_t mainCol = wantPalTest ? (uint8_t)palIdx
                 : (invertArrow ? ((carNight == 1) ? pal.white : pal.orange) : normalCol);
             const uint8_t dimCol = wantPalTest ? (uint8_t)palIdx
@@ -1218,7 +1209,7 @@ int main(int argc, char** argv) {
             const int styleKey = wantPalTest ? (1000000 + palIdx)
                 : (((hud3dOff ? 0 : 1) << 28) | ((sendMainCol ? 1 : 0) << 29) |
                    ((int)mainCol << 20) | ((int)dimCol << 15) |
-                   ((int)pal.north << 10) | ((int)pal.pointer << 5) | (int)pal.orange);
+                   ((int)idleNorthCol << 10) | ((int)idlePtrCol << 5) | (int)pal.orange);
 
             const bool showNavCamIcon = g_6wa && g_hud && !wantPalTest &&
                 f11hud::navCamIconPhase(wantNav, cam.active, nearTurn, camStart >= 0 ? (t - camStart) : -1);
@@ -1263,7 +1254,8 @@ int main(int argc, char** argv) {
                         if (wantPalTest) printf("[cluster] 6WA palette test idx=%d (buf %02X)\n", palIdx, nextBuf);
                         else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
                         else if (wantCamOnly || showNavCamIcon) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, nav=%d, tja=%d, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, (int)wantNav, (int)tja, nextBuf);
-                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d (buf %02X)\n", idleGear.c_str(), ang, (int)tja, nextBuf);
+                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d night=%d col=%u north=%u (buf %02X)\n",
+                                                      idleGear.c_str(), ang, (int)tja, carNight, (unsigned)normalCol, (unsigned)idleNorthCol, nextBuf);
                         else printf("[cluster] 6WA arrow: type %d (%lld m, %s, night=%d inv=%d col=%u dim=%u, buf %02X)\n",
                                     big, n.dist, hud3dOff ? "2D" : "3D", carNight, (int)invertArrow, (unsigned)mainCol, (unsigned)dimCol, nextBuf);
                     }
@@ -1280,7 +1272,7 @@ int main(int argc, char** argv) {
                         }
                     } else if (wantIdleOnly) {
                         if (drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0),
-                                                drawTja, normalCol, pal.north, pal.pointer, sendMainCol))
+                                                drawTja, normalCol, idleNorthCol, idlePtrCol, true))
                             colorSent = true;
                     } else if (!hud3dOff) {
                         if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol))

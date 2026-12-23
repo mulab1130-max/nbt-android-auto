@@ -54,7 +54,7 @@ const int kBoxX1 = 124;
 const int kBoxY1 = 107;
 const int kCanvasX0 = 10;
 const int kCanvasX1 = 162;
-const int kCanvasY0 = 37;
+const int kCanvasY0 = 28;
 const int kCanvasY1 = 107;
 
 inline int clampInt(int v, int lo, int hi) {
@@ -455,10 +455,10 @@ inline void appendTapePolys(std::vector<Poly>& out, bool hasHeading, double head
     }
 }
 
-// Crisp motorsport-style geometric glyph strokes (all convex quads) in y 37..63 (17 px gap above compass tape).
+// Crisp motorsport-style geometric glyph strokes (all convex quads) in y 28..60 (32 px tall, 20 px gap above compass tape).
 inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
-    const int y0 = 37;
-    const int h = 26;
+    const int y0 = 28;
+    const int h = 32;
     const int t = 4;
     const int x1 = x0 + w;
     const int y1 = y0 + h;
@@ -550,13 +550,13 @@ inline std::string formatCamTopLineWithTja(const std::string& camLine, bool tjaA
     return std::string("[TJA] ") + camLine;
 }
 
-// Idle HUD layout: bold gear indicator (upper y 37..63) + 17 px gap + wide scrolling compass tape (lower y 80..107).
+// Idle HUD layout: bold gear indicator (upper y 28..60, 32 px) + 20 px gap + wide scrolling compass tape (lower y 80..107).
 // When tjaActive is true, adds perspective lane bars flanking the gear glyph and a compact steering-wheel icon on the left.
 inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg, bool tjaActive = false) {
     std::vector<Poly> out;
     if (gear == "--" || gear.empty()) {
-        out.push_back(makeQuad(67, 48, 81, 52));
-        out.push_back(makeQuad(91, 48, 105, 52));
+        out.push_back(makeQuad(67, 42, 81, 46));
+        out.push_back(makeQuad(91, 42, 105, 46));
     } else if (gear.size() == 1) {
         appendGearChar(out, gear[0], 76, 19);
     } else {
@@ -565,11 +565,11 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
     }
     if (tjaActive) {
         // Perspective lane bars flanking the gear digits (clear of D4 x 64..107)
-        out.push_back(makeQuad4(Pt(48, 64), Pt(52, 64), Pt(58, 38), Pt(54, 38)));
-        out.push_back(makeQuad4(Pt(114, 38), Pt(118, 38), Pt(124, 64), Pt(120, 64)));
+        out.push_back(makeQuad4(Pt(48, 61), Pt(52, 61), Pt(58, 29), Pt(54, 29)));
+        out.push_back(makeQuad4(Pt(114, 29), Pt(118, 29), Pt(124, 61), Pt(120, 61)));
 
-        // Compact steering-wheel icon on the left (centre 29,50; 8 segments for faster MOST draw)
-        const double wcx = 29.0, wcy = 50.0, rIn = 8.0, rOut = 11.5;
+        // Compact steering-wheel icon on the left (centre 29,44; 8 segments for faster MOST draw)
+        const double wcx = 29.0, wcy = 44.0, rIn = 8.0, rOut = 11.5;
         const int segs = 8;
         Pt outer[8], inner[8];
         for (int i = 0; i < segs; ++i) {
@@ -581,9 +581,9 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
             const int next = (i + 1) % segs;
             out.push_back(makeQuad4(outer[i], outer[next], inner[next], inner[i]));
         }
-        out.push_back(makeQuad(19, 48, 39, 52));  // horizontal spoke
-        out.push_back(makeQuad(27, 50, 31, 61));  // lower vertical spoke
-        out.push_back(makeQuad(25, 47, 33, 54));  // centre hub
+        out.push_back(makeQuad(19, 42, 39, 46));  // horizontal spoke
+        out.push_back(makeQuad(27, 44, 31, 55));  // lower vertical spoke
+        out.push_back(makeQuad(25, 41, 33, 48));  // centre hub
     }
     appendTapePolys(out, hasHeading, headingDeg);
     return out;

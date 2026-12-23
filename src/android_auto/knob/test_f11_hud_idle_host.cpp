@@ -206,9 +206,10 @@ int main() {
     const std::vector<f11hud::Poly> idleOff = f11hud::gearTapePolys("D4", true, 241.0, false);
     const std::vector<f11hud::Poly> idleTja = f11hud::gearTapePolys("D4", true, 241.0, true);
     checkBool("gt_tja_more_polys", idleTja.size() == idleOff.size() + 13);
-    // Verify 17 px vertical gap between gear (<=63) and compass letters (>=80)
+    // Verify 20 px vertical gap between 32 px gear (y 28..60) and compass letters (>=80)
     {
         const std::vector<f11hud::Poly> gapPs = f11hud::gearTapePolys("D4", true, 0.0, false);
+        int gearMinY = 999;
         int gearMaxY = 0;
         int compMinY = 999;
         for (size_t i = 0; i < gapPs.size(); ++i) {
@@ -217,12 +218,16 @@ int main() {
                 if (gapPs[i].p[j].y < pMinY) pMinY = gapPs[i].p[j].y;
                 if (gapPs[i].p[j].y > pMaxY) pMaxY = gapPs[i].p[j].y;
             }
-            if (pMaxY <= 65 && pMaxY > gearMaxY) gearMaxY = pMaxY;
+            if (pMaxY <= 65) {
+                if (pMinY < gearMinY) gearMinY = pMinY;
+                if (pMaxY > gearMaxY) gearMaxY = pMaxY;
+            }
             if (pMinY >= 70 && pMinY < compMinY) compMinY = pMinY;
         }
-        checkBool("gt_gear_bottom_63", gearMaxY <= 63);
+        checkInt("gt_gear_top_28", gearMinY, 28);
+        checkBool("gt_gear_bottom_60", gearMaxY <= 60);
         checkBool("gt_compass_top_80", compMinY >= 80);
-        checkBool("gt_gap_ge_17", (compMinY - gearMaxY) >= 17);
+        checkBool("gt_gap_ge_20", (compMinY - gearMaxY) >= 20);
     }
     // navCamIconPhase alternation checks
     checkBool("cam_icon_no_nav", !f11hud::navCamIconPhase(false, true, false, 0));
