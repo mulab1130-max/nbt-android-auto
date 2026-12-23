@@ -138,18 +138,43 @@ int main() {
                 bool ok = !v.empty();
                 bool sawMain = false;
                 for (size_t i = 0; ok && i < v.size(); ++i) {
-                    if (v[i].type != 3 || v[i].p.size() < 3 || v[i].p.size() > 40) ok = false;
+                    if (v[i].type != 3 || v[i].p.size() < 3 || v[i].p.size() > 4) ok = false;
                     if (v[i].role == carrow::kRoleMain) sawMain = true;
                     else if (sawMain) ok = false; // kRoleDim must precede kRoleMain
+                    int sign = 0;
                     for (size_t k = 0; ok && k < v[i].p.size(); ++k) {
                         if (v[i].p[k].x < s6wa.x0 || v[i].p[k].x > s6wa.x1 ||
                             v[i].p[k].y < s6wa.y0 || v[i].p[k].y > s6wa.y1) ok = false;
+                        const carrow::Pt& pa = v[i].p[k];
+                        const carrow::Pt& pb = v[i].p[(k + 1) % v[i].p.size()];
+                        const carrow::Pt& pc = v[i].p[(k + 2) % v[i].p.size()];
+                        const int cross = (pb.x - pa.x) * (pc.y - pb.y) - (pb.y - pa.y) * (pc.x - pb.x);
+                        if (cross != 0) {
+                            const int sg = cross > 0 ? 1 : -1;
+                            if (sign == 0) sign = sg;
+                            else if (sg != sign) ok = false; // must be convex
+                        }
                     }
                 }
-                snprintf(what, sizeof(what), "3D 6WA type %d angle %d (%d): valid & in box", type, a, ha);
+                snprintf(what, sizeof(what), "3D 6WA type %d angle %d (%d): valid convex 3/4-vert & in box", type, a, ha);
                 check(what, ok);
             }
         }
+    }
+    // Wide-base perspective check for turn90_3d (types 7 & 8)
+    for (int t = 7; t <= 8; ++t) {
+        const std::vector<carrow::Poly3D> v = carrow::maneuver3d(t, false, 0, s6wa);
+        int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
+        for (size_t i = 0; i < v.size(); ++i)
+            for (size_t k = 0; k < v[i].p.size(); ++k) {
+                if (v[i].p[k].x < x0) x0 = v[i].p[k].x;
+                if (v[i].p[k].x > x1) x1 = v[i].p[k].x;
+                if (v[i].p[k].y < y0) y0 = v[i].p[k].y;
+                if (v[i].p[k].y > y1) y1 = v[i].p[k].y;
+            }
+        snprintf(what, sizeof(what), "3D 6WA type %d fills >=80%% width & height", t);
+        check(what, (x1 - x0) * 100 >= (int)(s6wa.x1 - s6wa.x0) * 80 &&
+                    (y1 - y0) * 100 >= (int)(s6wa.y1 - s6wa.y0) * 80);
     }
     // 3D left/right mirror symmetry
     const int pairs3d[][2] = { {3, 4}, {5, 6}, {7, 8}, {9, 10}, {11, 12}, {13, 14} };

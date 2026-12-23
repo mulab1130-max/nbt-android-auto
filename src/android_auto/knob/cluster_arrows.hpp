@@ -268,233 +268,194 @@ inline bool shouldInvertColor(int type, long long distM, bool isHighway) {
     return distM <= thresh;
 }
 
-// Low-angle ground-plane homography (1/d width taper, 1/d^2 depth compression) so arrows lie flat on the road.
-inline V project3d(double u, double v) {
-    const double z = v / 100.0;
-    double d = 1.0 + 2.6 * z;
-    if (d < 0.45) d = 0.45;
-    return mk(u / d, -(1.0 - 1.0 / d) * 170.0);
-}
-
-inline void bezierQuad(V p0, V p1, V p2, int segs, std::vector<V>& out, bool skipFirst) {
-    for (int i = skipFirst ? 1 : 0; i <= segs; ++i) {
-        const double t = (double)i / (double)segs;
-        const double mt = 1.0 - t;
-        out.push_back(mk(
-            mt * mt * p0.x + 2.0 * mt * t * p1.x + t * t * p2.x,
-            mt * mt * p0.y + 2.0 * mt * t * p1.y + t * t * p2.y));
-    }
-}
-
-inline Shape3D makeShape3D(PolyRole role, const std::vector<V>& pts) {
+// Pure convex triangle/quad helpers for ground-plane 3D arrows (+u right, +v up/far).
+inline Shape3D makeTri3D(PolyRole role, V a, V b, V c) {
     Shape3D s;
     s.role = role;
-    s.p = pts;
+    s.p.push_back(a);
+    s.p.push_back(b);
+    s.p.push_back(c);
     return s;
 }
 
-// Single closed simple polygon along a road-plane polyline (+y UP), ending in an arrowhead.
-// Uses clamped miter normals (c >= 0.45) to keep corners smooth and avoid self-intersections.
-inline std::vector<V> ribbonArrowPoly2d(const std::vector<V>& path, double halfW, double headLen, double headHalf) {
-    std::vector<V> out;
-    const size_t n = path.size();
-    if (n < 2) return out;
-    std::vector<V> left, right;
-    left.reserve(n);
-    right.reserve(n);
-    for (size_t i = 0; i < n; ++i) {
-        const V d1 = (i == 0)
-            ? norm(mk(path[1].x - path[0].x, path[1].y - path[0].y))
-            : norm(mk(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
-        const V d2 = (i + 1 < n)
-            ? norm(mk(path[i + 1].x - path[i].x, path[i + 1].y - path[i].y))
-            : d1;
-        const V n1 = mk(-d1.y, d1.x);
-        const V n2 = mk(-d2.y, d2.x);
-        const V m = norm(mk(n1.x + n2.x, n1.y + n2.y));
-        double c = m.x * n1.x + m.y * n1.y;
-        if (c < 0.45) c = 0.45;
-        const double k = halfW / c;
-        left.push_back(mk(path[i].x + m.x * k, path[i].y + m.y * k));
-        right.push_back(mk(path[i].x - m.x * k, path[i].y - m.y * k));
-    }
-    const V d = norm(mk(path[n - 1].x - path[n - 2].x, path[n - 1].y - path[n - 2].y));
+inline Shape3D makeQuad3D(PolyRole role, V a, V b, V c, V d) {
+    Shape3D s;
+    s.role = role;
+    s.p.push_back(a);
+    s.p.push_back(b);
+    s.p.push_back(c);
+    s.p.push_back(d);
+    return s;
+}
+
+inline void appendArrowHead3D(Shapes3D& o, PolyRole role, V base, V dir, double len, double halfW) {
+    const V d = norm(dir);
     const V nn = mk(-d.y, d.x);
-    const V base = path[n - 1];
-    out.reserve(n * 2 + 3);
-    for (size_t i = 0; i < n; ++i) out.push_back(left[i]);
-    out.push_back(mk(base.x + nn.x * headHalf, base.y + nn.y * headHalf));
-    out.push_back(mk(base.x + d.x * headLen, base.y + d.y * headLen));
-    out.push_back(mk(base.x - nn.x * headHalf, base.y - nn.y * headHalf));
-    for (size_t i = n; i-- > 0;) out.push_back(right[i]);
-    return out;
+    o.push_back(makeTri3D(
+        role,
+        mk(base.x + nn.x * halfW, base.y + nn.y * halfW),
+        mk(base.x - nn.x * halfW, base.y - nn.y * halfW),
+        mk(base.x + d.x * len, base.y + d.y * len)));
+}
+
+inline void mirrorShapesX(Shapes3D& o) {
+    for (size_t i = 0; i < o.size(); ++i) {
+        std::vector<V>& pts = o[i].p;
+        for (size_t k = 0; k < pts.size(); ++k) pts[k].x = -pts[k].x;
+        for (size_t k = 0; k < pts.size() / 2; ++k) {
+            const V tmp = pts[k];
+            pts[k] = pts[pts.size() - 1 - k];
+            pts[pts.size() - 1 - k] = tmp;
+        }
+    }
 }
 
 inline void straight3d(Shapes3D& o) {
-    std::vector<V> path;
-    path.push_back(mk(0.0, 0.0));
-    path.push_back(mk(0.0, 54.0));
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 17.0, 46.0, 36.0)));
+    o.push_back(makeQuad3D(kRoleMain, mk(-38.0, 0.0), mk(38.0, 0.0), mk(13.0, 62.0), mk(-13.0, 62.0)));
+    o.push_back(makeTri3D(kRoleMain, mk(-38.0, 56.0), mk(38.0, 56.0), mk(0.0, 100.0)));
 }
 
+// Designed for right turn (side > 0), mirrored across u = 0 for left turn (side < 0).
 inline void slightTurn3d(Shapes3D& o, double side) {
-    std::vector<V> path;
-    path.push_back(mk(-side * 14.0, 0.0));
-    path.push_back(mk(-side * 14.0, 28.0));
-    bezierQuad(mk(-side * 14.0, 28.0), mk(-side * 14.0, 58.0), mk(side * 26.0, 86.0), 10, path, true);
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 15.0, 38.0, 32.0)));
+    Shapes3D t;
+    t.push_back(makeQuad3D(kRoleMain, mk(-40.0, 0.0), mk(24.0, 0.0), mk(12.0, 46.0), mk(-16.0, 46.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(-16.0, 42.0), mk(12.0, 42.0), mk(26.0, 72.0), mk(6.0, 80.0)));
+    appendArrowHead3D(t, kRoleMain, mk(16.0, 74.0), mk(24.0, 24.0), 36.0, 24.0);
+    if (side < 0.0) mirrorShapesX(t);
+    o.insert(o.end(), t.begin(), t.end());
 }
 
+// Wide-base ground-plane perspective L-arrow (matches user sketch: bold tapering trapezoid + large 3-vert head).
+// Designed for left turn (side < 0), mirrored across u = 0 for right turn (side > 0).
 inline void turn90_3d(Shapes3D& o, double side) {
-    std::vector<V> path;
-    path.push_back(mk(-side * 24.0, 0.0));
-    path.push_back(mk(-side * 24.0, 56.0));
-    bezierQuad(mk(-side * 24.0, 56.0), mk(-side * 24.0, 80.0), mk(side * 14.0, 80.0), 10, path, true);
-    path.push_back(mk(side * 44.0, 80.0));
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 14.5, 30.0, 28.0)));
+    Shapes3D t;
+    t.push_back(makeQuad3D(kRoleMain, mk(-34.0, 0.0), mk(44.0, 0.0), mk(28.0, 82.0), mk(10.0, 82.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(-6.0, 66.0), mk(28.0, 66.0), mk(28.0, 82.0), mk(-6.0, 82.0)));
+    t.push_back(makeTri3D(kRoleMain, mk(-4.0, 50.0), mk(-4.0, 98.0), mk(-48.0, 74.0)));
+    if (side > 0.0) mirrorShapesX(t);
+    o.insert(o.end(), t.begin(), t.end());
 }
 
+// Designed for right sharp turn (side > 0), mirrored across u = 0 for left.
 inline void sharpTurn3d(Shapes3D& o, double side) {
-    std::vector<V> path;
-    path.push_back(mk(-side * 22.0, 0.0));
-    path.push_back(mk(-side * 22.0, 52.0));
-    bezierQuad(mk(-side * 22.0, 52.0), mk(-side * 22.0, 98.0), mk(side * 20.0, 68.0), 12, path, true);
-    path.push_back(mk(side * 32.0, 50.0));
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 13.0, 30.0, 26.0)));
+    Shapes3D t;
+    t.push_back(makeQuad3D(kRoleMain, mk(-44.0, 0.0), mk(6.0, 0.0), mk(-4.0, 84.0), mk(-22.0, 84.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(-22.0, 84.0), mk(2.0, 62.0), mk(16.0, 72.0), mk(-4.0, 84.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(2.0, 62.0), mk(16.0, 44.0), mk(30.0, 54.0), mk(16.0, 72.0)));
+    appendArrowHead3D(t, kRoleMain, mk(22.0, 50.0), mk(18.0, -22.0), 32.0, 20.0);
+    if (side < 0.0) mirrorShapesX(t);
+    o.insert(o.end(), t.begin(), t.end());
 }
 
-// 14-segment semicircular arch: 19 path pts -> 37 verts (<= 40 MOST host-test cap).
+// Pure convex 3/4-vertex U-turn (5-quad semicircular arch).
+// Designed for right U-turn (side > 0), mirrored across u = 0 for left.
 inline void uTurn3d(Shapes3D& o, double side) {
-    const double cy = 60.0;
-    const double R = 24.0;
-    const double entryX = -side * R;
-    const double exitX = side * R;
-    std::vector<V> path;
-    path.push_back(mk(entryX, 0.0));
-    path.push_back(mk(entryX, cy));
-    const int segs = 14;
-    for (int i = 1; i <= segs; ++i) {
-        const double frac = (double)i / (double)segs;
-        const double ang = (side > 0.0) ? (kPi * (1.0 - frac)) : (kPi * frac);
-        path.push_back(mk(R * cos(ang), cy + R * sin(ang)));
+    Shapes3D t;
+    t.push_back(makeQuad3D(kRoleMain, mk(-44.0, 0.0), mk(-6.0, 0.0), mk(-14.0, 62.0), mk(-30.0, 62.0)));
+    const double cy = 62.0;
+    const double rOut = 30.0;
+    const double rIn = 14.0;
+    const int segs = 5;
+    for (int i = 0; i < segs; ++i) {
+        const double a0 = kPi * (1.0 - (double)i / (double)segs);
+        const double a1 = kPi * (1.0 - (double)(i + 1) / (double)segs);
+        t.push_back(makeQuad3D(
+            kRoleMain,
+            mk(rOut * cos(a0), cy + rOut * sin(a0)),
+            mk(rOut * cos(a1), cy + rOut * sin(a1)),
+            mk(rIn * cos(a1), cy + rIn * sin(a1)),
+            mk(rIn * cos(a0), cy + rIn * sin(a0))));
     }
-    path.push_back(mk(exitX, 40.0));
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(path, 12.5, 29.0, 25.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(14.0, 64.0), mk(14.0, 40.0), mk(30.0, 40.0), mk(30.0, 64.0)));
+    t.push_back(makeTri3D(kRoleMain, mk(2.0, 42.0), mk(22.0, 12.0), mk(42.0, 42.0)));
+    if (side < 0.0) mirrorShapesX(t);
+    o.insert(o.end(), t.begin(), t.end());
 }
 
-// Two-tone fork/ramp/keep: dim straight branch '|' first, active branching arrow on top.
+// Two-tone fork/ramp/keep: dim straight branch first, active branching arrow on top (all convex 3/4-vert polys).
+// Designed for right branch (side > 0), mirrored across u = 0 for left.
 inline void fork3d(Shapes3D& o, double side) {
-    const double sU = -side * 14.0;
-    std::vector<V> straightPath;
-    straightPath.push_back(mk(sU, 0.0));
-    straightPath.push_back(mk(sU, 88.0));
-    o.push_back(makeShape3D(kRoleDim, ribbonArrowPoly2d(straightPath, 11.5, 28.0, 22.0)));
-
-    std::vector<V> activePath;
-    activePath.push_back(mk(sU, 0.0));
-    activePath.push_back(mk(sU, 24.0));
-    bezierQuad(mk(sU, 24.0), mk(sU, 54.0), mk(side * 36.0, 82.0), 10, activePath, true);
-    o.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(activePath, 14.0, 34.0, 30.0)));
+    Shapes3D t;
+    t.push_back(makeQuad3D(kRoleDim, mk(-32.0, 0.0), mk(-6.0, 0.0), mk(-13.0, 74.0), mk(-25.0, 74.0)));
+    t.push_back(makeTri3D(kRoleDim, mk(-32.0, 70.0), mk(-6.0, 70.0), mk(-19.0, 98.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(-34.0, 0.0), mk(10.0, 0.0), mk(2.0, 40.0), mk(-22.0, 40.0)));
+    t.push_back(makeQuad3D(kRoleMain, mk(-22.0, 36.0), mk(2.0, 36.0), mk(24.0, 68.0), mk(6.0, 76.0)));
+    appendArrowHead3D(t, kRoleMain, mk(15.0, 70.0), mk(24.0, 22.0), 34.0, 22.0);
+    if (side < 0.0) mirrorShapesX(t);
+    o.insert(o.end(), t.begin(), t.end());
 }
 
-inline V rdbtPtAt(double cy, double deg, double rad) {
+inline V rdbtEllPt(double cy, double deg, double rx, double ry) {
     const double a = deg * kPi / 180.0;
-    return mk(sin(a) * rad, cy + cos(a) * rad);
+    return mk(sin(a) * rx, cy + cos(a) * ry);
 }
 
-inline std::vector<V> rdbtArcBand(double cy, double R, double halfRing, double degStart, double degEnd, int segs) {
-    std::vector<V> pts;
-    pts.reserve((size_t)(segs + 1) * 2);
-    for (int i = 0; i <= segs; ++i) {
-        const double d = degStart + (degEnd - degStart) * ((double)i / (double)segs);
-        pts.push_back(rdbtPtAt(cy, d, R + halfRing));
-    }
-    for (int i = segs; i >= 0; --i) {
-        const double d = degStart + (degEnd - degStart) * ((double)i / (double)segs);
-        pts.push_back(rdbtPtAt(cy, d, R - halfRing));
-    }
-    return pts;
-}
-
-// Two-tone 24-segment perspective roundabout (dim ring first, active stem + arc + exit on top).
-// Clockwise (left-hand traffic) mirrors the counter-clockwise geometry across u = 0.
+// Two-tone foreshortened ground-plane roundabout using ONLY convex 4-vert quads and 1 exit triangle.
 inline void roundabout3d(Shapes3D& o, double exitDeg, bool clockwise) {
-    const double cy = 58.0;
-    const double R = 27.0;
-    const double halfRing = 9.5;
-    const double stemHw = 12.5;
+    const double cy = 56.0;
+    const double rx = 32.0, ry = 21.0;
+    const double halfRx = 7.5, halfRy = 5.5;
     Shapes3D tmp;
 
     double ex = clockwise ? -exitDeg : exitDeg;
     while (ex > 180.0) ex -= 360.0;
     while (ex <= -180.0) ex += 360.0;
 
-    // 1) Full dimmed ring: 4 quarter-bands x 6 segs = 24-seg ellipse (14 verts each)
-    for (int q = 0; q < 4; ++q) {
-        tmp.push_back(makeShape3D(kRoleDim, rdbtArcBand(cy, R, halfRing, q * 90.0, (q + 1) * 90.0, 6)));
+    // 1) Full dimmed elliptical ring: 12 convex 4-vert quads (30 deg each)
+    for (int q = 0; q < 12; ++q) {
+        const double d0 = q * 30.0;
+        const double d1 = (q + 1) * 30.0;
+        tmp.push_back(makeQuad3D(
+            kRoleDim,
+            rdbtEllPt(cy, d0, rx + halfRx, ry + halfRy),
+            rdbtEllPt(cy, d1, rx + halfRx, ry + halfRy),
+            rdbtEllPt(cy, d1, rx - halfRx, ry - halfRy),
+            rdbtEllPt(cy, d0, rx - halfRx, ry - halfRy)));
     }
 
-    // 2) Active entry stem + smooth bottom-right join into CCW arc
-    const double yBot = cy - R - halfRing;
-    const double yIn = cy - R + halfRing;
-    std::vector<V> stem;
-    stem.push_back(mk(-stemHw, 0.0));
-    stem.push_back(mk(stemHw, 0.0));
-    stem.push_back(mk(stemHw, yBot));
-    stem.push_back(rdbtPtAt(cy, 160.0, R + halfRing));
-    stem.push_back(mk(0.0, yIn * 0.99));
-    stem.push_back(mk(-stemHw, yIn * 0.99));
-    tmp.push_back(makeShape3D(kRoleMain, stem));
+    // 2) Active wide-base entry trapezoid
+    tmp.push_back(makeQuad3D(kRoleMain, mk(-22.0, 0.0), mk(22.0, 0.0), mk(9.0, 38.0), mk(-9.0, 38.0)));
 
-    // 3) Active CCW arc (180 -> 90 -> 0 -> -90 -> -138)
+    // 3) Active CCW arc (180 -> target) split into convex 4-vert quads
     const double target = (fabs(ex) >= 170.0) ? -138.0 : ex;
     double sweep = 180.0 - target;
     if (sweep < 0.0) sweep += 360.0;
-    int totalSegs = (int)ceil(sweep / 15.0);
-    if (totalSegs < 6) totalSegs = 6;
-    if (totalSegs <= 12) {
-        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, 180.0, 180.0 - sweep, totalSegs)));
-    } else {
-        const double mid = 180.0 - sweep * 0.5;
-        const int s1 = totalSegs / 2;
-        const int s2 = totalSegs - s1;
-        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, 180.0, mid, s1)));
-        tmp.push_back(makeShape3D(kRoleMain, rdbtArcBand(cy, R, halfRing, mid, 180.0 - sweep, s2)));
+    int nSegs = (int)ceil(sweep / 25.0);
+    if (nSegs < 4) nSegs = 4;
+    for (int i = 0; i < nSegs; ++i) {
+        const double d0 = 180.0 - sweep * ((double)i / (double)nSegs);
+        const double d1 = 180.0 - sweep * ((double)(i + 1) / (double)nSegs);
+        tmp.push_back(makeQuad3D(
+            kRoleMain,
+            rdbtEllPt(cy, d0, rx + halfRx, ry + halfRy),
+            rdbtEllPt(cy, d1, rx + halfRx, ry + halfRy),
+            rdbtEllPt(cy, d1, rx - halfRx, ry - halfRy),
+            rdbtEllPt(cy, d0, rx - halfRx, ry - halfRy)));
     }
 
-    // 4) Exit arrow emerging cleanly off the ring at target angle
-    std::vector<V> stub;
-    stub.push_back(rdbtPtAt(cy, target, R - 4.0));
-    stub.push_back(rdbtPtAt(cy, target, R + 15.0));
-    tmp.push_back(makeShape3D(kRoleMain, ribbonArrowPoly2d(stub, 9.5, 30.0, 25.0)));
+    // 4) Exit neck quad + bold 3-vert arrowhead triangle pointing outward
+    const V dir = norm(rdbtEllPt(0.0, target, 1.0, 0.72));
+    const V nn = mk(-dir.y, dir.x);
+    const V p0 = rdbtEllPt(cy, target, rx - 3.0, ry - 2.0);
+    const V p1 = rdbtEllPt(cy, target, rx + halfRx + 6.0, ry + halfRy + 4.0);
+    const double neckHw = 7.5;
+    tmp.push_back(makeQuad3D(
+        kRoleMain,
+        mk(p0.x + nn.x * neckHw, p0.y + nn.y * neckHw),
+        mk(p0.x - nn.x * neckHw, p0.y - nn.y * neckHw),
+        mk(p1.x - nn.x * neckHw, p1.y - nn.y * neckHw),
+        mk(p1.x + nn.x * neckHw, p1.y + nn.y * neckHw)));
+    appendArrowHead3D(tmp, kRoleMain, p1, dir, 26.0, 18.0);
 
-    for (size_t i = 0; i < tmp.size(); ++i) {
-        if (clockwise) {
-            for (size_t k = 0; k < tmp[i].p.size(); ++k) tmp[i].p[k].x = -tmp[i].p[k].x;
-        }
-        o.push_back(tmp[i]);
-    }
+    if (clockwise) mirrorShapesX(tmp);
+    o.insert(o.end(), tmp.begin(), tmp.end());
 }
 
 inline void destination3d(Shapes3D& o) {
-    std::vector<V> base;
-    base.push_back(mk(-30.0, 0.0));
-    base.push_back(mk(0.0, 0.0));
-    base.push_back(mk(-3.0, 8.0));
-    base.push_back(mk(-27.0, 8.0));
-    o.push_back(makeShape3D(kRoleDim, base));
-
-    std::vector<V> pole;
-    pole.push_back(mk(-20.0, 2.0));
-    pole.push_back(mk(-11.0, 2.0));
-    pole.push_back(mk(-11.0, 98.0));
-    pole.push_back(mk(-20.0, 98.0));
-    o.push_back(makeShape3D(kRoleMain, pole));
-
-    std::vector<V> flag;
-    bezierQuad(mk(-11.0, 96.0), mk(14.0, 90.0), mk(48.0, 71.0), 4, flag, false);
-    bezierQuad(mk(48.0, 67.0), mk(14.0, 56.0), mk(-11.0, 52.0), 4, flag, false);
-    o.push_back(makeShape3D(kRoleMain, flag));
+    o.push_back(makeQuad3D(kRoleDim, mk(-36.0, 0.0), mk(10.0, 0.0), mk(2.0, 12.0), mk(-28.0, 12.0)));
+    o.push_back(makeQuad3D(kRoleMain, mk(-18.0, 4.0), mk(-9.0, 4.0), mk(-9.0, 98.0), mk(-18.0, 98.0)));
+    o.push_back(makeQuad3D(kRoleMain, mk(-9.0, 54.0), mk(18.0, 58.0), mk(18.0, 90.0), mk(-9.0, 96.0)));
+    o.push_back(makeQuad3D(kRoleMain, mk(16.0, 58.0), mk(44.0, 64.0), mk(44.0, 78.0), mk(16.0, 90.0)));
 }
 
 inline Shapes3D shapes3d(int type, bool hasAngle, long long angle) {
@@ -534,7 +495,7 @@ inline std::vector<Poly3D> place3d(const Shapes3D& in, const Style& s) {
         ps.role = in[i].role;
         ps.p.reserve(in[i].p.size());
         for (size_t k = 0; k < in[i].p.size(); ++k) {
-            const V v = project3d(in[i].p[k].x, in[i].p[k].y);
+            const V v = mk(in[i].p[k].x, -in[i].p[k].y);
             if (v.x < ax) ax = v.x;
             if (v.x > bx) bx = v.x;
             if (v.y < ay) ay = v.y;
@@ -544,7 +505,7 @@ inline std::vector<Poly3D> place3d(const Shapes3D& in, const Style& s) {
         proj.push_back(ps);
     }
     if (bx < ax) return out;
-    const double pad = 2.0;
+    const double pad = 1.0;
     const double tw = (s.x1 - s.x0) - 2.0 * pad;
     const double th = (s.y1 - s.y0) - 2.0 * pad;
     const double bw = (bx - ax) > 1e-6 ? (bx - ax) : 1e-6;
@@ -555,7 +516,7 @@ inline std::vector<Poly3D> place3d(const Shapes3D& in, const Style& s) {
     const double dx = (s.x0 + s.x1) * 0.5 - (ax + bx) * 0.5 * sc;
     const double dy = (s.y1 - pad) - by * sc;
     out.reserve(proj.size());
-    // Strict kRoleDim-before-kRoleMain order (flat road-painted ribbon, no slab shadow).
+    // Strict kRoleDim-before-kRoleMain order (pure convex 3/4-vert filled primitives).
     for (size_t i = 0; i < proj.size(); ++i) {
         if (proj[i].role != kRoleDim) continue;
         Poly3D q;
