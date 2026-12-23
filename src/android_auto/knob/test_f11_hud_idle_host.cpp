@@ -260,7 +260,7 @@ int main() {
             "{\"connected\":1,\"drive_mask\":295,\"rpm\":1800.0,\"boost\":0.25,\"coolant\":42,\"engine_oil\":38.4}", cs));
         checkBool("cold_parse_fields", cs.hasCoolant && cs.coolantC == 42 && cs.hasOil && fabs(cs.oilC - 38.4) < 0.01 &&
                                        cs.hasRpm && fabs(cs.rpm - 1800.0) < 0.1 && cs.hasBoost && fabs(cs.boostBar - 0.25) < 0.01);
-        checkStr("cold_temp_line", f11hud::formatColdTempLine(cs), "냉간수온42도 오일38도");
+        checkStr("cold_temp_line", f11hud::formatColdTempLine(cs), "수온42도 유온38도");
         checkBool("cold_temp_cols", cols(f11hud::formatColdTempLine(cs)) <= 21);
         checkStr("cold_alert_text", f11hud::coldAlertText(), "!!냉간 부하 주의!!");
         checkBool("cold_alert_cols", cols(f11hud::coldAlertText()) <= 21);

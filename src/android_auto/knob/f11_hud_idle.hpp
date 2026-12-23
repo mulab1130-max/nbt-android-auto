@@ -704,24 +704,20 @@ inline std::string coldWarmReadyText() {
     return std::string("\xEC\x98\x88\xEC\x97\xB4 \xEC\x99\x84\xEB\xA3\x8C");
 }
 
-// "냉간수온42도 오일38도" (21 cols exact <= 21); falls back to "수온-10도 오일-10도" if <= -10 C.
+// "수온42도 유온38도" (17 cols, max 19 cols at -15/-15 <= 21).
 inline std::string formatColdTempLine(const ColdSample& s) {
     char buf[64];
     const int oilC = roundInt(s.oilC);
     if (s.hasCoolant && s.hasOil) {
-        if (s.coolantC <= -10 || oilC <= -10) {
-            snprintf(buf, sizeof(buf), "\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", s.coolantC, oilC);
-        } else {
-            snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", s.coolantC, oilC);
-        }
+        snprintf(buf, sizeof(buf), "\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84 \xEC\x9C\xA0\xEC\x98\xA8%d\xEB\x8F\x84", s.coolantC, oilC);
         return std::string(buf);
     }
     if (s.hasCoolant) {
-        snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84 \xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84", s.coolantC);
+        snprintf(buf, sizeof(buf), "\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84", s.coolantC);
         return std::string(buf);
     }
     if (s.hasOil) {
-        snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", oilC);
+        snprintf(buf, sizeof(buf), "\xEC\x9C\xA0\xEC\x98\xA8%d\xEB\x8F\x84", oilC);
         return std::string(buf);
     }
     return std::string();
