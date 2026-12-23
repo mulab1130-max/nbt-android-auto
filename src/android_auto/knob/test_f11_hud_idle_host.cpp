@@ -62,8 +62,8 @@ int main() {
     checkStr("card_225", f11hud::cardinal8(225.0), "SW");
     checkStr("card_270", f11hud::cardinal8(270.0), "W");
 
-    checkStr("ang_45_deg", f11hud::formatAngle(45.0, true), "045\xB0");
-    checkStr("ang_3596_wrap", f11hud::formatAngle(359.6, true), "000\xB0");
+    checkStr("ang_45_deg", f11hud::formatAngle(45.0, true), "045'");
+    checkStr("ang_3596_wrap", f11hud::formatAngle(359.6, true), "000'");
     checkStr("ang_45_plain", f11hud::formatAngle(45.0, false), "045");
     checkBool("ang_max4", f11hud::formatAngle(359.0, true).size() <= 4);
 
@@ -239,6 +239,42 @@ int main() {
     checkBool("cam_icon_phase_3000", !f11hud::navCamIconPhase(true, true, false, 3000));
     checkBool("cam_icon_phase_5999", !f11hud::navCamIconPhase(true, true, false, 5999));
     checkBool("cam_icon_phase_6000", f11hud::navCamIconPhase(true, true, false, 6000));
+    // Cold-engine warning HUD checks (10s/5s cycle, RPM 2300, boost 0.8 bar, "!!냉간 부하 주의!!", "예열 완료")
+    {
+        f11hud::ColdSample cs;
+        checkBool("cold_parse_ok", f11hud::parseDriveLiveJson(
+            "{\"connected\":1,\"drive_mask\":295,\"rpm\":1800.0,\"boost\":0.25,\"coolant\":42,\"engine_oil\":38.4}", cs));
+        checkBool("cold_parse_fields", cs.hasCoolant && cs.coolantC == 42 && cs.hasOil && fabs(cs.oilC - 38.4) < 0.01 &&
+                                       cs.hasRpm && fabs(cs.rpm - 1800.0) < 0.1 && cs.hasBoost && fabs(cs.boostBar - 0.25) < 0.01);
+        checkStr("cold_temp_line", f11hud::formatColdTempLine(cs), "냉간수온42도 오일38도");
+        checkBool("cold_temp_cols", cols(f11hud::formatColdTempLine(cs)) <= 21);
+        checkStr("cold_alert_text", f11hud::coldAlertText(), "!!냉간 부하 주의!!");
+        checkBool("cold_alert_cols", cols(f11hud::coldAlertText()) <= 21);
+        checkStr("cold_ready_text", f11hud::coldWarmReadyText(), "예열 완료");
+        checkBool("cold_phase_0", !f11hud::idleColdTempPhase(0));
+        checkBool("cold_phase_9999", !f11hud::idleColdTempPhase(9999));
+        checkBool("cold_phase_10000", f11hud::idleColdTempPhase(10000));
+        checkBool("cold_phase_14999", f11hud::idleColdTempPhase(14999));
+        checkBool("cold_phase_15000", !f11hud::idleColdTempPhase(15000));
+
+        f11hud::ColdTracker tr;
+        checkInt("cold_enter_warming", (int)tr.update(cs, 1000, true), (int)f11hud::kColdWarming);
+        cs.rpm = 2300.0;
+        checkInt("cold_rpm_debounce_0", (int)tr.update(cs, 2000, true), (int)f11hud::kColdWarming);
+        checkInt("cold_rpm_overload_1s", (int)tr.update(cs, 3000, true), (int)f11hud::kColdOverload);
+        cs.rpm = 1900.0; cs.boostBar = 0.2;
+        checkInt("cold_overload_clear", (int)tr.update(cs, 3500, true), (int)f11hud::kColdWarming);
+        cs.rpm = 250.0; cs.boostBar = 1.0;
+        checkInt("cold_eng_off_guard", (int)tr.update(cs, 5000, true), (int)f11hud::kColdWarming);
+        cs.coolantC = 65; cs.oilC = 70.0; cs.rpm = 1200.0; cs.boostBar = 0.1;
+        checkInt("cold_warm_ready_start", (int)tr.update(cs, 6000, true), (int)f11hud::kColdWarmReady);
+        checkInt("cold_warm_ready_mid", (int)tr.update(cs, 8999, true), (int)f11hud::kColdWarmReady);
+        checkInt("cold_warm_ready_end", (int)tr.update(cs, 9000, true), (int)f11hud::kColdNone);
+        checkInt("cold_disabled_reset", (int)tr.update(cs, 9100, false), (int)f11hud::kColdNone);
+
+        const std::vector<f11hud::Poly> idleCold = f11hud::gearTapePolys("D4", true, 241.0, false, true, false);
+        checkBool("gt_cold_plus_5", idleCold.size() == idleOff.size() + 5);
+    }
     for (size_t i = 0; i < idleTja.size(); ++i) {
         const std::vector<f11hud::Pt>& pts = idleTja[i].p;
         checkBool("gt_tja_vcount", pts.size() == 3 || pts.size() == 4);

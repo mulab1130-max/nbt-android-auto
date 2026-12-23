@@ -97,6 +97,7 @@ const char* const kHudIdleOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-idle-
 const char* const kHudEtaOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-eta-off";
 const char* const kHud3dOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-3d-off";
 const char* const kHudInvertOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-invert-off";
+const char* const kHudColdOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-cold-off";
 const char* const kHudPaletteFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette";
 const char* const kHudPaletteTest = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette-test";
 const char* const kHeadlightsFile = "/fs/ram3/nbt-aa-headlights";
@@ -423,6 +424,28 @@ bool readTjaActive() {
     return p && atoi(p + 4) > 0;
 }
 
+// F11 6WA+HUD cold-engine telemetry: MOST2 /fs/ram3/f11-most-live line 3 (drive, <= 10 s TTL).
+f11hud::ColdSample readColdLive(long long nowMs) {
+    f11hud::ColdSample out;
+    FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
+    if (!mf) return out;
+    char line[600];
+    bool haveLine = false;
+    for (int i = 0; i < 3; ++i) {
+        if (!fgets(line, sizeof(line), mf)) { haveLine = false; break; }
+        haveLine = true;
+    }
+    fclose(mf);
+    if (!haveLine) return out;
+    long long stamp = 0;
+    if (sscanf(line, "%lld", &stamp) != 1 || stamp <= 0) return out;
+    if (stamp > nowMs || nowMs - stamp > 10000LL) return out;
+    const char* sp = strchr(line, ' ');
+    if (!sp) return out;
+    f11hud::parseDriveLiveJson(sp + 1, out);
+    return out;
+}
+
 void fillRect(int x0, int y0, int x1, int y1) {
     std::vector<Pt> r;
     r.push_back(P(x0, y0)); r.push_back(P(x1, y0)); r.push_back(P(x1, y1)); r.push_back(P(x0, y1));
@@ -478,8 +501,9 @@ void drawCamIcon6wa() {
     fillRect(87, 68, 90, 77);
 }
 bool drawIdleGearTape6wa(const std::string& gear, bool hasHeading, double headingDeg, bool tjaActive,
+                         bool coldIcon, bool coldAlert,
                          uint8_t normalCol, uint8_t northCol, uint8_t ptrCol, bool sendNormal) {
-    const std::vector<f11hud::Poly> polys = f11hud::gearTapePolys(gear, hasHeading, headingDeg, tjaActive);
+    const std::vector<f11hud::Poly> polys = f11hud::gearTapePolys(gear, hasHeading, headingDeg, tjaActive, coldIcon, coldAlert);
     int curRole = -1;
     bool sentAny = false;
     for (size_t i = 0; i < polys.size(); ++i) {
@@ -1053,6 +1077,7 @@ int main(int argc, char** argv) {
     bool hud3dOff = (access(kHud3dOff, F_OK) == 0);
     bool hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
     bool palTest = (access(kHudPaletteTest, F_OK) == 0);
+    bool hudColdOff = (access(kHudColdOff, F_OK) == 0);
     HudPalette pal = readHudPalette();
     int carNight = readCarNight();
     long long lastCfgPoll = 0;
@@ -1060,6 +1085,9 @@ int main(int argc, char** argv) {
     bool colorSent = false;
     int drawnStyleKey = -1;
     bool drawnTja = false;
+    bool drawnColdIcon = false;
+    bool drawnColdAlert = false;
+    f11hud::ColdTracker coldTracker;
     double savedHdg = 0.0;
     bool haveSavedHdg = f11hud::readLastHeadingFile(kLastHeadingFile, savedHdg);
     double lastPersistedHdg = savedHdg;
@@ -1101,6 +1129,7 @@ int main(int argc, char** argv) {
             hudEtaOff = (access(kHudEtaOff, F_OK) == 0);
             hud3dOff = (access(kHud3dOff, F_OK) == 0);
             hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
+            hudColdOff = (access(kHudColdOff, F_OK) == 0);
             palTest = (access(kHudPaletteTest, F_OK) == 0);
             pal = readHudPalette();
             carNight = readCarNight();
@@ -1126,6 +1155,10 @@ int main(int argc, char** argv) {
         const int gearCode = f11hud::readGearFile(kGearFile);
         const bool inDriveGear = (gearCode >= 4 && gearCode <= 12); // D, D1..D8 only (blocks P/R/N/ignition-only)
         const bool tja = !bmw && inDriveGear && readTjaActive();
+        const f11hud::ColdSample coldSample = (!bmw && !hudColdOff) ? readColdLive(t) : f11hud::ColdSample();
+        const f11hud::ColdLevel coldLevel = coldTracker.update(coldSample, t, !bmw && !hudColdOff);
+        const bool wantColdIcon = (!tja && (coldLevel == f11hud::kColdWarming || coldLevel == f11hud::kColdOverload));
+        const bool wantColdAlert = (coldLevel == f11hud::kColdOverload);
         const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
         if (!cam.active || !cam.over_limit) warningStart = -1;
         else if (warningStart < 0) warningStart = t;
@@ -1194,6 +1227,7 @@ int main(int argc, char** argv) {
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear(); lastRefresh = t; lastArrowDraw = 0;
             wasRoadVisible = false; drawnGear.clear(); drawnStyleKey = -1; drawnTja = false;
+            drawnColdIcon = false; drawnColdAlert = false;
         }
         if (want && shown) {
             const int palIdx = (int)((t / 3000) % 20);
@@ -1222,15 +1256,16 @@ int main(int argc, char** argv) {
                 const bool idleStay = (big == -2003 && drawn == -2003);
                 const bool gearChanged = idleStay && (idleGear != drawnGear);
                 const bool tjaChanged = idleStay && (tja != drawnTja);
+                const bool coldChanged = idleStay && (wantColdIcon != drawnColdIcon || wantColdAlert != drawnColdAlert);
                 const bool styleChanged = (styleKey != drawnStyleKey);
                 const bool hdgChanged = idleStay &&
                     (((ang >= 0) != (drawnAngle >= 0)) ||
                      (ang >= 0 && drawnAngle >= 0 && f11hud::angleDiffDeg((double)ang, (double)drawnAngle) >= 2.0));
-                const bool changed = idleStay ? (gearChanged || tjaChanged || styleChanged || hdgChanged)
+                const bool changed = idleStay ? (gearChanged || tjaChanged || coldChanged || styleChanged || hdgChanged)
                                               : (big != drawn || ang != drawnAngle || exits != drawnExits || styleChanged);
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
-                const long long debounceMs = (idleStay && !gearChanged && !tjaChanged && !styleChanged) ? kCompassDebounceMs : kArrowDebounceMs;
-                const bool urgent = gearChanged || tjaChanged || (big != drawn);
+                const long long debounceMs = (idleStay && !gearChanged && !tjaChanged && !coldChanged && !styleChanged) ? kCompassDebounceMs : kArrowDebounceMs;
+                const bool urgent = gearChanged || tjaChanged || coldChanged || (big != drawn);
                 const bool debounceOk = (drawn == -1000) || urgent || (t - lastArrowDraw >= debounceMs);
                 if (due) {
                     lastRefresh = t;
@@ -1250,6 +1285,8 @@ int main(int argc, char** argv) {
                     const long long idleAng = takeNew ? ang : drawnAngle;
                     const std::string drawGear = takeNew ? idleGear : drawnGear;
                     const bool drawTja = takeNew ? tja : drawnTja;
+                    const bool drawColdIcon = takeNew ? wantColdIcon : drawnColdIcon;
+                    const bool drawColdAlert = takeNew ? wantColdAlert : drawnColdAlert;
                     if (changed) {
                         if (wantPalTest) printf("[cluster] 6WA palette test idx=%d (buf %02X)\n", palIdx, nextBuf);
                         else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
@@ -1272,7 +1309,8 @@ int main(int argc, char** argv) {
                         }
                     } else if (wantIdleOnly) {
                         if (drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0),
-                                                drawTja, normalCol, idleNorthCol, idlePtrCol, true))
+                                                drawTja, drawColdIcon, drawColdAlert,
+                                                normalCol, idleNorthCol, idlePtrCol, true))
                             colorSent = true;
                     } else if (!hud3dOff) {
                         if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol))
@@ -1290,6 +1328,8 @@ int main(int argc, char** argv) {
                         drawn = big; drawnAngle = ang; drawnExits = exits;
                         drawnGear = wantIdleOnly ? idleGear : std::string();
                         drawnTja = wantIdleOnly ? tja : false;
+                        drawnColdIcon = wantIdleOnly ? wantColdIcon : false;
+                        drawnColdAlert = wantIdleOnly ? wantColdAlert : false;
                         drawnStyleKey = styleKey;
                         lastArrowDraw = t;
                     }
@@ -1342,7 +1382,15 @@ int main(int argc, char** argv) {
                 } else if (!camToast.empty()) {
                     roadText = camToast;
                 } else if (wantIdleOnly) {
-                    roadText = f11hud::formatIdleTopLine(f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt), tja);
+                    if (coldLevel == f11hud::kColdOverload) {
+                        roadText = f11hud::coldAlertText();
+                    } else if (coldLevel == f11hud::kColdWarmReady) {
+                        roadText = f11hud::coldWarmReadyText();
+                    } else if (coldLevel == f11hud::kColdWarming && f11hud::idleColdTempPhase(t)) {
+                        roadText = f11hud::formatColdTempLine(coldSample);
+                    } else {
+                        roadText = f11hud::formatIdleTopLine(f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt), tja);
+                    }
                 } else if (wantCamOnly || showNavCamIcon) {
                     // The distance is already in the large field below.
                     roadText = f11hud::formatCamTopLineWithTja(
@@ -1358,6 +1406,8 @@ int main(int argc, char** argv) {
                         roadText = f11hud::formatCamTopLineWithTja(
                             f11cam::SpeedCamEngine::formatHudTopLine(cam, true, warningPhase), tja);
                     }
+                } else if (!nearTurn && coldLevel == f11hud::kColdOverload) {
+                    roadText = f11hud::coldAlertText();
                 } else {
                     // Mostly road name (14 s), brief remaining distance (3 s), ETA (3 s), and date/time (3 s); road-only within 80 m of a turn.
                     const f11hud::NavTopMode topMode = f11hud::navTopMode(t - etaCycleStart, !n.road.empty(), hasEtaInfo, n.dist);

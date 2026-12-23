@@ -88,11 +88,11 @@ inline const char* cardinal8(double deg) {
     return kNames[idx];
 }
 
-// 4-char max Latin-1 text for 6WA HUD unit slot (0x0D). 0xB0 is Latin-1 degree sign.
+// 4-char max ASCII text for 6WA HUD unit slot (0x0D). Uses ASCII apostrophe (') because 0xB0 degree glyph is missing on F11 HUD.
 inline std::string formatAngle(double deg, bool withDegreeSign = true) {
     const int rounded = ((int)floor(normDeg(deg) + 0.5)) % 360;
     char buf[16];
-    if (withDegreeSign) snprintf(buf, sizeof(buf), "%03d\xB0", rounded);
+    if (withDegreeSign) snprintf(buf, sizeof(buf), "%03d'", rounded);
     else snprintf(buf, sizeof(buf), "%03d", rounded);
     return std::string(buf);
 }
@@ -550,9 +550,172 @@ inline std::string formatCamTopLineWithTja(const std::string& camLine, bool tjaA
     return std::string("[TJA] ") + camLine;
 }
 
+// ---- Cold-engine warning HUD (N47D20D MOST2 /fs/ram3/f11-most-live line 3) ----
+struct ColdSample {
+    bool valid;
+    bool hasCoolant;
+    bool hasOil;
+    bool hasRpm;
+    bool hasBoost;
+    int coolantC;
+    double oilC;
+    double rpm;
+    double boostBar;
+    ColdSample()
+        : valid(false), hasCoolant(false), hasOil(false), hasRpm(false), hasBoost(false),
+          coolantC(0), oilC(0.0), rpm(0.0), boostBar(0.0) {}
+};
+
+inline bool parseJsonDouble(const char* json, const char* key, double& out) {
+    if (!json || !key) return false;
+    const char* p = strstr(json, key);
+    if (!p) return false;
+    p += strlen(key);
+    while (*p == ' ' || *p == '\t') ++p;
+    char* end = 0;
+    const double v = strtod(p, &end);
+    if (end == p || v != v) return false;
+    out = v;
+    return true;
+}
+
+inline bool parseDriveLiveJson(const char* json, ColdSample& out) {
+    out = ColdSample();
+    if (!json) return false;
+    double maskD = 0.0;
+    if (!parseJsonDouble(json, "\"drive_mask\":", maskD) || maskD < 0.0) return false;
+    const unsigned mask = (unsigned)maskD;
+    double v = 0.0;
+    if ((mask & 1u) != 0 && parseJsonDouble(json, "\"rpm\":", v)) {
+        out.hasRpm = true;
+        out.rpm = v;
+    }
+    if ((mask & 6u) == 6u && parseJsonDouble(json, "\"boost\":", v)) {
+        out.hasBoost = true;
+        out.boostBar = v;
+    }
+    if ((mask & 32u) != 0 && parseJsonDouble(json, "\"coolant\":", v)) {
+        out.hasCoolant = true;
+        out.coolantC = roundInt(v);
+    }
+    if ((mask & 256u) != 0 && parseJsonDouble(json, "\"engine_oil\":", v)) {
+        out.hasOil = true;
+        out.oilC = v;
+    }
+    out.valid = (out.hasCoolant || out.hasOil);
+    return out.valid;
+}
+
+enum ColdLevel {
+    kColdNone = 0,
+    kColdWarming = 1,
+    kColdOverload = 2,
+    kColdWarmReady = 3
+};
+
+struct ColdTracker {
+    bool isCold;
+    bool isOverload;
+    long long overloadSinceMs;
+    long long warmReadyUntilMs;
+    ColdTracker() : isCold(false), isOverload(false), overloadSinceMs(-1), warmReadyUntilMs(-1) {}
+
+    ColdLevel update(const ColdSample& s, long long nowMs, bool enabled) {
+        if (!enabled) {
+            isCold = false;
+            isOverload = false;
+            overloadSinceMs = -1;
+            warmReadyUntilMs = -1;
+            return kColdNone;
+        }
+        if (!s.valid) {
+            isOverload = false;
+            overloadSinceMs = -1;
+            if (warmReadyUntilMs > 0 && nowMs < warmReadyUntilMs) return kColdWarmReady;
+            return kColdNone;
+        }
+        if (!isCold) {
+            if ((s.hasCoolant && s.coolantC < 60) || (s.hasOil && s.oilC < 65.0)) {
+                isCold = true;
+                warmReadyUntilMs = -1;
+            }
+        } else {
+            if ((!s.hasCoolant || s.coolantC >= 65) && (!s.hasOil || s.oilC >= 70.0)) {
+                isCold = false;
+                isOverload = false;
+                overloadSinceMs = -1;
+                warmReadyUntilMs = nowMs + 3000LL;
+            }
+        }
+        if (!isCold) {
+            if (warmReadyUntilMs > 0 && nowMs < warmReadyUntilMs) return kColdWarmReady;
+            warmReadyUntilMs = -1;
+            return kColdNone;
+        }
+        const bool engineRunning = !s.hasRpm || s.rpm >= 300.0;
+        const bool highLoad = engineRunning && ((s.hasRpm && s.rpm >= 2300.0) || (s.hasBoost && s.boostBar >= 0.8));
+        const bool calmLoad = !engineRunning || ((!s.hasRpm || s.rpm < 2000.0) && (!s.hasBoost || s.boostBar < 0.5));
+        if (!isOverload) {
+            if (highLoad) {
+                if (overloadSinceMs < 0) overloadSinceMs = nowMs;
+                if (nowMs - overloadSinceMs >= 1000LL) isOverload = true;
+            } else {
+                overloadSinceMs = -1;
+            }
+        } else {
+            if (calmLoad) {
+                isOverload = false;
+                overloadSinceMs = -1;
+            }
+        }
+        return isOverload ? kColdOverload : kColdWarming;
+    }
+};
+
+// "!!냉간 부하 주의!!" (18 display cols <= 21)
+inline std::string coldAlertText() {
+    return std::string("\x21\x21\xEB\x83\x89\xEA\xB0\x84 \xEB\xB6\x80\xED\x95\x98 \xEC\xA3\xBC\xEC\x9D\x98\x21\x21");
+}
+
+// "예열 완료" (9 display cols <= 21)
+inline std::string coldWarmReadyText() {
+    return std::string("\xEC\x98\x88\xEC\x97\xB4 \xEC\x99\x84\xEB\xA3\x8C");
+}
+
+// "냉간수온42도 오일38도" (21 cols exact <= 21); falls back to "수온-10도 오일-10도" if <= -10 C.
+inline std::string formatColdTempLine(const ColdSample& s) {
+    char buf[64];
+    const int oilC = roundInt(s.oilC);
+    if (s.hasCoolant && s.hasOil) {
+        if (s.coolantC <= -10 || oilC <= -10) {
+            snprintf(buf, sizeof(buf), "\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", s.coolantC, oilC);
+        } else {
+            snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84\xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", s.coolantC, oilC);
+        }
+        return std::string(buf);
+    }
+    if (s.hasCoolant) {
+        snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84 \xEC\x88\x98\xEC\x98\xA8%d\xEB\x8F\x84", s.coolantC);
+        return std::string(buf);
+    }
+    if (s.hasOil) {
+        snprintf(buf, sizeof(buf), "\xEB\x83\x89\xEA\xB0\x84 \xEC\x98\xA4\xEC\x9D\xBC%d\xEB\x8F\x84", oilC);
+        return std::string(buf);
+    }
+    return std::string();
+}
+
+// Idle cold top-line cycle: 10 s date/time, 5 s cold coolant/oil temp.
+inline bool idleColdTempPhase(long long nowMs) {
+    if (nowMs < 0) nowMs = 0;
+    return ((nowMs / 1000LL) % 15LL) >= 10LL;
+}
+
 // Idle HUD layout: bold gear indicator (upper y 28..60, 32 px) + 20 px gap + wide scrolling compass tape (lower y 80..107).
 // When tjaActive is true, adds perspective lane bars flanking the gear glyph and a compact steering-wheel icon on the left.
-inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg, bool tjaActive = false) {
+// Otherwise when coldIcon is true, draws a compact thermometer icon in the left margin (orange role on overload).
+inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading, double headingDeg,
+                                       bool tjaActive = false, bool coldIcon = false, bool coldAlert = false) {
     std::vector<Poly> out;
     if (gear == "--" || gear.empty()) {
         out.push_back(makeQuad(67, 42, 81, 46));
@@ -584,6 +747,13 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
         out.push_back(makeQuad(19, 42, 39, 46));  // horizontal spoke
         out.push_back(makeQuad(27, 44, 31, 55));  // lower vertical spoke
         out.push_back(makeQuad(25, 41, 33, 48));  // centre hub
+    } else if (coldIcon) {
+        const IdleColorRole r = coldAlert ? kIdleNorth : kIdleNormal;
+        out.push_back(withRole(makeQuad(27, 31, 31, 49), r)); // tube
+        out.push_back(withRole(makeQuad(24, 49, 34, 55), r)); // bulb wide
+        out.push_back(withRole(makeQuad(26, 47, 32, 57), r)); // bulb vertical
+        out.push_back(withRole(makeQuad(32, 35, 36, 37), r)); // upper tick
+        out.push_back(withRole(makeQuad(32, 41, 36, 43), r)); // lower tick
     }
     appendTapePolys(out, hasHeading, headingDeg);
     return out;
