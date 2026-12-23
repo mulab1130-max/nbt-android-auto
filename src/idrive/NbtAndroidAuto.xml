@@ -147,6 +147,7 @@
       <raAction id="1155"/>
       <raAction id="1158"/>
       <raAction id="1161"/>
+      <raAction id="1164"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -242,6 +243,7 @@
       <raBoolModel id="1156"/>
       <raBoolModel id="1159"/>
       <raBoolModel id="1162"/>
+      <raBoolModel id="1165"/>
       <raBoolModel id="786"/>
       <raBoolModel id="1020"/>
       <raBoolModel id="1021"/>
@@ -321,6 +323,7 @@
       <textIdModel id="1242" textId="242" preinst="false"/>
       <textIdModel id="1243" textId="243" preinst="false"/>
       <textIdModel id="1244" textId="244" preinst="false"/>
+      <textIdModel id="1245" textId="245" preinst="false"/>
     </models>
     <events>
       <actionEvent id="785" action="727"/>
@@ -395,6 +398,7 @@
           <!-- Logging (user 2026-12-07): opens page 56, persistent logging -->
           <button id="1088" action="1089" model="1090" text="Logging"/>
           <checkbox id="1142" action="1140" model="1141" textModel="1204" text="HUD 3D perspective arrows"/>
+          <checkbox id="1166" action="1164" model="1165" textModel="1245" text="HUD 3D arrow shadow (depth)"/>
           <checkbox id="1145" action="1143" model="1144" textModel="1205" text="HUD arrow color inversion (150m / 350m)"/>
           <checkbox id="1148" action="1146" model="1147" textModel="1206" text="HUD idle screen (clock, gear, compass)"/>
           <checkbox id="1151" action="1149" model="1150" textModel="1207" text="HUD remaining distance and ETA glance"/>

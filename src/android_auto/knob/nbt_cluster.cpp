@@ -96,6 +96,7 @@ const char* const kNoticeOffPath = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/notice
 const char* const kHudIdleOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-idle-off";
 const char* const kHudEtaOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-eta-off";
 const char* const kHud3dOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-3d-off";
+const char* const kHudSlabOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-slab-off";
 const char* const kHudInvertOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-invert-off";
 const char* const kHudColdOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-cold-off";
 const char* const kHudPaletteFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette";
@@ -282,7 +283,7 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
     p.fkt = fkt; p.inst0 = data.size() > 0 ? data[0] : 0; p.inst1 = data.size() > 1 ? data[1] : 0; p.t = nowMs(); p.used = false;
     pthread_mutex_unlock(&g_mx);
     g_most.send(m);
-    usleep(15000);                                   // a few ms between commands, like the NBT's own bursts
+    usleep((fkt == 0x21Du && g_6wa) ? 5000 : 15000);   // faster 6WA polygon bursts while keeping 15 ms pacing elsewhere
 }
 // results of the cluster go to the NBT's own client; we see them on the tap. One that matches none of our commands of
 // the last 8 s = the iDrive navigation draws.
@@ -473,8 +474,8 @@ void drawManeuver(const carrow::Style& st, int type, bool hasAngle, long long an
 
 // Draws 3D perspective filled polygons into g_inst, emitting 21B colour switches between dim and main roles.
 bool drawManeuver3d(const carrow::Style& st, int type, bool hasAngle, long long angle,
-                    uint8_t mainCol, uint8_t dimCol, bool sendMainCol) {
-    const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, hasAngle, angle, st);
+                    uint8_t mainCol, uint8_t dimCol, bool sendMainCol, bool withSlab = true) {
+    const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, hasAngle, angle, st, withSlab);
     int curRole = -1;
     bool sentAnyColour = false;
     for (size_t i = 0; i < v.size(); ++i) {
@@ -1184,6 +1185,7 @@ int main(int argc, char** argv) {
     bool hudIdleOff = (access(kHudIdleOff, F_OK) == 0);
     bool hudEtaOff = (access(kHudEtaOff, F_OK) == 0);
     bool hud3dOff = (access(kHud3dOff, F_OK) == 0);
+    bool hudSlabOff = (access(kHudSlabOff, F_OK) == 0);
     bool hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
     bool palTest = (access(kHudPaletteTest, F_OK) == 0);
     bool hudColdOff = (access(kHudColdOff, F_OK) == 0);
@@ -1194,6 +1196,9 @@ int main(int argc, char** argv) {
     bool colorSent = false;
     int drawnStyleKey = -1;
     bool drawnTja = false;
+    bool lastTjaLog = false;
+    bool lastTjaHoldLog = false;
+    f11hud::TjaLatch tjaLatch;
     bool drawnColdIcon = false;
     bool drawnColdAlert = false;
     int lastColdLevel = -1;
@@ -1238,6 +1243,7 @@ int main(int argc, char** argv) {
             hudIdleOff = (access(kHudIdleOff, F_OK) == 0);
             hudEtaOff = (access(kHudEtaOff, F_OK) == 0);
             hud3dOff = (access(kHud3dOff, F_OK) == 0);
+            hudSlabOff = (access(kHudSlabOff, F_OK) == 0);
             hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
             hudColdOff = (access(kHudColdOff, F_OK) == 0);
             palTest = (access(kHudPaletteTest, F_OK) == 0);
@@ -1265,7 +1271,16 @@ int main(int argc, char** argv) {
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const int gearCode = f11hud::readGearFile(kGearFile);
         const bool inDriveGear = (gearCode >= 4 && gearCode <= 12); // D, D1..D8 only (blocks P/R/N/ignition-only)
-        const bool tja = !bmw && inDriveGear && readTjaActive();
+        const bool rawTja = !bmw && inDriveGear && readTjaActive();
+        const double curSpdKmh = camEngine.speedKmh();
+        const bool hasSpd = camEngine.hasGps();
+        const bool tja = !bmw && tjaLatch.update(rawTja, inDriveGear, curSpdKmh, hasSpd, t);
+        if (tja != lastTjaLog || tjaLatch.holding != lastTjaHoldLog) {
+            lastTjaLog = tja;
+            lastTjaHoldLog = tjaLatch.holding;
+            printf("[cluster] tja=%d (raw=%d hold=%d spd=%.1f hasSpd=%d)\n",
+                   (int)tja, (int)rawTja, (int)tjaLatch.holding, curSpdKmh, (int)hasSpd);
+        }
         const f11hud::ColdSample coldSample = (!bmw && !hudColdOff) ? readColdLive(t) : f11hud::ColdSample();
         const f11hud::ColdLevel coldLevel = coldTracker.update(coldSample, t, !bmw && !hudColdOff);
         if ((int)coldLevel != lastColdLevel) {
@@ -1361,7 +1376,7 @@ int main(int argc, char** argv) {
                 : ((carNight == 1 || invertArrow) ? pal.dimNight : pal.dimDay);
             const bool sendMainCol = wantPalTest || (carNight >= 0) || colorSent;
             const int styleKey = wantPalTest ? (1000000 + palIdx)
-                : (((hud3dOff ? 0 : 1) << 28) | ((sendMainCol ? 1 : 0) << 29) |
+                : (((hud3dOff ? 0 : 1) << 28) | ((hudSlabOff ? 0 : 1) << 27) | ((sendMainCol ? 1 : 0) << 29) |
                    ((int)mainCol << 20) | ((int)dimCol << 15) |
                    ((int)idleNorthCol << 10) | ((int)idlePtrCol << 5) | (int)pal.orange);
 
@@ -1433,7 +1448,7 @@ int main(int argc, char** argv) {
                                                 normalCol, idleNorthCol, idlePtrCol, true))
                             colorSent = true;
                     } else if (!hud3dOff) {
-                        if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol))
+                        if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol, !hudSlabOff))
                             colorSent = true;
                     } else {
                         if (sendMainCol) { colour(nextBuf, mainCol); colorSent = true; }
@@ -1646,7 +1661,7 @@ int main(int argc, char** argv) {
         } else if (!eta && g_etaOn) {
             if (bmw) g_etaOn = false; else { printf("[cluster] on-board computer: cleared\n"); clearEta(); }
         }
-        usleep(100000);
+        usleep(40000);
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
         if (g_6wa) {

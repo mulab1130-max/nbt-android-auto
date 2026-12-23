@@ -777,6 +777,70 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
     return out;
 }
 
+// Stop&Go standstill latch for BMW 5AR TJA (ICM 1C DC3B byte[0] drops 0x21 -> 0x20 when halted).
+// Keeps HUD TJA active while stopped in D (<3 km/h, up to 60 s), clearing on P/N/R or moving >=5 km/h without 0x21.
+struct TjaLatch {
+    bool active;
+    bool holding;
+    long long lastRawOnMs;
+    long long holdStartMs;
+    long long movingNoRawMs;
+
+    TjaLatch() : active(false), holding(false), lastRawOnMs(-1), holdStartMs(-1), movingNoRawMs(-1) {}
+
+    bool update(bool rawTja, bool inDriveGear, double speedKmh, bool hasSpeed, long long nowMs) {
+        if (!inDriveGear) {
+            active = false;
+            holding = false;
+            holdStartMs = -1;
+            movingNoRawMs = -1;
+            return false;
+        }
+        if (rawTja) {
+            active = true;
+            holding = false;
+            lastRawOnMs = nowMs;
+            holdStartMs = -1;
+            movingNoRawMs = -1;
+            return true;
+        }
+        if (!active) {
+            holding = false;
+            return false;
+        }
+        if (hasSpeed && speedKmh < 3.0) {
+            if (holdStartMs < 0) holdStartMs = nowMs;
+            movingNoRawMs = -1;
+            if (nowMs - holdStartMs <= 60000LL) {
+                holding = true;
+                return true;
+            }
+            active = false;
+            holding = false;
+            return false;
+        }
+        if (hasSpeed && speedKmh >= 5.0) {
+            holdStartMs = -1;
+            if (movingNoRawMs < 0) movingNoRawMs = nowMs;
+            if (nowMs - movingNoRawMs <= 1500LL) {
+                holding = true;
+                return true;
+            }
+            active = false;
+            holding = false;
+            return false;
+        }
+        // 3..5 km/h or no valid speed: brief grace period only
+        if (lastRawOnMs >= 0 && nowMs - lastRawOnMs <= 2000LL) {
+            holding = true;
+            return true;
+        }
+        active = false;
+        holding = false;
+        return false;
+    }
+};
+
 }  // namespace f11hud
 
 #endif  // F11_HUD_IDLE_HPP

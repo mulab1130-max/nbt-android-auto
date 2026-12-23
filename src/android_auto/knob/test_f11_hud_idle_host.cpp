@@ -378,6 +378,26 @@ int main() {
     engChord.setFix(36.3514, 127.3845, 0.0, false, 60.0, 2000);
     checkBool("eng_hdg_chord_fallback", engChord.heading(hdg) && f11hud::angleDiffDeg(hdg, 0.0) < 1.0);
 
+    // 12. TjaLatch Stop&Go standstill hold logic
+    {
+        f11hud::TjaLatch latch;
+        checkBool("tja_init_off", !latch.update(false, true, 0.0, true, 1000));
+        checkBool("tja_raw_on", latch.update(true, true, 15.0, true, 2000) && !latch.holding);
+        // Stop in D: 0x21 drops to 0x20 -> holds up to 60 s
+        checkBool("tja_hold_stop_start", latch.update(false, true, 0.0, true, 3000) && latch.holding);
+        checkBool("tja_hold_stop_30s", latch.update(false, true, 1.5, true, 33000) && latch.holding);
+        checkBool("tja_hold_stop_60s", latch.update(false, true, 0.0, true, 63000) && latch.holding);
+        checkBool("tja_hold_stop_expire", !latch.update(false, true, 0.0, true, 63001) && !latch.holding);
+        // Re-engage, shift out of D -> immediate clear
+        checkBool("tja_reengage", latch.update(true, true, 10.0, true, 70000));
+        checkBool("tja_clear_park", !latch.update(false, false, 0.0, true, 70100));
+        // Re-engage, resume moving >=5 km/h without 0x21 -> clears after 1.5 s
+        checkBool("tja_reengage2", latch.update(true, true, 10.0, true, 80000));
+        checkBool("tja_moving_grace", latch.update(false, true, 8.0, true, 81000) && latch.holding);
+        checkBool("tja_moving_still_grace", latch.update(false, true, 8.0, true, 82500) && latch.holding);
+        checkBool("tja_moving_clear", !latch.update(false, true, 8.0, true, 82501));
+    }
+
     printf("test_f11_hud_idle_host: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

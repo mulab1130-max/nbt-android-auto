@@ -169,6 +169,7 @@ GERMAN = {
     242: 'TEL oeffnet Telefon-App ohne iDrive-Telefon',
     243: 'NAV oeffnet aktuelle Navi-App',
     244: 'Dauerhafte Protokollierung aktivieren *',
+    245: 'HUD 3D-Pfeil-Schatten (Tiefe)',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -321,6 +322,7 @@ ENGLISH = {
     242: 'TEL opens Phone app when no telephone in iDrive',
     243: 'NAV opens current navigation app',
     244: 'Enable persistent logging *',
+    245: 'HUD 3D arrow shadow (depth)',
 }
 KOREAN = {
     1: 'CarPlay / Android Auto',
@@ -469,6 +471,7 @@ KOREAN = {
     242: 'TEL 버튼으로 전화 앱 열기',
     243: 'NAV 버튼으로 내비 앱 열기',
     244: '영구 로그 기록 활성화 *',
+    245: 'HUD 3D 화살표 입체 그림자',
 }
 # The forwarded buttons' row in Advanced (user 2026-12-06; renamed 2026-12-08): 113 + mask, mask 1 MEDIA, 2 TEL,
 # 4 NAV (aa_entry_plugin.cpp kTxtRedirectFirst); its page's header on two grey lines, 121 and 122

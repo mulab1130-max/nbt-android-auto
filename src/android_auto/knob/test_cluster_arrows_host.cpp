@@ -127,43 +127,46 @@ int main() {
         snprintf(what, sizeof(what), "bar at %d m: 0..255 and never less than one metre closer", d);
         check(what, carrow::barValue(d) >= carrow::barValue(d - 1) && carrow::barValue(d) <= 255 && carrow::barValue(d) >= 0);
     }
-    // 3D perspective arrows for F11 6WA+HUD
+    // 3D perspective arrows for F11 6WA+HUD (both with and without slab shadow)
     const carrow::Style s6wa = carrow::style6wa();
-    for (int type = -3; type <= 70; ++type) {
-        for (int a = -720; a <= 720; a += 15) {
-            const bool isRdbt = (type >= 29 && type <= 35) || (type >= 43 && type <= 46);
-            if (!isRdbt && a != 0) continue;
-            for (int ha = 0; ha < 2; ++ha) {
-                const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, ha != 0, a, s6wa);
-                bool ok = !v.empty();
-                bool sawMain = false;
-                for (size_t i = 0; ok && i < v.size(); ++i) {
-                    if (v[i].type != 3 || v[i].p.size() < 3 || v[i].p.size() > 4) ok = false;
-                    if (v[i].role == carrow::kRoleMain) sawMain = true;
-                    else if (sawMain) ok = false; // kRoleDim must precede kRoleMain
-                    int sign = 0;
-                    for (size_t k = 0; ok && k < v[i].p.size(); ++k) {
-                        if (v[i].p[k].x < s6wa.x0 || v[i].p[k].x > s6wa.x1 ||
-                            v[i].p[k].y < s6wa.y0 || v[i].p[k].y > s6wa.y1) ok = false;
-                        const carrow::Pt& pa = v[i].p[k];
-                        const carrow::Pt& pb = v[i].p[(k + 1) % v[i].p.size()];
-                        const carrow::Pt& pc = v[i].p[(k + 2) % v[i].p.size()];
-                        const int cross = (pb.x - pa.x) * (pc.y - pb.y) - (pb.y - pa.y) * (pc.x - pb.x);
-                        if (cross != 0) {
-                            const int sg = cross > 0 ? 1 : -1;
-                            if (sign == 0) sign = sg;
-                            else if (sg != sign) ok = false; // must be convex
+    for (int slab = 0; slab < 2; ++slab) {
+        const bool withSlab = (slab != 0);
+        for (int type = -3; type <= 70; ++type) {
+            for (int a = -720; a <= 720; a += 15) {
+                const bool isRdbt = (type >= 29 && type <= 35) || (type >= 43 && type <= 46);
+                if (!isRdbt && a != 0) continue;
+                for (int ha = 0; ha < 2; ++ha) {
+                    const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, ha != 0, a, s6wa, withSlab);
+                    bool ok = !v.empty();
+                    bool sawMain = false;
+                    for (size_t i = 0; ok && i < v.size(); ++i) {
+                        if (v[i].type != 3 || v[i].p.size() < 3 || v[i].p.size() > 4) ok = false;
+                        if (v[i].role == carrow::kRoleMain) sawMain = true;
+                        else if (sawMain) ok = false; // kRoleDim must precede kRoleMain
+                        int sign = 0;
+                        for (size_t k = 0; ok && k < v[i].p.size(); ++k) {
+                            if (v[i].p[k].x < s6wa.x0 || v[i].p[k].x > s6wa.x1 ||
+                                v[i].p[k].y < s6wa.y0 || v[i].p[k].y > s6wa.y1) ok = false;
+                            const carrow::Pt& pa = v[i].p[k];
+                            const carrow::Pt& pb = v[i].p[(k + 1) % v[i].p.size()];
+                            const carrow::Pt& pc = v[i].p[(k + 2) % v[i].p.size()];
+                            const int cross = (pb.x - pa.x) * (pc.y - pb.y) - (pb.y - pa.y) * (pc.x - pb.x);
+                            if (cross != 0) {
+                                const int sg = cross > 0 ? 1 : -1;
+                                if (sign == 0) sign = sg;
+                                else if (sg != sign) ok = false; // must be convex
+                            }
                         }
                     }
+                    snprintf(what, sizeof(what), "3D 6WA slab=%d type %d angle %d (%d): valid convex 3/4-vert & in box", slab, type, a, ha);
+                    check(what, ok);
                 }
-                snprintf(what, sizeof(what), "3D 6WA type %d angle %d (%d): valid convex 3/4-vert & in box", type, a, ha);
-                check(what, ok);
             }
         }
     }
-    // Wide-base perspective check for turn90_3d (types 7 & 8)
+    // Ground-projected turn90_3d (types 7 & 8) fills >=90% width and >=80% height with slab
     for (int t = 7; t <= 8; ++t) {
-        const std::vector<carrow::Poly3D> v = carrow::maneuver3d(t, false, 0, s6wa);
+        const std::vector<carrow::Poly3D> v = carrow::maneuver3d(t, false, 0, s6wa, true);
         int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
         for (size_t i = 0; i < v.size(); ++i)
             for (size_t k = 0; k < v[i].p.size(); ++k) {
@@ -172,37 +175,46 @@ int main() {
                 if (v[i].p[k].y < y0) y0 = v[i].p[k].y;
                 if (v[i].p[k].y > y1) y1 = v[i].p[k].y;
             }
-        snprintf(what, sizeof(what), "3D 6WA type %d fills >=80%% width & height", t);
-        check(what, (x1 - x0) * 100 >= (int)(s6wa.x1 - s6wa.x0) * 80 &&
+        snprintf(what, sizeof(what), "3D 6WA type %d fills >=90%% width & >=80%% height", t);
+        check(what, (x1 - x0) * 100 >= (int)(s6wa.x1 - s6wa.x0) * 90 &&
                     (y1 - y0) * 100 >= (int)(s6wa.y1 - s6wa.y0) * 80);
     }
-    // 3D left/right mirror symmetry
+    // 3D left/right mirror symmetry (both slab on and off)
     const int pairs3d[][2] = { {3, 4}, {5, 6}, {7, 8}, {9, 10}, {11, 12}, {13, 14} };
-    for (size_t i = 0; i < sizeof(pairs3d) / sizeof(pairs3d[0]); ++i) {
-        const std::vector<carrow::Poly3D> lv = carrow::maneuver3d(pairs3d[i][0], false, 0, s6wa);
-        const std::vector<carrow::Poly3D> rv = carrow::maneuver3d(pairs3d[i][1], false, 0, s6wa);
-        bool ok = lv.size() == rv.size();
-        int lx0 = 1 << 30, lx1 = -(1 << 30), ly0 = 1 << 30, ly1 = -(1 << 30);
-        int rx0 = 1 << 30, rx1 = -(1 << 30), ry0 = 1 << 30, ry1 = -(1 << 30);
-        for (size_t j = 0; j < lv.size(); ++j)
-            for (size_t k = 0; k < lv[j].p.size(); ++k) {
-                if (lv[j].p[k].x < lx0) lx0 = lv[j].p[k].x;
-                if (lv[j].p[k].x > lx1) lx1 = lv[j].p[k].x;
-                if (lv[j].p[k].y < ly0) ly0 = lv[j].p[k].y;
-                if (lv[j].p[k].y > ly1) ly1 = lv[j].p[k].y;
-            }
-        for (size_t j = 0; j < rv.size(); ++j)
-            for (size_t k = 0; k < rv[j].p.size(); ++k) {
-                if (rv[j].p[k].x < rx0) rx0 = rv[j].p[k].x;
-                if (rv[j].p[k].x > rx1) rx1 = rv[j].p[k].x;
-                if (rv[j].p[k].y < ry0) ry0 = rv[j].p[k].y;
-                if (rv[j].p[k].y > ry1) ry1 = rv[j].p[k].y;
-            }
-        ok = ok && abs((lx0 + rx1) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
-                   abs((lx1 + rx0) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
-                   abs(ly0 - ry0) <= 1 && abs(ly1 - ry1) <= 1;
-        snprintf(what, sizeof(what), "3D 6WA types %d and %d mirror each other", pairs3d[i][0], pairs3d[i][1]);
-        check(what, ok);
+    for (int slab = 0; slab < 2; ++slab) {
+        for (size_t i = 0; i < sizeof(pairs3d) / sizeof(pairs3d[0]); ++i) {
+            const std::vector<carrow::Poly3D> lv = carrow::maneuver3d(pairs3d[i][0], false, 0, s6wa, slab != 0);
+            const std::vector<carrow::Poly3D> rv = carrow::maneuver3d(pairs3d[i][1], false, 0, s6wa, slab != 0);
+            bool ok = lv.size() == rv.size();
+            int lx0 = 1 << 30, lx1 = -(1 << 30), ly0 = 1 << 30, ly1 = -(1 << 30);
+            int rx0 = 1 << 30, rx1 = -(1 << 30), ry0 = 1 << 30, ry1 = -(1 << 30);
+            for (size_t j = 0; j < lv.size(); ++j)
+                for (size_t k = 0; k < lv[j].p.size(); ++k) {
+                    if (lv[j].p[k].x < lx0) lx0 = lv[j].p[k].x;
+                    if (lv[j].p[k].x > lx1) lx1 = lv[j].p[k].x;
+                    if (lv[j].p[k].y < ly0) ly0 = lv[j].p[k].y;
+                    if (lv[j].p[k].y > ly1) ly1 = lv[j].p[k].y;
+                }
+            for (size_t j = 0; j < rv.size(); ++j)
+                for (size_t k = 0; k < rv[j].p.size(); ++k) {
+                    if (rv[j].p[k].x < rx0) rx0 = rv[j].p[k].x;
+                    if (rv[j].p[k].x > rx1) rx1 = rv[j].p[k].x;
+                    if (rv[j].p[k].y < ry0) ry0 = rv[j].p[k].y;
+                    if (rv[j].p[k].y > ry1) ry1 = rv[j].p[k].y;
+                }
+            ok = ok && abs((lx0 + rx1) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
+                       abs((lx1 + rx0) - (int)(s6wa.x0 + s6wa.x1)) <= 1 &&
+                       abs(ly0 - ry0) <= 1 && abs(ly1 - ry1) <= 1;
+            snprintf(what, sizeof(what), "3D 6WA slab=%d types %d and %d mirror each other", slab, pairs3d[i][0], pairs3d[i][1]);
+            check(what, ok);
+        }
+    }
+    // Slab shadow adds kRoleDim polygons before kRoleMain for ground maneuvers
+    {
+        const std::vector<carrow::Poly3D> flat = carrow::maneuver3d(7, false, 0, s6wa, false);
+        const std::vector<carrow::Poly3D> slab = carrow::maneuver3d(7, false, 0, s6wa, true);
+        check("3D slab doubles left90 poly count", slab.size() == flat.size() * 2);
+        check("3D slab starts with kRoleDim", !slab.empty() && slab[0].role == carrow::kRoleDim);
     }
     // Two-tone dim-before-main checks for forks and roundabouts
     const int twoToneTypes[] = { 3, 4, 13, 14, 28, 29, 32, 43, 46 };
