@@ -2370,7 +2370,9 @@ const char* const kOpenOnConnect = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/open-o
 const char* const kResumeOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/resume-off";
 
 
+long long g_ownFavUntil = 0;
 void pressFavourite(nbt::most::Client& most, uint16_t src, uint16_t dst, unsigned button) {
+    g_ownFavUntil = nowMs() + 500;
     most.send(favMsg(src, dst, button, 2));
     usleep(110000);
     most.send(favMsg(src, dst, button, 1));
@@ -2595,7 +2597,7 @@ void logPanelKey(const nbt::most::View& m) {
 }
 // The radio panel's skip buttons (15/0C C07: 02 next, 01 previous, 00 released; discussion 48) skip the phone's track
 // while its music plays on our source (panel_keys.hpp)
-namespace kl { bool callNow(); }   // the iPhone has a call (the cluster lists, below)
+namespace kl { bool callNow(); void overlaySet(int mode); void touchFile(const char* path, const char* text); }   // the iPhone has a call (the cluster lists, below)
 void panelSkip(const nbt::most::View& m) {
     static int last = 0;
     const int dir = panel::skip(m.data, m.len, last);
@@ -2611,11 +2613,53 @@ void panelSkip(const nbt::most::View& m) {
     wheelKeyLine(key, 0, what);
 }
 // Dashboard volume knob (15/0C C01: 02 01 right, 01 01 left, 00 00 released) and mute button (15/0C C04: 01 pressed)
+void handleFavouriteKey(const nbt::most::View& m, long long now) {
+    static uint8_t prevFav[8] = {0};
+    static long long lastFavAct = 0;
+    if (now < g_ownFavUntil) {
+        for (int i = 0; i < 8; ++i) prevFav[i] = m.data[i];
+        return;
+    }
+    for (int i = 0; i < 8; ++i) {
+        const uint8_t cur = m.data[i];
+        if (prevFav[i] != 2 && cur == 2 && now - lastFavAct >= 350) {
+            if (i == 0) {
+                // Fav 1: return to AA screen
+                kl::touchFile("/fs/ram3/nbt-aa-show", "fav");
+                lastFavAct = now;
+                printf("[Fav] 1 -> show AA screen\n");
+            } else if (i == 1) {
+                // Fav 2: toggle overlay ON/OFF
+                const int curOff = access("/fs/ram3/nbt-aa-panel-off", F_OK) == 0;
+                kl::overlaySet(curOff ? (access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0 ? 1 : 0) : 2);
+                lastFavAct = now;
+                printf("[Fav] 2 -> overlay %s\n", curOff ? "ON" : "OFF");
+            } else if (i == 2) {
+                // Fav 3: toggle overlay Page 1 <-> Page 2
+                const int curP2 = access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0;
+                kl::overlaySet(curP2 ? 0 : 1);
+                lastFavAct = now;
+                printf("[Fav] 3 -> overlay page %d\n", curP2 ? 1 : 2);
+            } else if (i == 7) {
+                // Fav 8: force MOST2 reconnect + brief UI feedback marker
+                kl::touchFile("/fs/ram3/f11-most-retry", "fav\n");
+                kl::touchFile("/fs/ram3/f11-most-retry-ui", "fav\n");
+                lastFavAct = now;
+                printf("[Fav] 8 -> MOST2 force reconnect\n");
+            }
+        }
+        prevFav[i] = cur;
+    }
+}
 void onVolKnob(const nbt::most::View& m, void*) {
     if (m.fkt != 0xC01 && m.fkt != 0xC04) logPanelKey(m);
     if (m.fkt == panel::kFkt) { panelSkip(m); return; }
     if (m.len < 1) return;
     const long long now = nowMs();
+    if (m.fkt == 0xC02 && m.len >= 8) {
+        handleFavouriteKey(m, now);
+        return;
+    }
     if (m.fkt == 0xC04) {
         if (m.data[0] == 0x01) { cancelVolRestore(); g_muteKeyAt = g_volKeyAt = now; }
     } else if (m.fkt == 0xC01) {
@@ -3670,9 +3714,11 @@ void menuList(unsigned focus) {
         if (!v.empty() && v[0] != '-') snprintf(b, sizeof(b), "%.0f", atof(v.c_str()));
         avg = std::string("Average ") + b + " km/h";
     }
+    const bool f11On = access("/fs/ram3/f11-overlay-off", F_OK) != 0 &&
+        (access("/fs/ram3/f11-most-live", F_OK) == 0 || access("/fs/ram3/nbt-f11-diag-overlay", F_OK) == 0);
     add(kombi::stationRow(avg), "avg");
-    add(kombi::stationRow("Trip"), "mode 0");
-    add(kombi::stationRow("Vehicle"), "mode 1");
+    add(kombi::stationRow(f11On ? "F11 Page 1" : "Trip"), "mode 0");
+    add(kombi::stationRow(f11On ? "F11 Page 2" : "Vehicle"), "mode 1");
     add(kombi::stationRow("Hidden"), "mode 2");
     add(kombi::stationRow("Large"), "mode 3");
     const bool alt = access(rt("decoder.altoverlay").c_str(), F_OK) == 0;

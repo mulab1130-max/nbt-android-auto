@@ -1,11 +1,26 @@
 #ifndef F11_PANEL_H
 #define F11_PANEL_H
 #include "../../f11_most_row.h"
-#include <stdlib.h>
+#include <dirent.h>
+#include <errno.h>
 #include <math.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #define F11_LIVE "/fs/ram3/f11-most-live"
+#define F11_PROBE_PAUSE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/f11-probe-pause"
+#define F11_MOST2_ON "/var/opt/hmi/data/rw/NbtAndroidAutoRT/most2.on"
+#define F11_MOST2_OFF "/var/opt/hmi/data/rw/NbtAndroidAutoRT/most.off"
 #define F11_HSFZ "/fs/ram3/nbt-f11-diag-overlay"
+#define F11_TRIP_SUMMARY "/fs/ram3/f11-trip-summary.json"
+#define F11_TRIPS_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/trips"
+#define F11_TRIPS_PENDING_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/trips/pending"
+#define F11_TRIP_MAX_PENDING 60
+#define F11_MOST_RETRY_FLAG "/fs/ram3/f11-most-retry"
+#define F11_MOST_RETRY_UI "/fs/ram3/f11-most-retry-ui"
+#define F11_TANK_L 70.0
 
 // On this F11 the observed CDS sequence is 3,5,2,5,6,...,12.
 static inline const char *f11_gear(int code) {
@@ -16,7 +31,8 @@ static inline const char *f11_gear(int code) {
 
 struct f11_sample {
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
-    int mask,dpf,xdrv_ok,regen,req,blocked,since,avg;
+    double iat,accel,post_ic;
+    int mask,dpf,xdrv_ok,has_post_ic,regen,req,blocked,since,avg;
 };
 
 // Reserve a fixed separator. The rear hatch stays anchored to the track
@@ -72,6 +88,331 @@ static inline void f11_duration(const struct f11_cycle *c,char *out,size_t size)
     snprintf(out,size,"%02lld:%02lld",seconds/60,seconds%60);
 }
 
+/* In-memory per-trip 1-row summary aggregator (zero extra CAN traffic).
+ * Includes anti-misdiagnosis fields: ambient_c, start_clt_c, cold_start,
+ * warmup_to_75c_s, conditional diffP (idle vs load), dpf_regen_interrupted. */
+struct f11_trip_stats {
+    char tx_id[48];
+    long long started_ms, last_ms;
+    int samples;
+    int has_start_clt, cold_start, warmup_to_75c_s;
+    double start_clt_c;
+    int has_ambient, has_fuel, has_range, has_soc, has_avg_cons;
+    double ambient_c, fuel_l, range_km, battery_soc_pct, avg_cons_l100;
+    int trip_km, trip_min;
+    int batt_cnt, has_max_clt, has_max_eoil, has_max_atf, has_max_boost, has_max_egt;
+    double min_batt_v, batt_sum;
+    double max_clt_c, max_eoil_c, max_atf_c, max_boost_bar, max_egt_c;
+    int has_last_clt, has_last_eoil, has_last_iat, has_last_atf, has_last_boost, has_last_batt;
+    double last_clt_c, last_eoil_c, last_iat_c, last_atf_c, last_boost_bar, last_batt_v;
+    int diffp_idle_cnt, diffp_load_cnt;
+    double diffp_idle_sum, diffp_load_sum;
+    int dpf_valid, dpf_since_km, dpf_avg_km;
+    double dpf_soot_g, dpf_ash_g;
+    int dpf_regen_seen, dpf_regen_interrupted;
+    long long last_write_ms, last_persist_ms;
+};
+
+static inline void f11_trip_ensure_tx_id(struct f11_trip_stats *t, long long now_ms, int pid) {
+    if (t->tx_id[0] != '\0') return;
+    time_t epoch = time(NULL);
+    if (epoch >= 1577836800) {
+        struct tm gtm;
+        if (gmtime_r(&epoch, &gtm)) {
+            snprintf(t->tx_id, sizeof(t->tx_id),
+                     "nbt_%04d%02d%02d_%02d%02d%02d_%d",
+                     gtm.tm_year + 1900, gtm.tm_mon + 1, gtm.tm_mday,
+                     gtm.tm_hour, gtm.tm_min, gtm.tm_sec, pid);
+            return;
+        }
+    }
+    long long tail = now_ms >= 0 ? (now_ms % 1000000LL) : 0;
+    snprintf(t->tx_id, sizeof(t->tx_id), "nbt_boot_%d_%lld", pid, tail);
+}
+
+static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
+                                   const struct f11_sample *v, int conn,
+                                   int has_amb, double amb,
+                                   int has_fuel, double fuel,
+                                   int has_rng, double rng,
+                                   int has_soc, double soc,
+                                   int has_avg, double avg,
+                                   int trip_km, int trip_min) {
+    if (!t->started_ms && (conn || has_fuel || has_amb)) {
+        t->started_ms = now;
+        t->warmup_to_75c_s = -1;
+    }
+    if (now > 0) t->last_ms = now;
+    if (has_amb) { t->has_ambient = 1; t->ambient_c = amb; }
+    if (has_fuel) { t->has_fuel = 1; t->fuel_l = fuel; }
+    if (has_rng) { t->has_range = 1; t->range_km = rng; }
+    if (has_soc && soc >= 0 && soc < 255) { t->has_soc = 1; t->battery_soc_pct = soc; }
+    if (has_avg && avg > 0 && avg < 99.0) { t->has_avg_cons = 1; t->avg_cons_l100 = avg; }
+    if (trip_km >= 0) t->trip_km = trip_km;
+    if (trip_min >= 0) t->trip_min = trip_min;
+
+    if (!conn || !v) return;
+    t->samples++;
+
+    if (v->mask & 8) {
+        t->has_last_iat = 1;
+        t->last_iat_c = v->iat;
+    }
+    if (v->mask & 32) {
+        t->has_last_clt = 1;
+        t->last_clt_c = v->clt;
+        if (!t->has_start_clt) {
+            t->has_start_clt = 1;
+            t->start_clt_c = v->clt;
+            t->cold_start = v->clt < 30.0 ? 1 : 0;
+            t->warmup_to_75c_s = v->clt >= 75.0 ? 0 : -1;
+        } else if (t->cold_start && t->warmup_to_75c_s < 0 && v->clt >= 75.0 && t->started_ms > 0) {
+            t->warmup_to_75c_s = (int)((now - t->started_ms) / 1000);
+        }
+        if (!t->has_max_clt || v->clt > t->max_clt_c) {
+            t->has_max_clt = 1;
+            t->max_clt_c = v->clt;
+        }
+    }
+    if (v->mask & 64) {
+        if (v->batt > 6.0 && v->batt < 18.0) {
+            t->has_last_batt = 1;
+            t->last_batt_v = v->batt;
+            if (t->batt_cnt == 0 || v->batt < t->min_batt_v) t->min_batt_v = v->batt;
+            t->batt_sum += v->batt;
+            t->batt_cnt++;
+        }
+    }
+    if (v->mask & 128) {
+        t->has_last_atf = 1;
+        t->last_atf_c = v->atf;
+        if (!t->has_max_atf || v->atf > t->max_atf_c) {
+            t->has_max_atf = 1;
+            t->max_atf_c = v->atf;
+        }
+    }
+    if (v->mask & 256) {
+        t->has_last_eoil = 1;
+        t->last_eoil_c = v->eoil;
+        if (!t->has_max_eoil || v->eoil > t->max_eoil_c) {
+            t->has_max_eoil = 1;
+            t->max_eoil_c = v->eoil;
+        }
+    }
+    if ((v->mask & 6) == 6) {
+        t->has_last_boost = 1;
+        t->last_boost_bar = v->boost;
+        if (!t->has_max_boost || v->boost > t->max_boost_bar) {
+            t->has_max_boost = 1;
+            t->max_boost_bar = v->boost;
+        }
+    }
+    if (v->dpf || (v->mask & 256)) {
+        if (!t->has_max_egt || v->egt > t->max_egt_c) {
+            t->has_max_egt = 1;
+            t->max_egt_c = v->egt;
+        }
+    }
+    if (v->dpf) {
+        t->dpf_valid = 1;
+        t->dpf_soot_g = v->soot;
+        t->dpf_ash_g = v->ash;
+        t->dpf_since_km = v->since;
+        t->dpf_avg_km = v->avg;
+        if (v->regen) {
+            t->dpf_regen_seen = 1;
+            t->dpf_regen_interrupted = 1;
+        } else {
+            /* Mark interrupted only if regen stopped while soot stayed elevated (>15g). */
+            t->dpf_regen_interrupted = (t->dpf_regen_seen && v->soot > 15.0) ? 1 : 0;
+        }
+        if ((v->mask & 1) && v->rpm > 100.0 && v->rpm < 900.0 && v->diffp >= -20.0 && v->diffp < 200.0) {
+            t->diffp_idle_sum += v->diffp;
+            t->diffp_idle_cnt++;
+        } else if ((((v->mask & 6) == 6) && v->boost > 0.8) || ((v->mask & 1) && v->rpm > 2200.0)) {
+            if (v->diffp >= -20.0 && v->diffp < 600.0) {
+                t->diffp_load_sum += v->diffp;
+                t->diffp_load_cnt++;
+            }
+        }
+    }
+}
+
+static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf, size_t cap) {
+    char amb[24] = "null", fuel[24] = "null", fuelp[24] = "null", rng[24] = "null", soc[24] = "null";
+    char avgc[24] = "null", minb[24] = "null", avgb[24] = "null", battv[24] = "null";
+    char lclt[24] = "null", leoil[24] = "null", liat[24] = "null", latf[24] = "null", bst[24] = "null";
+    char sclt[24] = "null", wup[24] = "null";
+    char mclt[24] = "null", meoil[24] = "null", matf[24] = "null", mbst[24] = "null", megt[24] = "null";
+    char di[24] = "null", dl[24] = "null";
+    char soot[24] = "null", ash[24] = "null", since[24] = "null", davg[24] = "null";
+    char scanned[32] = "";
+    char memo[160] = "";
+    char raw_esc[320] = "";
+    const char *tx = t->tx_id[0] ? t->tx_id : "nbt_unsaved";
+
+    time_t epoch = time(NULL);
+    if (epoch >= 1577836800) {
+        struct tm gtm;
+        if (gmtime_r(&epoch, &gtm)) {
+            snprintf(scanned, sizeof scanned, "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                     gtm.tm_year + 1900, gtm.tm_mon + 1, gtm.tm_mday,
+                     gtm.tm_hour, gtm.tm_min, gtm.tm_sec);
+        }
+    }
+
+    if (t->has_ambient) snprintf(amb, sizeof amb, "%.1f", t->ambient_c);
+    if (t->has_fuel) {
+        double pct = (t->fuel_l / F11_TANK_L) * 100.0;
+        if (pct < 0.0) pct = 0.0;
+        if (pct > 100.0) pct = 100.0;
+        snprintf(fuel, sizeof fuel, "%.1f", t->fuel_l);
+        snprintf(fuelp, sizeof fuelp, "%.1f", pct);
+    }
+    if (t->has_range) snprintf(rng, sizeof rng, "%.0f", t->range_km);
+    if (t->has_soc) snprintf(soc, sizeof soc, "%.0f", t->battery_soc_pct);
+    if (t->has_avg_cons) snprintf(avgc, sizeof avgc, "%.1f", t->avg_cons_l100);
+    if (t->batt_cnt > 0) {
+        snprintf(minb, sizeof minb, "%.2f", t->min_batt_v);
+        snprintf(avgb, sizeof avgb, "%.2f", t->batt_sum / t->batt_cnt);
+        snprintf(battv, sizeof battv, "%.2f", t->batt_sum / t->batt_cnt);
+    } else if (t->has_last_batt) {
+        snprintf(battv, sizeof battv, "%.2f", t->last_batt_v);
+    }
+    if (t->has_last_clt) snprintf(lclt, sizeof lclt, "%.0f", t->last_clt_c);
+    if (t->has_last_eoil) snprintf(leoil, sizeof leoil, "%.1f", t->last_eoil_c);
+    if (t->has_last_iat) snprintf(liat, sizeof liat, "%.0f", t->last_iat_c);
+    if (t->has_last_atf) snprintf(latf, sizeof latf, "%.0f", t->last_atf_c);
+    if (t->has_max_boost) snprintf(bst, sizeof bst, "%.2f", t->max_boost_bar);
+    else if (t->has_last_boost) snprintf(bst, sizeof bst, "%.2f", t->last_boost_bar);
+    if (t->has_start_clt) snprintf(sclt, sizeof sclt, "%.0f", t->start_clt_c);
+    if (t->warmup_to_75c_s >= 0) snprintf(wup, sizeof wup, "%d", t->warmup_to_75c_s);
+    if (t->has_max_clt) snprintf(mclt, sizeof mclt, "%.0f", t->max_clt_c);
+    if (t->has_max_eoil) snprintf(meoil, sizeof meoil, "%.1f", t->max_eoil_c);
+    if (t->has_max_atf) snprintf(matf, sizeof matf, "%.0f", t->max_atf_c);
+    if (t->has_max_boost) snprintf(mbst, sizeof mbst, "%.2f", t->max_boost_bar);
+    if (t->has_max_egt) snprintf(megt, sizeof megt, "%.0f", t->max_egt_c);
+    if (t->diffp_idle_cnt > 0) snprintf(di, sizeof di, "%.1f", t->diffp_idle_sum / t->diffp_idle_cnt);
+    if (t->diffp_load_cnt > 0) snprintf(dl, sizeof dl, "%.1f", t->diffp_load_sum / t->diffp_load_cnt);
+    if (t->dpf_valid) {
+        snprintf(soot, sizeof soot, "%.2f", t->dpf_soot_g);
+        snprintf(ash, sizeof ash, "%.2f", t->dpf_ash_g);
+        snprintf(since, sizeof since, "%d", t->dpf_since_km);
+        snprintf(davg, sizeof davg, "%d", t->dpf_avg_km);
+    }
+
+    snprintf(raw_esc, sizeof raw_esc,
+        "{\\\"samples\\\":%d,\\\"trip_km\\\":%d,\\\"trip_min\\\":%d,"
+        "\\\"avg_cons_l100\\\":%s,\\\"cold_start\\\":%d,"
+        "\\\"dpf_ash_g\\\":%s,\\\"dpf_since_km\\\":%s,\\\"dpf_avg_km\\\":%s,\\\"max_egt_c\\\":%s}",
+        t->samples, t->trip_km, t->trip_min, avgc, t->cold_start, ash, since, davg, megt);
+
+    if (t->dpf_valid) {
+        snprintf(memo, sizeof memo, "trip %dkm %dm, samples %d, ash %.1fg, since %d/%dkm",
+                 t->trip_km, t->trip_min, t->samples, t->dpf_ash_g, t->dpf_since_km, t->dpf_avg_km);
+    } else {
+        snprintf(memo, sizeof memo, "trip %dkm %dm, samples %d",
+                 t->trip_km, t->trip_min, t->samples);
+    }
+
+    return snprintf(buf, cap,
+        "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\","
+        "\"odometer_km\":null,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
+        "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
+        "\"dpf_soot\":%s,\"dtc_codes\":\"\","
+        "\"fuel_l\":%s,\"range_km\":%s,\"battery_soc_pct\":%s,"
+        "\"ambient_temp_c\":%s,\"start_clt_c\":%s,\"warmup_to_75c_s\":%s,"
+        "\"min_batt_v\":%s,\"max_clt_c\":%s,\"max_eoil_c\":%s,\"max_atf_c\":%s,"
+        "\"diffp_idle_hpa\":%s,\"diffp_load_hpa\":%s,\"dpf_regen_interrupted\":%d,"
+        "\"raw_json\":\"%s\",\"memo\":\"%s\","
+        "\"samples\":%d,\"trip_km\":%d,\"trip_min\":%d,\"avg_cons_l100\":%s,"
+        "\"cold_start\":%d,\"avg_batt_v\":%s,\"max_boost_bar\":%s,\"max_egt_c\":%s,"
+        "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
+        tx, scanned,
+        battv, lclt, leoil,
+        liat, fuelp, bst, latf,
+        soot,
+        fuel, rng, soc,
+        amb, sclt, wup,
+        minb, mclt, meoil, matf,
+        di, dl, t->dpf_regen_interrupted,
+        raw_esc, memo,
+        t->samples, t->trip_km, t->trip_min, avgc,
+        t->cold_start, avgb, mbst, megt,
+        soot, ash, since, davg);
+}
+
+struct f11_trip_file_entry {
+    char name[96];
+    time_t mtime;
+};
+
+static inline int f11_trip_entry_cmp(const void *a, const void *b) {
+    const struct f11_trip_file_entry *ea = (const struct f11_trip_file_entry *)a;
+    const struct f11_trip_file_entry *eb = (const struct f11_trip_file_entry *)b;
+    if (ea->mtime < eb->mtime) return -1;
+    if (ea->mtime > eb->mtime) return 1;
+    return strcmp(ea->name, eb->name);
+}
+
+static inline void f11_trip_prune_pending(const char *dir_path, int max_files) {
+    if (!dir_path || max_files <= 0) return;
+    DIR *d = opendir(dir_path);
+    if (!d) return;
+    struct f11_trip_file_entry entries[128];
+    int count = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && count < 128) {
+        size_t len = strlen(de->d_name);
+        if (len < 6 || len >= sizeof(entries[0].name)) continue;
+        if (strcmp(de->d_name + len - 5, ".json") != 0) continue;
+        char full[256];
+        int fn = snprintf(full, sizeof(full), "%s/%s", dir_path, de->d_name);
+        if (fn <= 0 || fn >= (int)sizeof(full)) continue;
+        struct stat st;
+        if (stat(full, &st) != 0) continue;
+        strcpy(entries[count].name, de->d_name);
+        entries[count].mtime = st.st_mtime;
+        count++;
+    }
+    closedir(d);
+    if (count <= max_files) return;
+    qsort(entries, (size_t)count, sizeof(entries[0]), f11_trip_entry_cmp);
+    int remove_n = count - max_files;
+    for (int i = 0; i < remove_n; ++i) {
+        char full[256];
+        int fn = snprintf(full, sizeof(full), "%s/%s", dir_path, entries[i].name);
+        if (fn > 0 && fn < (int)sizeof(full)) unlink(full);
+    }
+}
+
+static inline int f11_trip_persist_pending(struct f11_trip_stats *t,
+                                           const char *pending_dir,
+                                           long long now_ms, int pid,
+                                           int max_files) {
+    if (!t || !pending_dir || !pending_dir[0]) return -1;
+    f11_trip_ensure_tx_id(t, now_ms, pid);
+    char json[2048];
+    int n = f11_trip_format_json(t, json, sizeof(json));
+    if (n <= 0 || n >= (int)sizeof(json)) return -2;
+    char final_path[256], tmp_path[264];
+    int pn = snprintf(final_path, sizeof(final_path), "%s/%s.json", pending_dir, t->tx_id);
+    int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", final_path);
+    if (pn <= 0 || pn >= (int)sizeof(final_path) || tn <= 0 || tn >= (int)sizeof(tmp_path)) return -3;
+    FILE *fp = fopen(tmp_path, "w");
+    if (!fp) return -4;
+    if (fputs(json, fp) == EOF || fclose(fp) != 0) {
+        unlink(tmp_path);
+        return -5;
+    }
+    if (rename(tmp_path, final_path) != 0) {
+        unlink(tmp_path);
+        return -6;
+    }
+    f11_trip_prune_pending(pending_dir, max_files);
+    return 0;
+}
+
 static inline int f11_num(const char *json,const char *key,double *v) {
     const char *p=strstr(json,key);
     if (!p) return 0;
@@ -107,11 +448,14 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             s->mask=(int)mask;
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;
             if (!FIELD("boost",s->boost)) s->mask &= ~6;
+            if (!FIELD("intake",s->iat)) s->mask &= ~8;
+            if (!FIELD("accel",s->accel)) s->mask &= ~16;
             if (!FIELD("coolant",s->clt)) s->mask &= ~32;
             if (!FIELD("batt_v",s->batt)) s->mask &= ~64;
             if (!FIELD("trans_oil",s->atf)) s->mask &= ~128;
             if ((s->mask&256) && !(FIELD("engine_oil",s->eoil) &&
                 FIELD("eng_trq",s->eng_trq) && FIELD("egt_pre_dpf",s->egt))) s->mask &= ~256;
+            s->has_post_ic = (s->mask&256) && FIELD("post_ic",s->post_ic);
         } else {
             double valid;
             s->xdrv_ok=FIELD("xdrv_ok",valid) && valid==1 && FIELD("xdrv_f",s->xdrv_f);

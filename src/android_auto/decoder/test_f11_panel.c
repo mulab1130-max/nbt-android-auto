@@ -78,9 +78,86 @@ static void test_split(void) {
     }
 }
 
+static void test_trip_summary_and_queue(void) {
+    struct f11_trip_stats t;
+    struct f11_sample v;
+    char json[2048];
+    memset(&t, 0, sizeof t);
+    memset(&v, 0, sizeof v);
+    v.mask = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256;
+    v.rpm = 780;
+    v.boost = 0.95;
+    v.iat = 24.0;
+    v.accel = 15.0;
+    v.clt = 22.0;
+    v.batt = 14.1;
+    v.atf = 45.0;
+    v.eoil = 60.0;
+    v.egt = 280.0;
+    v.dpf = 1;
+    v.soot = 18.2;
+    v.ash = 4.8;
+    v.diffp = 9.0;
+    v.since = 167;
+    v.avg = 448;
+    f11_trip_update(&t, 1000, &v, 1, 1, 12.5, 1, 35.0, 1, 520.0, 1, 86.0, 1, 7.2, 12, 25);
+    v.rpm = 2500;
+    v.clt = 82.0;
+    v.batt = 13.8;
+    v.atf = 70.0;
+    v.eoil = 95.5;
+    v.diffp = 42.0;
+    f11_trip_update(&t, 121000, &v, 1, 1, 12.0, 1, 35.0, 1, 510.0, 1, 85.0, 1, 7.1, 15, 27);
+    f11_trip_ensure_tx_id(&t, 121000, 4242);
+    assert(strncmp(t.tx_id, "nbt_", 4) == 0);
+    assert(t.cold_start == 1 && t.warmup_to_75c_s == 120);
+    assert(fabs(t.min_batt_v - 13.8) < 0.01);
+    assert(t.diffp_idle_cnt == 1 && t.diffp_load_cnt == 1);
+    int n = f11_trip_format_json(&t, json, sizeof json);
+    assert(n > 0 && n < (int)sizeof json);
+    const char *keys[] = {
+        "\"tx_id\":", "\"scanned_at\":", "\"source\":\"nbt_most2_trip\"",
+        "\"odometer_km\":null", "\"battery_v\":", "\"coolant_c\":", "\"oil_c\":",
+        "\"intake_c\":", "\"fuel_pct\":50.0", "\"boost_bar\":", "\"atf_c\":",
+        "\"dpf_soot\":", "\"dtc_codes\":", "\"fuel_l\":", "\"range_km\":",
+        "\"battery_soc_pct\":", "\"ambient_temp_c\":", "\"start_clt_c\":",
+        "\"warmup_to_75c_s\":120", "\"min_batt_v\":", "\"max_clt_c\":",
+        "\"max_eoil_c\":", "\"max_atf_c\":", "\"diffp_idle_hpa\":",
+        "\"diffp_load_hpa\":", "\"dpf_regen_interrupted\":0", "\"raw_json\":", "\"memo\":"
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i)
+        assert(strstr(json, keys[i]) != NULL);
+    /* Verify atomic persist & 60-file prune */
+    const char *dir = "build/most2/test-trips-pending";
+    mkdir("build/most2", 0755);
+    mkdir(dir, 0755);
+    for (int i = 0; i < 65; ++i) {
+        snprintf(t.tx_id, sizeof(t.tx_id), "nbt_test_%03d", i);
+        assert(f11_trip_persist_pending(&t, dir, 1000 + i, 100 + i, F11_TRIP_MAX_PENDING) == 0);
+    }
+    DIR *d = opendir(dir);
+    assert(d != NULL);
+    int left = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        size_t len = strlen(de->d_name);
+        if (len >= 6 && strcmp(de->d_name + len - 5, ".json") == 0) left++;
+    }
+    closedir(d);
+    assert(left == F11_TRIP_MAX_PENDING);
+    for (int i = 0; i < 65; ++i) {
+        char p[256];
+        snprintf(p, sizeof(p), "%s/nbt_test_%03d.json", dir, i);
+        unlink(p);
+    }
+    rmdir(dir);
+    puts("F11 28-column trip summary and pending queue prune tests passed");
+}
+
 int main(void) {
     test_split();
     test_regen();
+    test_trip_summary_and_queue();
     const char *expected[]={"--","N","R","P","D","D1","D2","D3","D4","D5","D6","D7","D8","--","--","P"};
     for (int i=0;i<16;++i) assert(!strcmp(f11_gear(i),expected[i]));
     assert(!strcmp(f11_gear(-1),"--"));

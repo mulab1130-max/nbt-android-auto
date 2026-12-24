@@ -11,6 +11,8 @@ Push-Location "$root/src/android_auto/knob"
 try {
     qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_cluster.cpp ref/dsi_client.cpp ref/most/client.cpp -o "$out/nbt_cluster" -lm
     if ($LASTEXITCODE) { throw 'cluster build failed' }
+    qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_knob.cpp ref/dsi_client.cpp ref/most/client.cpp ref/car/ccs_input.cpp -o "$out/nbt_knob"
+    if ($LASTEXITCODE) { throw 'knob build failed' }
     # Use headers and QNX static libraries from the same completed full build.
     $ff = Get-ChildItem "$root/build/qnx-build-*/work/ffmpeg-lib/libavcodec.a" |
         Where-Object { Test-Path "$($_.DirectoryName)/include/libavutil/avconfig.h" } |

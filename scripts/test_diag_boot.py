@@ -7,7 +7,7 @@ import unittest
 
 
 class SupervisorTests(unittest.TestCase):
-    def simulate(self, setup, ticks=10):
+    def simulate(self, setup, ticks=10, most2=False, events=False):
         script = Path(__file__).with_name("nbt-aa-boot.sh").read_text(encoding="utf-8")
         block = script.split('    echo "diagd supervisor started', 1)[1]
         block = block[block.index("    while kill"):block.index('    echo "diagd supervisor ended')]
@@ -20,19 +20,29 @@ class SupervisorTests(unittest.TestCase):
         fragment = "\n".join(lines).replace("/fs/ram3/", "./")
         self.assertNotIn("/var/", fragment)
         self.assertNotIn("/fs/", fragment)
+        # The fake daemon is a placeholder, not a real executable.
+        fragment = fragment.replace('test -x "$diagd"', 'test -f "$diagd"')
         prefix = """
 set -e
-R=. P=. lease=owner service_pid=9
+R=. P=. lease=owner service_pid=9 diagd=./fake_diagd probe_pause=./f11-probe-pause probe_paused=./f11-probe-paused
 tick=0 oldest=-60 middle=-60 newest=-60
 kill() { test "$tick" -lt "$limit"; }
 pidin() { if test -f live; then echo nbt_diagd_x86; fi; }
+run_most2_retry() { test ! -e "$probe_pause" && echo MOST2 $tick; rm -f f11-most-retry; }
+: > fake_diagd
 sleep() { step; }
 """
-        code = prefix + f"limit={ticks}\nstep() {{ {setup}; }}\nstep\n" + fragment
+        code = prefix + f"limit={ticks}\nstep() {{ {setup}; }}\n"
+        if most2:
+            code += "most_test=2; : > most2.on\n"
+        code += "step\n" + fragment
         with tempfile.TemporaryDirectory() as temp:
             run = subprocess.run([shutil.which("bash") or "sh", "-s"], input=code,
                                  text=True, capture_output=True, cwd=temp, timeout=30)
         self.assertEqual(run.returncode, 0, run.stderr)
+        if events:
+            return [line for line in run.stdout.splitlines() if line.startswith("START ") or
+                    (line.startswith("MOST2 ") and line.split()[1].isdigit())]
         return [int(s.split()[1]) for s in run.stdout.splitlines() if s.startswith("START ")]
 
     def test_late_lock(self):
@@ -57,6 +67,31 @@ sleep() { step; }
     def test_limit(self):
         self.assertEqual(self.simulate(": > service.lock", 61), [0, 6, 12, 60])
 
+    def test_probe_pause_blocks_both_readers_and_retry_returns_most2(self):
+        setup = (
+            ': > service.lock; '
+            'if test "$tick" -eq 0; then : > f11-probe-pause; fi; '
+            'if test "$tick" -eq 1; then : > f11-most-retry; fi'
+        )
+        out = self.simulate(setup, ticks=3, most2=True, events=True)
+        self.assertEqual(out, ["MOST2 2"])
+
+    def test_probe_pause_does_not_resume_through_other_diagnostic_lease(self):
+        setup = ": > service.lock; : > f11-probe-pause; : > f11-most-retry; : > owner"
+        self.assertEqual(self.simulate(setup, most2=True, events=True), [])
+
+    def test_most2_supervisor_never_starts_hsfz_without_retry(self):
+        self.assertEqual(self.simulate(": > service.lock", ticks=3, most2=True, events=True),
+                         ["MOST2 0", "MOST2 1", "MOST2 2"])
+
+    def test_retry_helper_wired_in_diagd_loop(self):
+        script = Path(__file__).with_name("nbt-aa-boot.sh").read_text(encoding="utf-8")
+        self.assertIn("run_most2_retry() {", script)
+        block = script.split('    echo "diagd supervisor started', 1)[1]
+        block = block[block.index("    while kill"):block.index('    echo "diagd supervisor ended')]
+        self.assertIn("run_most2_retry", block)
+        self.assertNotIn("--live-telemetry", block)
+
 
 class Most2BootTests(unittest.TestCase):
     def simulate_most2(self, fake_rc_seq, fake_err="", flags=(), extra_hook=""):
@@ -75,11 +110,13 @@ class Most2BootTests(unittest.TestCase):
         fragment = "\n".join(lines).replace("/fs/ram3/", "./")
         self.assertNotIn("/var/", fragment)
         self.assertNotIn("/fs/", fragment)
+        # The test replaces most_dde with a shell function.
+        fragment = fragment.replace('test -x "$S/most_dde"', 'test -f "$S/most_dde"')
         rc_case = "\n".join(f"    {i}) r={rc} ;;" for i, rc in enumerate(fake_rc_seq, 1))
         prefix = f"""
 set +e
-P=. R=. S=. lease=owner service_pid=9
-: > most_dde && chmod 700 most_dde
+P=. R=. S=. lease=owner service_pid=9 probe_pause=./f11-probe-pause
+: > most_dde
 : > service.lock
 : > f11-most-live
 for f in {" ".join(flags)}; do : > "$f"; done
