@@ -12,3 +12,7 @@ Follow the [documented NBT reset procedure](src/idrive/reboot/README.md).
 For coordinated F11 work, Codex and Antigravity should read the local sibling file
 `../f11-project/AGENTS.md` when available and follow its shared workflow.
 Keep these head unit safety rules in force. Never infer the installed build from Git HEAD.
+
+Before starting coordinated development, check ownership and run the sibling
+`../f11-project/Sync-Workspace.ps1` from PowerShell. Resolve BLOCKED or REVIEW
+before starting new work. Recheck after pushing component changes.
