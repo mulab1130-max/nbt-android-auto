@@ -228,6 +228,29 @@ int main() {
         snprintf(what, sizeof(what), "3D type %d has dim before main", twoToneTypes[i]);
         check(what, sawDim && sawMain && dimBeforeMain);
     }
+    // Both tips should remain distinct on the projected HUD plane with either slab setting.
+    const int forkTypes[] = {3, 4, 13, 14, 28};
+    for (int slab = 0; slab <= 1; ++slab)
+        for (size_t i = 0; i < sizeof(forkTypes) / sizeof(forkTypes[0]); ++i) {
+            const int type = forkTypes[i];
+            const int towardActive = type % 2 ? -1 : 1;
+            const std::vector<carrow::Poly3D> v = carrow::maneuver3d(type, false, 0, s6wa, slab != 0);
+            const bool hasTips = v.size() >= 3 && v[1].role == carrow::kRoleDim && v[1].p.size() == 3
+                && v.back().role == carrow::kRoleMain && v.back().p.size() == 3;
+            int gap = -1;
+            if (hasTips) {
+                int dimEdge = -1000, activeEdge = 1000;
+                for (size_t k = 0; k < 3; ++k) {
+                    const int dimX = towardActive * v[1].p[k].x;
+                    const int activeX = towardActive * v.back().p[k].x;
+                    if (dimX > dimEdge) dimEdge = dimX;
+                    if (activeX < activeEdge) activeEdge = activeX;
+                }
+                gap = activeEdge - dimEdge;
+            }
+            snprintf(what, sizeof(what), "3D fork type %d slab=%d: at least 10 units between tips (got %d)", type, slab, gap);
+            check(what, gap >= 10);
+        }
     // 150m / 350m color inversion rules
     check("inv: straight never inverts", !carrow::shouldInvertColor(0, 50, false) && !carrow::shouldInvertColor(1, 50, true) && !carrow::shouldInvertColor(2, 50, true));
     check("inv: destination never inverts", !carrow::shouldInvertColor(39, 10, false) && !carrow::shouldInvertColor(42, 10, true));

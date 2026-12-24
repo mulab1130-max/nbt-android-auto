@@ -161,11 +161,11 @@ inline bool shouldGlueNext(const std::vector<unsigned>& c, size_t nextPos) {
 // first, separate a leading road/junction name from its destination list when a
 // clause overflows, keep short '·'/'/' pairs intact unless a single token exceeds
 // maxCols, and drop orphan trailing "방면"/"방향"/"쪽" pages.
-inline std::string roadPage(const std::string& utf8, unsigned page, int maxCols = 16) {
+inline std::vector<unsigned> roadPagePoints(const std::string& utf8, unsigned page, int maxCols, int fieldCols) {
     const std::vector<unsigned> raw = codePoints(utf8);
     const std::vector<unsigned> s = trimRoad(raw, 0, raw.size());
     const int cols = width(s, s.size());
-    if (cols <= maxCols || cols == (int)s.size()) return coded(fitStreet(s, 21));
+    if (cols <= maxCols || cols == (int)s.size()) return fitStreet(s, fieldCols);
 
     // 1) Split into trimmed clauses on ','
     std::vector<std::vector<unsigned> > clauses;
@@ -177,7 +177,7 @@ inline std::string roadPage(const std::string& utf8, unsigned page, int maxCols 
             start = i + 1;
         }
     }
-    if (clauses.empty()) return coded(s);
+    if (clauses.empty()) return fitStreet(s, fieldCols);
 
     // 2) Paginate each clause by semantic road-head + word boundaries ('·'/'/' as secondary break only if needed)
     std::vector<std::vector<unsigned> > pages;
@@ -239,8 +239,18 @@ inline std::string roadPage(const std::string& utf8, unsigned page, int maxCols 
             pages.pop_back();
         }
     }
-    if (pages.empty()) return coded(s);
-    return coded(pages[page % pages.size()]);
+    if (pages.empty()) return fitStreet(s, fieldCols);
+    return pages[page % pages.size()];
+}
+
+inline std::string roadPage(const std::string& utf8, unsigned page, int maxCols = 16, bool tja = false) {
+    // Select the page first. The fixed prefix must never become a page of its own.
+    std::vector<unsigned> line = roadPagePoints(utf8, page, maxCols, tja ? 17 : 21);
+    if (tja) {
+        const char prefix[] = "TJA ";
+        line.insert(line.begin(), prefix, prefix + 4);
+    }
+    return coded(line);
 }
 
 // a street from the phone (UTF-8) for the top line (maxCols: 15 on the 6WB, 21 on the 6WA HUD)

@@ -64,6 +64,7 @@ struct CameraRec {
 
 struct CameraHit {
     bool active;
+    int raw_dist_m;  // before display compensation
     int dist_m;
     uint8_t speed_kmh;
     uint8_t cam_type;    // 1..5 spot camera, 6 = active section-average zone
@@ -72,7 +73,7 @@ struct CameraHit {
     int32_t lon_e6;
     int avg_kmh;         // >0 when inside section enforcement zone
     bool over_limit;     // true when avg_kmh > speed_kmh
-    CameraHit() : active(false), dist_m(0), speed_kmh(0), cam_type(0), heading(0),
+    CameraHit() : active(false), raw_dist_m(0), dist_m(0), speed_kmh(0), cam_type(0), heading(0),
                   lat_e6(0), lon_e6(0), avg_kmh(0), over_limit(false) {}
 };
 
@@ -137,6 +138,13 @@ inline bool showStreetPhase(const CameraHit& cam, long long elapsedMs, bool hasS
     return hasStreet && cam.dist_m > 300 && !cam.over_limit && (elapsedMs / 3000) % 2 == 1;
 }
 
+// HUD lead only. Keep raw geometry for camera selection and section gates.
+inline int cameraLeadM(double kmh, long long ageMs) {
+    if (ageMs < 0 || ageMs > 2500 || !(kmh >= 5.0 && kmh <= 300.0)) return 0;
+    const double lead = kmh * 1.5 / 3.6;
+    return lead >= 30.0 ? 30 : (int)(lead + 0.5);
+}
+
 class SpeedCamEngine {
 public:
     SpeedCamEngine()
@@ -147,10 +155,10 @@ public:
           hasPrevFix_(false), prevLat_(0.0), prevLon_(0.0), prevMs_(0),
           hasGpsHeading_(false), gpsHeading_(0.0),
           hasCdsHeading_(false), cdsHeading_(0.0),
-          speedKmh_(0.0), loggedGps_(false), loggedRead_(false),
+          speedKmh_(0.0), speedMs_(-1), loggedGps_(false), loggedRead_(false),
           gpsDevPath_("/dev/nav/gps"), gpsThreadStarted_(false), gpsStop_(0),
           ubxLen_(0), lastTow_(0xffffffffu), ubxFixType_(3), ubxHasHeading_(false),
-          ubxHeading_(0.0), ubxSpeedKmh_(0.0),
+          ubxHeading_(0.0), ubxSpeedKmh_(0.0), ubxVelocityMs_(-1),
           armedStart_(false), armedLat_(0.0), armedLon_(0.0), armedHdg_(0.0),
           armedSpd_(0), armedDistM_(9999.0), armedMs_(0),
           secActive_(false), secStartMs_(0), secLastMs_(0),
@@ -176,7 +184,19 @@ public:
     bool hasGps() const { return hasFix_; }
     double lat() const { return lat_; }
     double lon() const { return lon_; }
-    double speedKmh() const { return speedKmh_; }
+    bool freshSpeed(long long now, double& speed) const {
+        pthread_mutex_lock(&gpsMx_);
+        const bool valid = speedMs_ >= 0 && now >= speedMs_ && now - speedMs_ <= 2500;
+        speed = valid ? speedKmh_ : 0.0;
+        pthread_mutex_unlock(&gpsMx_);
+        return valid;
+    }
+    double speedKmh() const {
+        pthread_mutex_lock(&gpsMx_);
+        const double speed = speedKmh_;
+        pthread_mutex_unlock(&gpsMx_);
+        return speed;
+    }
     bool heading(double& degOut) const {
         pthread_mutex_lock(&gpsMx_);
         const bool ok = hasCdsHeading_ || hasGpsHeading_;
@@ -330,8 +350,9 @@ public:
                 gpsHeading_ = brg;
                 hasGpsHeading_ = true;
                 const double dtS = (double)(nowMs - prevMs_) / 1000.0;
-                if (dtS >= 0.2 && dtS <= 10.0 && spdKmh <= 0.1) {
+                if (dtS >= 0.2 && dtS <= 10.0 && spdKmh < 0.0) {
                     speedKmh_ = (stepM / dtS) * 3.6;
+                    speedMs_ = nowMs;
                 }
                 prevLat_ = latDeg; prevLon_ = lonDeg; prevMs_ = nowMs;
             } else if (stepM >= 500.0) {
@@ -346,7 +367,8 @@ public:
             cdsHeading_ = fmod(cdsHeadingDeg, 360.0);
             hasCdsHeading_ = true;
         }
-        if (spdKmh > 0.1) speedKmh_ = spdKmh;
+        // Zero is a measured stop. Only a missing speed (-1) permits position fallback.
+        if (spdKmh >= 0.0) { speedKmh_ = spdKmh; speedMs_ = nowMs; }
         lat_ = latDeg;
         lon_ = lonDeg;
         hasFix_ = true;
@@ -448,7 +470,7 @@ public:
         if (!f) return;
         char line[512];
         bool gotPos = false, gotHdg = false;
-        double latV = 0.0, lonV = 0.0, hdgV = 0.0, spdV = 0.0;
+        double latV = 0.0, lonV = 0.0, hdgV = 0.0, spdV = -1.0;
         while (fgets(line, sizeof(line), f)) {
             if (strncmp(line, "navigation.GPSPosition ", 23) == 0) {
                 const char* j = line + 23;
@@ -487,6 +509,7 @@ public:
         const bool haveHdg = hasGpsHeading_ || hasCdsHeading_;
         const double carHdg = hasGpsHeading_ ? gpsHeading_ : cdsHeading_;
         const double curSpd = speedKmh_;
+        const int leadM = cameraLeadM(curSpd, speedMs_ < 0 ? -1 : nowMs - speedMs_);
         const bool inSec = secActive_;
         const bool departed = inSec && secDeparted_;
         const double secDist = secDistM_;
@@ -516,7 +539,7 @@ public:
         if (alertM < 500.0) alertM = 500.0;
         if (alertM > 900.0) alertM = 900.0;
 
-        alertM += 200.0; // extra lead only for well aligned approaches
+        alertM += 200.0 + leadM; // extra lead only for well aligned approaches
         const int32_t curLatE6 = (int32_t)floor(curLat * 1e6 + 0.5);
         const int32_t dlatE6 = (int32_t)ceil((alertM / 111320.0) * 1e6) + 500;
         const int32_t minLat = curLatE6 - dlatE6;
@@ -632,6 +655,11 @@ public:
                 }
             }
         }
+        best.raw_dist_m = best.dist_m;
+        if (best.active && best.cam_type != 6 && leadM > 0) {
+            const int meters = (int)(bestDist - leadM + 5.0);
+            best.dist_m = meters < 10 ? 10 : (meters / 10) * 10;
+        }
         return best;
     }
 
@@ -651,10 +679,15 @@ public:
         }
     }
 
-    static std::string formatHudTopLine(const CameraHit& h, bool withDist, bool warningPhase = false) {
+    static std::string formatHudTopLine(const CameraHit& h, bool withDist, bool warningPhase = false, bool compact = false) {
         if (h.over_limit && warningPhase) return "!!\xEA\xB2\xBD\xEA\xB3\xA0!!"; // !!경고!!
         // Between warning flashes keep the camera identity and speed limit.
         char buf[64];
+        if (compact && withDist && (h.cam_type == 6 || (h.cam_type == 4 && h.avg_kmh > 0))) {
+            snprintf(buf, sizeof(buf), "[%u] %s%d %dm", (unsigned)h.speed_kmh,
+                     h.cam_type == 4 ? "끝" : "평", h.avg_kmh, h.dist_m);
+            return std::string(buf);
+        }
         if (h.cam_type == 6) {
             // Active section-average cruising
             if (withDist) {
@@ -688,6 +721,10 @@ public:
         else if (h.cam_type == 3) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\x8B\x9C\xEC\x9E\x91"; // 구간시작
         else if (h.cam_type == 4) kind = "\xEA\xB5\xAC\xEA\xB0\x84\xEC\xA2\x85\xEB\xA3\x8C"; // 구간종료
         else if (h.cam_type == 5) kind = "\xEC\x9D\xB4\xEB\x8F\x99\xEC\x8B\x9D";             // 이동식
+        if (compact && withDist) {
+            const char* const shortNames[] = {"단속","고정","신호","시작","종료","이동"};
+            kind = shortNames[h.cam_type <= 5 ? h.cam_type : 0];
+        }
         if (withDist) {
             if (h.speed_kmh > 0) snprintf(buf, sizeof(buf), "[%u] %s %dm", (unsigned)h.speed_kmh, kind, h.dist_m);
             else snprintf(buf, sizeof(buf), "%s %dm", kind, h.dist_m);
@@ -720,6 +757,7 @@ private:
             ++velCount_;
             const uint32_t gSpdCmS = rdU32(pay + 20);
             const int32_t hdgE5 = rdI32(pay + 24);
+            ubxVelocityMs_ = nowMs;
             ubxSpeedKmh_ = (double)gSpdCmS * 0.036;
             if (ubxSpeedKmh_ >= 5.0) {
                 double h = (double)hdgE5 * 1e-5;
@@ -739,7 +777,8 @@ private:
                            lat, lon, hAccMm / 1000.0, (unsigned)ubxFixType_);
                     loggedGps_ = true;
                 }
-                setFix(lat, lon, ubxHeading_, ubxHasHeading_, ubxSpeedKmh_, nowMs);
+                const bool haveVelocity = ubxVelocityMs_ >= 0 && nowMs - ubxVelocityMs_ <= 1500;
+                setFix(lat, lon, ubxHeading_, ubxHasHeading_, haveVelocity ? ubxSpeedKmh_ : -1.0, nowMs);
             }
         } else if (cls == 0x01 && mid == 0x07 && len >= 92) {   // UBX-NAV-PVT
             const uint8_t fix = pay[20];
@@ -835,6 +874,7 @@ private:
     bool hasCdsHeading_;
     double cdsHeading_;
     double speedKmh_;
+    long long speedMs_;
     bool loggedGps_;
     bool loggedRead_;
     std::string gpsDevPath_;
@@ -961,6 +1001,7 @@ private:
     std::vector<size_t> sectionEnds_;
     double ubxHeading_;
     double ubxSpeedKmh_;
+    long long ubxVelocityMs_;
     bool armedStart_;
     double armedLat_, armedLon_, armedHdg_;
     uint8_t armedSpd_;

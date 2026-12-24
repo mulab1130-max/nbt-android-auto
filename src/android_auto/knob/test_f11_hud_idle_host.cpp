@@ -176,7 +176,11 @@ int main() {
     checkInt("parse_empty", f11hud::parseGearText(""), -1);
     checkInt("parse_null", f11hud::parseGearText(0), -1);
 
+#ifdef _WIN32
+    const char* tmpGear = "build/test_nbt_aa_gear";
+#else
     const char* tmpGear = "/tmp/test_nbt_aa_gear";
+#endif
     FILE* gf = fopen(tmpGear, "w");
     checkBool("tmp_gear_open", gf != 0);
     if (gf) { fprintf(gf, "{\"gear\":9}\n"); fclose(gf); }
@@ -307,14 +311,36 @@ int main() {
             }
         }
     }
-    checkStr("idle_top_off", f11hud::formatIdleTopLine("12/21(월) 23:25", false), "12/21(월) 23:25");
-    checkStr("idle_top_tja", f11hud::formatIdleTopLine("12/21(월) 23:25", true), "TJA 12/21(월) 23:25");
-    checkBool("idle_top_tja_cols", cols(f11hud::formatIdleTopLine("12/21(월) 23:25", true)) <= 21);
-    checkStr("idle_top_tja_empty", f11hud::formatIdleTopLine("", true), "TJA ACTIVE");
-    checkStr("cam_top_off", f11hud::formatCamTopLineWithTja("CAM 60km/h", false), "CAM 60km/h");
-    checkStr("cam_top_tja", f11hud::formatCamTopLineWithTja("CAM 60km/h", true), "[TJA] CAM 60km/h");
-    checkStr("cam_top_tja_over", f11hud::formatCamTopLineWithTja("! 60km/h", true), "![TJA] 60km/h");
-    checkStr("cam_top_tja_empty", f11hud::formatCamTopLineWithTja("", true), "");
+    checkStr("idle_top_off", f11hud::formatTopLine("12/21(월) 23:25", false), "12/21(월) 23:25");
+    checkStr("idle_top_tja", f11hud::formatTopLine("12/21(월) 23:25", true), "TJA 12/21(월) 23:25");
+    checkBool("idle_top_tja_cols", cols(f11hud::formatTopLine("12/21(월) 23:25", true)) <= 21);
+    checkStr("idle_top_tja_empty", f11hud::formatTopLine("", true), "TJA");
+    checkStr("eight_hangul", ctext::roadPage("가나다라마바사아", 1, 16, true), ctext::street("TJA 가나다라마바사아", 21));
+    checkStr("long_road_first", ctext::roadPage("한밭대로, 정부대전청사", 0, 16, true), ctext::street("TJA 한밭대로", 21));
+    checkStr("long_road_next", ctext::roadPage("한밭대로, 정부대전청사", 1, 16, true), ctext::street("TJA 정부대전청사", 21));
+    checkBool("eta_tja", cols(f11hud::formatTopLine(f11hud::compactEta(etaLong), true)) <= 21);
+    checkBool("remaining_tja", cols(f11hud::formatTopLine(rdLong, true)) <= 21);
+    for (int kind = 1; kind <= 6; ++kind) {
+        f11cam::CameraHit hit;
+        hit.cam_type = kind; hit.speed_kmh = 110; hit.avg_kmh = 115;
+        hit.dist_m = 1100; hit.over_limit = true;
+        for (int flash = 0; flash <= 1; ++flash) {
+            std::string line = f11hud::formatTopLine(f11cam::SpeedCamEngine::formatHudTopLine(hit, true, flash != 0, true), true);
+            checkBool("cam_tja", line.find("TJA ") == 0 && cols(line) <= 21);
+            checkBool("cam_value", line.find(flash ? "!!" : "1100m") != std::string::npos);
+        }
+    }
+    f11hud::HudCountdown countdown;
+    checkInt("approach", countdown.update(90,78,false),78);
+    checkInt("braking", countdown.update(85,82,true),78);
+    checkInt("stopped", countdown.update(85,85,true),78);
+    checkInt("new_target", countdown.update(80,80,false),80);
+    checkInt("turn_left", f11hud::turnHudMeters(7,1,90,54,1),78);
+    checkInt("turn_right", f11hud::turnHudMeters(8,1,90,120,0),75);
+    checkInt("turn_stop", f11hud::turnHudMeters(8,1,90,0,0),90);
+    checkInt("turn_stale", f11hud::turnHudMeters(8,1,90,60,3),90);
+    checkInt("turn_not_metric", f11hud::turnHudMeters(8,6,90,60,0),90);
+    checkInt("turn_floor", f11hud::turnHudMeters(7,1,4,60,0),1);
 
     // Multi-color compass tape roles: 'N' -> kIdleNorth, center pointer -> kIdlePointer, E/S/W -> kIdleNormal
     {
@@ -385,9 +411,20 @@ int main() {
         checkBool("tja_raw_on", latch.update(true, true, 15.0, true, 2000) && !latch.holding);
         // Stop in D: 0x21 drops to 0x20 -> holds up to 60 s
         checkBool("tja_hold_stop_start", latch.update(false, true, 0.0, true, 3000) && latch.holding);
+        eng.setFix(36.3514, 127.3845, 0, false, 0.0, 9000);
+        double speed = -1;
+        checkBool("gps_zero", eng.freshSpeed(9050, speed) && speed == 0);
+        checkBool("stop_after_5s", latch.update(false,true,speed,true,9050));
+        checkBool("speed_timeout", !eng.freshSpeed(11501, speed));
         checkBool("tja_hold_stop_30s", latch.update(false, true, 1.5, true, 33000) && latch.holding);
         checkBool("tja_hold_stop_60s", latch.update(false, true, 0.0, true, 63000) && latch.holding);
         checkBool("tja_hold_stop_expire", !latch.update(false, true, 0.0, true, 63001) && !latch.holding);
+        checkBool("resume_on", latch.update(true,true,10,true,64000));
+        checkBool("resume_stop", latch.update(false,true,0,true,65000));
+        checkBool("resume_gap", latch.update(false,true,0,false,66000));
+        checkBool("resume_creep", latch.update(false,true,3.5,true,67000));
+        checkBool("resume_moving", latch.update(false,true,7,true,68000));
+        checkBool("resume_raw", latch.update(true,true,7,true,68100) && !latch.holding);
         // Re-engage, shift out of D -> immediate clear
         checkBool("tja_reengage", latch.update(true, true, 10.0, true, 70000));
         checkBool("tja_clear_park", !latch.update(false, false, 0.0, true, 70100));

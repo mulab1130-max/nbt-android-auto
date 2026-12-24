@@ -497,7 +497,8 @@ bool drawManeuver3d(const carrow::Style& st, int type, bool hasAngle, long long 
 
 // F11 6WA+HUD TJA (5AR) state: prefer MOST2 /fs/ram3/f11-most-live 4th line (ICM 1C DC3B, <=5 s TTL),
 // falling back to nbt_diagd_x86 /fs/ram3/nbt-f11-diag-overlay (<=10 s mtime TTL).
-bool readTjaActive() {
+bool readTjaActive(bool& explicitOff) {
+    explicitOff = false;
     FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
     if (mf) {
         char line[600];
@@ -513,7 +514,15 @@ bool readTjaActive() {
                 const long long now = nowMs();
                 if (stamp <= now && now - stamp <= 5000) {
                     const char* sp = strchr(line, ' ');
-                    if (sp) return strstr(sp + 1, "\"tja\":1") != 0;
+                    if (sp) {
+                        const char* raw = strstr(sp + 1, "\"tja_raw\":");
+                        if (raw) {
+                            const int value = atoi(raw + strlen("\"tja_raw\":"));
+                            explicitOff = value != 0x20 && value != 0x21;
+                            return value == 0x21;
+                        }
+                        return strstr(sp + 1, "\"tja\":1") != 0;
+                    }
                 }
             }
         }
@@ -1229,6 +1238,10 @@ int main(int argc, char** argv) {
     long long lastArrowDraw = 0;
     long long camStart = -1;
     f11cam::CameraHit lastCam;
+    f11hud::HudCountdown turnCountdown, camCountdown;
+    int previousTurn = -1;
+    std::string previousRoad;
+    long long lastTjaText = -1;
     long long warningStart = -1;
     std::string pagedRoad;
     long long pageStart = 0;
@@ -1271,10 +1284,26 @@ int main(int argc, char** argv) {
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const int gearCode = f11hud::readGearFile(kGearFile);
         const bool inDriveGear = (gearCode >= 4 && gearCode <= 12); // D, D1..D8 only (blocks P/R/N/ignition-only)
-        const bool rawTja = !bmw && inDriveGear && readTjaActive();
-        const double curSpdKmh = camEngine.speedKmh();
-        const bool hasSpd = camEngine.hasGps();
-        const bool tja = !bmw && tjaLatch.update(rawTja, inDriveGear, curSpdKmh, hasSpd, t);
+        bool explicitOff = false;
+        const bool rawTja = !bmw && inDriveGear && readTjaActive(explicitOff);
+        double curSpdKmh = 0.0;
+        const bool hasSpd = camEngine.freshSpeed(t, curSpdKmh);
+        const bool tja = tjaLatch.update(rawTja, !bmw && inDriveGear && !explicitOff, curSpdKmh, hasSpd, t);
+        const long long navAge = fresh ? time(0) - n.mtime : -1;
+        if (!demo && !bmw && g_6wa && g_hud && navAge >= 0 && navAge <= 2 &&
+            hasSpd && !n.distText.empty() && n.unit == 1 && (n.status == 1 || n.status == 3)) {
+            const long long adjusted = turnCountdown.update(n.dist,
+                f11hud::turnHudMeters(n.type, n.unit, n.dist, curSpdKmh, navAge),
+                previousTurn == n.type && previousRoad == n.road);
+            previousTurn = n.type;
+            previousRoad = n.road;
+            if (adjusted != n.dist) {
+                char meters[16];
+                snprintf(meters, sizeof meters, "%lld", adjusted);
+                n.dist = adjusted;
+                n.distText = meters;
+            }
+        } else previousTurn = -1;
         if (tja != lastTjaLog || tjaLatch.holding != lastTjaHoldLog) {
             lastTjaLog = tja;
             lastTjaHoldLog = tjaLatch.holding;
@@ -1294,7 +1323,10 @@ int main(int argc, char** argv) {
         const bool wantColdWarm = (coldLevel == f11hud::kColdWarming);
         const bool wantColdIcon = (!tja && (coldLevel == f11hud::kColdWarming || coldLevel == f11hud::kColdOverload));
         const bool wantColdAlert = (coldLevel == f11hud::kColdOverload);
-        const f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
+        f11cam::CameraHit cam = !bmw ? camEngine.query(t, camIncludeC) : f11cam::CameraHit();
+        cam.dist_m = (int)camCountdown.update(cam.raw_dist_m, cam.dist_m,
+            hasSpd && cam.active && lastCam.active && cam.cam_type != 6 &&
+            cam.cam_type == lastCam.cam_type && cam.lat_e6 == lastCam.lat_e6 && cam.lon_e6 == lastCam.lon_e6);
         if (!cam.active || !cam.over_limit) warningStart = -1;
         else if (warningStart < 0) warningStart = t;
         const bool warningPhase = warningStart >= 0 && ((t - warningStart) / 1000) % 2 == 0;
@@ -1413,62 +1445,7 @@ int main(int argc, char** argv) {
                 } else if (big != drawn && (wantCamOnly || showNavCamIcon || wantNav || wantPalTest)) {
                     visible(layout.area, true);
                 }
-                if ((changed && debounceOk) || due) {
-                    // F11 6WA+HUD car-verified: 0x05/0x06 renders the main large white arrow; 0x07/0x08 caused a small orange duplicate.
-                    const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
-                    const bool takeNew = (big != drawn || (changed && debounceOk));
-                    const long long idleAng = takeNew ? ang : drawnAngle;
-                    const std::string drawGear = takeNew ? idleGear : drawnGear;
-                    const bool drawTja = takeNew ? tja : drawnTja;
-                    const bool drawColdIcon = takeNew ? wantColdIcon : drawnColdIcon;
-                    const bool drawColdAlert = takeNew ? wantColdAlert : drawnColdAlert;
-                    if (changed) {
-                        if (wantPalTest) printf("[cluster] 6WA palette test idx=%d (buf %02X)\n", palIdx, nextBuf);
-                        else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
-                        else if (wantCamOnly || showNavCamIcon) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, nav=%d, tja=%d, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, (int)wantNav, (int)tja, nextBuf);
-                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d night=%d col=%u north=%u dn=%d (buf %02X)\n",
-                                                      idleGear.c_str(), ang, (int)tja, carNight, (unsigned)normalCol, (unsigned)idleNorthCol, readMostDayNightRaw(), nextBuf);
-                        else printf("[cluster] 6WA arrow: type %d (%lld m, %s, night=%d inv=%d col=%u dim=%u, buf %02X)\n",
-                                    big, n.dist, hud3dOff ? "2D" : "3D", carNight, (int)invertArrow, (unsigned)mainCol, (unsigned)dimCol, nextBuf);
-                    }
-                    g_inst = nextBuf; g_item = 0;
-                    clearInst(nextBuf);
-                    if (wantPalTest) {
-                        colour(nextBuf, (uint8_t)palIdx);
-                        colorSent = true;
-                        drawManeuver3d(carrow::style6wa(), 8, false, 0, (uint8_t)palIdx, (uint8_t)palIdx, false);
-                    } else if (wantCamOnly || showNavCamIcon) {
-                        if (!freeNotice) {
-                            colour(nextBuf, pal.orange); colorSent = true;
-                            drawCamIcon6wa();
-                        }
-                    } else if (wantIdleOnly) {
-                        if (drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0),
-                                                drawTja, drawColdIcon, drawColdAlert,
-                                                normalCol, idleNorthCol, idlePtrCol, true))
-                            colorSent = true;
-                    } else if (!hud3dOff) {
-                        if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol, !hudSlabOff))
-                            colorSent = true;
-                    } else {
-                        if (sendMainCol) { colour(nextBuf, mainCol); colorSent = true; }
-                        drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
-                    }
-                    swapInst(cur6waBuf, nextBuf);
-                    usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
-                    clearInst(cur6waBuf);
-                    cur6waBuf = nextBuf;
-                    g_inst = kDraw;
-                    if (takeNew) {
-                        drawn = big; drawnAngle = ang; drawnExits = exits;
-                        drawnGear = wantIdleOnly ? idleGear : std::string();
-                        drawnTja = wantIdleOnly ? tja : false;
-                        drawnColdIcon = wantIdleOnly ? wantColdIcon : false;
-                        drawnColdAlert = wantIdleOnly ? wantColdAlert : false;
-                        drawnStyleKey = styleKey;
-                        lastArrowDraw = t;
-                    }
-                }
+                // Send text and distance before the slower vector buffer swap.
                 std::string dist;
                 std::string unit;
                 if (wantPalTest) {
@@ -1524,22 +1501,20 @@ int main(int argc, char** argv) {
                     } else if (coldLevel == f11hud::kColdWarming && f11hud::idleColdTempPhase(t)) {
                         roadText = f11hud::formatColdTempLine(coldSample);
                     } else {
-                        roadText = f11hud::formatIdleTopLine(f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt), tja);
+                        roadText = f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt);
                     }
                 } else if (wantCamOnly || showNavCamIcon) {
                     // The distance is already in the large field below.
-                    roadText = f11hud::formatCamTopLineWithTja(
-                        f11cam::SpeedCamEngine::formatHudTopLine(cam, false, warningPhase), tja);
+                    roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, false, warningPhase, tja);
                 } else if (cam.active && (n.dist < 0 || n.dist > 80)) {
                     // During AA nav: camera 300..80 m fixed on the top line; farther out it alternates with the street (3 s each).
                     // Turn arrow/dist stay intact; a turn within 80 m always gets the street line back.
                     const bool altStreet = f11cam::showStreetPhase(cam, t - camStart, !n.road.empty());
                     if (altStreet) {
                         roadVisible = true;
-                        roadText = tja ? ("[TJA] " + n.road) : n.road;
+                        roadText = n.road;
                     } else {
-                        roadText = f11hud::formatCamTopLineWithTja(
-                            f11cam::SpeedCamEngine::formatHudTopLine(cam, true, warningPhase), tja);
+                        roadText = f11cam::SpeedCamEngine::formatHudTopLine(cam, true, warningPhase, tja);
                     }
                 } else if (!nearTurn && coldLevel == f11hud::kColdOverload) {
                     roadText = f11hud::coldAlertText();
@@ -1552,15 +1527,24 @@ int main(int argc, char** argv) {
                         roadText = f11hud::formatRemainingDist(n.destM);
                     } else if (topMode == f11hud::kTopEta) {
                         roadText = f11hud::formatEta(n.etaS, g_carMin, t, g_carMinAt);
+                        if (tja) roadText = f11hud::compactEta(roadText);
                     } else if (topMode == f11hud::kTopDateTime) {
-                        roadText = f11hud::formatIdleTopLine(f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt), tja);
+                        roadText = f11hud::formatDateTime(time(0), g_carMin, t, g_carMinAt);
                     } else if (topMode == f11hud::kTopColdTemp) {
                         roadText = f11hud::formatColdTempLine(coldSample);
                     } else {
                         roadVisible = true;
-                        roadText = tja ? ("[TJA] " + n.road) : n.road;
+                        roadText = n.road;
                     }
                 }
+                // TJA is independent of the rotating content, including camera warning flashes.
+                const bool pinTja = tja && !wantPalTest;
+                // Refresh static TJA text before a five-second HUD timeout, without redrawing the graphic.
+                if (pinTja && (lastTjaText < 0 || t - lastTjaText >= 3000)) {
+                    shownStreet.clear();
+                    lastTjaText = t;
+                } else if (!pinTja) lastTjaText = -1;
+                if (!roadVisible || layout.street) roadText = f11hud::formatTopLine(roadText, pinTja);
                 if (layout.street) {   // F15 HUD layout: the street in its own top line
                     if (roadText != shownStreet) { hudText(layout.street, roadText); shownStreet = roadText; }
                 } else if (g_hud) {   // F11 6WA+HUD: send Korean/UTF-16BE street to both 0x0C and 0x02 (observed in F11 boot log)
@@ -1570,7 +1554,7 @@ int main(int argc, char** argv) {
                     }
                     wasRoadVisible = roadVisible;
                     const std::string street = roadVisible
-                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000))
+                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000), 16, pinTja)
                         : ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
                         // F11 6WA HUD supports UTF-16BE natively; skip blank ISO pre-clear to avoid empty-page flicker.
@@ -1580,6 +1564,62 @@ int main(int argc, char** argv) {
                                    nowMs(), cam.dist_m, (int)wantNav);
                         streetText(0x02, street, false);
                         shownStreet = street;
+                    }
+                }
+                if ((changed && debounceOk) || due) {
+                    // F11 6WA+HUD car-verified: 0x05/0x06 renders the main large white arrow; 0x07/0x08 caused a small orange duplicate.
+                    const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
+                    const bool takeNew = (big != drawn || (changed && debounceOk));
+                    const long long idleAng = takeNew ? ang : drawnAngle;
+                    const std::string drawGear = takeNew ? idleGear : drawnGear;
+                    const bool drawTja = takeNew ? tja : drawnTja;
+                    const bool drawColdIcon = takeNew ? wantColdIcon : drawnColdIcon;
+                    const bool drawColdAlert = takeNew ? wantColdAlert : drawnColdAlert;
+                    if (changed) {
+                        if (wantPalTest) printf("[cluster] 6WA palette test idx=%d (buf %02X)\n", palIdx, nextBuf);
+                        else if (wantCamOnly && freeNotice) printf("[cluster] 6WA freeware notice (buf %02X)\n", nextBuf);
+                        else if (wantCamOnly || showNavCamIcon) printf("[cluster] 6WA CAM vector icon (%dm, spd=%u, nav=%d, tja=%d, buf %02X)\n", cam.dist_m, (unsigned)cam.speed_kmh, (int)wantNav, (int)tja, nextBuf);
+                        else if (wantIdleOnly) printf("[cluster] 6WA idle gear=%s hdg=%lld tja=%d night=%d col=%u north=%u dn=%d (buf %02X)\n",
+                                                      idleGear.c_str(), ang, (int)tja, carNight, (unsigned)normalCol, (unsigned)idleNorthCol, readMostDayNightRaw(), nextBuf);
+                        else printf("[cluster] 6WA arrow: type %d (%lld m, %s, night=%d inv=%d col=%u dim=%u, buf %02X)\n",
+                                    big, n.dist, hud3dOff ? "2D" : "3D", carNight, (int)invertArrow, (unsigned)mainCol, (unsigned)dimCol, nextBuf);
+                    }
+                    g_inst = nextBuf; g_item = 0;
+                    clearInst(nextBuf);
+                    if (wantPalTest) {
+                        colour(nextBuf, (uint8_t)palIdx);
+                        colorSent = true;
+                        drawManeuver3d(carrow::style6wa(), 8, false, 0, (uint8_t)palIdx, (uint8_t)palIdx, false);
+                    } else if (wantCamOnly || showNavCamIcon) {
+                        if (!freeNotice) {
+                            colour(nextBuf, pal.orange); colorSent = true;
+                            drawCamIcon6wa();
+                        }
+                    } else if (wantIdleOnly) {
+                        if (drawIdleGearTape6wa(drawGear, idleAng >= 0, (double)(idleAng >= 0 ? idleAng : 0),
+                                                drawTja, drawColdIcon, drawColdAlert,
+                                                normalCol, idleNorthCol, idlePtrCol, true))
+                            colorSent = true;
+                    } else if (!hud3dOff) {
+                        if (drawManeuver3d(carrow::style6wa(), big, n.hasAngle, n.angle, mainCol, dimCol, sendMainCol, !hudSlabOff))
+                            colorSent = true;
+                    } else {
+                        if (sendMainCol) { colour(nextBuf, mainCol); colorSent = true; }
+                        drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                    }
+                    swapInst(cur6waBuf, nextBuf);
+                    usleep(30000);   // let cluster/HUD commit the swapped buffer before wiping the old one
+                    clearInst(cur6waBuf);
+                    cur6waBuf = nextBuf;
+                    g_inst = kDraw;
+                    if (takeNew) {
+                        drawn = big; drawnAngle = ang; drawnExits = exits;
+                        drawnGear = wantIdleOnly ? idleGear : std::string();
+                        drawnTja = wantIdleOnly ? tja : false;
+                        drawnColdIcon = wantIdleOnly ? wantColdIcon : false;
+                        drawnColdAlert = wantIdleOnly ? wantColdAlert : false;
+                        drawnStyleKey = styleKey;
+                        lastArrowDraw = t;
                     }
                 }
                 if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)

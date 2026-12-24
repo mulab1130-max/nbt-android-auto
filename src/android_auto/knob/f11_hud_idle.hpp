@@ -556,20 +556,30 @@ inline void appendGearChar(std::vector<Poly>& out, char ch, int x0, int w) {
     }
 }
 
-// Format idle HUD top line: "TJA 12/22(화) 11:12" (19 cols <= 21) when TJA is active, else date/time.
-inline std::string formatIdleTopLine(const std::string& dateTime, bool tjaActive) {
-    if (!tjaActive) return dateTime;
-    if (dateTime.empty()) return std::string("TJA ACTIVE");
-    return std::string("TJA ") + dateTime;
+// Reserve the leading four columns on every non-paged HUD line.
+inline std::string formatTopLine(const std::string& text, bool tjaActive) {
+    if (!tjaActive) return text;
+    if (text.empty()) return std::string("TJA");
+    return std::string("TJA ") + text;
 }
 
-// Prefix speed camera top line with "[TJA] " (keeping overspeed '!' at the very front).
-inline std::string formatCamTopLineWithTja(const std::string& camLine, bool tjaActive) {
-    if (!tjaActive || camLine.empty()) return camLine;
-    if (camLine.size() >= 2 && camLine[0] == '!' && camLine[1] == ' ') {
-        return std::string("![TJA] ") + camLine.substr(2);
+// Keep the arrival time and duration together within the remaining 17 columns.
+inline std::string compactEta(std::string eta) {
+    const size_t pos = eta.find(" (");
+    if (pos != std::string::npos && eta[eta.size()-1] == ')') {
+        eta.erase(eta.size()-1);
+        eta.erase(pos+1, 1);
     }
-    return std::string("[TJA] ") + camLine;
+    return eta;
+}
+
+// Only adjust fresh metric turns, never a destination, reroute or next step.
+inline long long turnHudMeters(int type, int unit, long long meters, double kmh, long long ageSec) {
+    if (type < 5 || type > 10 || unit != 1 || meters <= 1 || meters > 999 ||
+        ageSec < 0 || ageSec > 2 || !(kmh >= 5.0 && kmh <= 300.0)) return meters;
+    int lead = (int)(kmh * 0.8 / 3.6 + 0.5);
+    if (lead > 15) lead = 15;
+    return meters > lead ? meters - lead : 1;
 }
 
 // ---- Cold-engine warning HUD (N47D20D MOST2 /fs/ram3/f11-most-live line 3) ----
@@ -777,6 +787,20 @@ inline std::vector<Poly> gearTapePolys(const std::string& gear, bool hasHeading,
     return out;
 }
 
+// Freeze the lead while slowing for the same target so its countdown cannot
+// increase just because speed dropped. Reset on a new target or lost guidance.
+struct HudCountdown {
+    long long lastRaw, lastShown;
+    HudCountdown() : lastRaw(-1), lastShown(-1) {}
+    long long update(long long raw, long long adjusted, bool sameTarget) {
+        if (sameTarget && raw > 0 && raw <= lastRaw && lastShown > 0 && adjusted > lastShown)
+            adjusted = lastShown;
+        lastRaw = raw;
+        lastShown = adjusted;
+        return adjusted;
+    }
+};
+
 // Stop&Go standstill latch for BMW 5AR TJA (ICM 1C DC3B byte[0] drops 0x21 -> 0x20 when halted).
 // Keeps HUD TJA active while stopped in D (<3 km/h, up to 60 s), clearing on P/N/R or moving >=5 km/h without 0x21.
 struct TjaLatch {
@@ -785,8 +809,9 @@ struct TjaLatch {
     long long lastRawOnMs;
     long long holdStartMs;
     long long movingNoRawMs;
+    long long lastStopSpeedMs;
 
-    TjaLatch() : active(false), holding(false), lastRawOnMs(-1), holdStartMs(-1), movingNoRawMs(-1) {}
+    TjaLatch() : active(false), holding(false), lastRawOnMs(-1), holdStartMs(-1), movingNoRawMs(-1), lastStopSpeedMs(-1) {}
 
     bool update(bool rawTja, bool inDriveGear, double speedKmh, bool hasSpeed, long long nowMs) {
         if (!inDriveGear) {
@@ -809,6 +834,7 @@ struct TjaLatch {
             return false;
         }
         if (hasSpeed && speedKmh < 3.0) {
+            lastStopSpeedMs = nowMs;
             if (holdStartMs < 0) holdStartMs = nowMs;
             movingNoRawMs = -1;
             if (nowMs - holdStartMs <= 60000LL) {
@@ -819,7 +845,7 @@ struct TjaLatch {
             holding = false;
             return false;
         }
-        if (hasSpeed && speedKmh >= 5.0) {
+        if (hasSpeed && (speedKmh >= 5.0 || (speedKmh >= 3.0 && (holdStartMs >= 0 || movingNoRawMs >= 0)))) {
             holdStartMs = -1;
             if (movingNoRawMs < 0) movingNoRawMs = nowMs;
             if (nowMs - movingNoRawMs <= 1500LL) {
@@ -829,6 +855,12 @@ struct TjaLatch {
             active = false;
             holding = false;
             return false;
+        }
+        // Do not lose a confirmed stop on a brief GPS gap. Never extend past the hold limit.
+        if (!hasSpeed && holdStartMs >= 0 && nowMs - holdStartMs <= 60000LL &&
+            nowMs - lastStopSpeedMs <= 2000LL) {
+            holding = true;
+            return true;
         }
         // 3..5 km/h or no valid speed: brief grace period only
         if (lastRawOnMs >= 0 && nowMs - lastRawOnMs <= 2000LL) {

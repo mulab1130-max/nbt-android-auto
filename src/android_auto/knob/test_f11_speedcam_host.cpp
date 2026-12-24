@@ -72,7 +72,11 @@ int main(int argc, char** argv) {
     assert(hit.active);
     assert(hit.cam_type == 1);
     assert(hit.speed_kmh == 30);
-    assert(hit.dist_m >= 230 && hit.dist_m <= 250);
+    assert(hit.dist_m >= 210 && hit.dist_m <= 220);
+    assert(f11cam::cameraLeadM(60,100) == 25);
+    assert(f11cam::cameraLeadM(120,100) == 30);
+    assert(f11cam::cameraLeadM(60,2501) == 0);
+    assert(f11cam::cameraLeadM(0,100) == 0);
     printf("Test 1 (approach hit): OK -> %s (%dm)\n",
            f11cam::SpeedCamEngine::formatHudTopLine(hit, true).c_str(), hit.dist_m);
 

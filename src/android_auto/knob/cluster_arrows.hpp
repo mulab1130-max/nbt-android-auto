@@ -438,13 +438,14 @@ inline void uTurn3d(Shapes3D& o, double side) {
 // Designed for right branch (side > 0), mirrored across u = 0 for left.
 inline void fork3d(Shapes3D& o, double side) {
     Shapes3D t;
-    t.push_back(makeQuad3D(kRoleDim, mk(-22.0, 0.0), mk(-2.0, 0.0), mk(-2.0, 92.0), mk(-22.0, 92.0)));
-    t.push_back(makeTri3D(kRoleDim, mk(-34.0, 88.0), mk(10.0, 88.0), mk(-12.0, 140.0)));
-    t.push_back(makeQuad3D(kRoleMain, mk(-22.0, 0.0), mk(6.0, 0.0), mk(6.0, 36.0), mk(-22.0, 36.0)));
-    const double cx = 62.0, cy = 36.0, rOut = 84.0, rIn = 56.0;
-    const double sweep = 38.0 * kPi / 180.0;
+    // Keep the shared foot and separate the arrowheads above the split after projection.
+    t.push_back(makeQuad3D(kRoleDim, mk(-22.0, 0.0), mk(-2.0, 0.0), mk(-14.0, 92.0), mk(-34.0, 92.0)));
+    t.push_back(makeTri3D(kRoleDim, mk(-46.0, 88.0), mk(-2.0, 88.0), mk(-24.0, 140.0)));
+    const double cx = 62.0, cy = 20.0, rOut = 84.0, rIn = 56.0;
+    t.push_back(makeQuad3D(kRoleMain, mk(-22.0, 0.0), mk(6.0, 0.0), mk(6.0, cy), mk(-22.0, cy)));
+    const double sweep = 66.0 * kPi / 180.0;
     const double th1 = kPi - sweep;
-    appendArcQuads3D(t, kRoleMain, cx, cy, rOut, rIn, kPi, th1, 4);
+    appendArcQuads3D(t, kRoleMain, cx, cy, rOut, rIn, kPi, th1, 5);
     const V d = mk(sin(sweep), cos(sweep));
     const V nn = mk(-d.y, d.x);
     const V pOut = mk(cx + rOut * cos(th1), cy + rOut * sin(th1));
