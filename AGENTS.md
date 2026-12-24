@@ -6,3 +6,9 @@ by disconnecting the vehicle battery.
 
 To reset the head unit, **use the vehicle's ZGW (central gateway)** to send the diagnostic reset to the NBT.
 Follow the [documented NBT reset procedure](src/idrive/reboot/README.md).
+
+## Optional F11 integration workspace
+
+For coordinated F11 work, Codex and Antigravity should read the local sibling file
+`../f11-project/AGENTS.md` when available and follow its shared workflow.
+Keep these head unit safety rules in force. Never infer the installed build from Git HEAD.
