@@ -269,76 +269,29 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
     probe_pause=$P/f11-probe-pause
     probe_paused=/fs/ram3/f11-probe-paused
     diagd=/var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86
-    # MOST2 is opt-in. One foreground reader owns the entire session.
-    # Fall through to normal HSFZ only after it exits.
-    case "$V" in
-      *-MOST2-LIVE)
-        if test -f "$P/most2.on" && test ! -e "$P/most.off" &&
-           test -x "$S/most_dde" && test ! -f "$lease" && test ! -e "$probe_pause"; then
-          # Stay on MOST2 across brief engine-off/refuel periods; wake immediately on retry flag.
-          attempt=0
-          force_retry=0
-          was_retry=0
-          while :; do
-            attempt=$((attempt+1))
-            if test "$force_retry" = 1; then
-              delay=1
-              force_retry=0
-              was_retry=1
-            elif test "$attempt" -eq 1; then
-              delay=10
-              was_retry=0
-            elif test "$attempt" -eq 2; then
-              delay=15
-              was_retry=0
-            else
-              delay=30
-              was_retry=0
-            fi
-            slept=0
-            while test "$slept" -lt "$delay"; do
-              kill -0 "$service_pid" 2>/dev/null || break
-              test ! -f "$lease" && test ! -e "$probe_pause" && test ! -e "$P/disabled" &&
-                test -f "$P/most2.on" && test ! -e "$P/most.off" || break
-              if test -e /fs/ram3/f11-most-retry; then
-                rm -f /fs/ram3/f11-most-retry
-                was_retry=1
-                break
-              fi
-              sleep 1
-              slept=$((slept+1))
-            done
-            kill -0 "$service_pid" 2>/dev/null || break
-            test ! -f "$lease" && test ! -e "$probe_pause" && test ! -e "$P/disabled" &&
-              test -f "$P/most2.on" && test ! -e "$P/most.off" || break
-            test -f "$R/service.lock" || continue
-            if pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then break; fi
-            if pidin -p most_dde arg 2>/dev/null | grep -q most_dde; then break; fi
-            if test "$was_retry" = 1; then rm -f /fs/ram3/nbt-f11-diag-overlay; fi
-            if test -s /fs/ram3/f11-most-live.log; then
-              mv -f /fs/ram3/f11-most-live.log /fs/ram3/f11-most-live.prev.log
-            fi
-            LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
-              "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/fs/ram3/f11-most-live.log
-            rc=$?
-            echo "MOST2 reader exited rc=$rc"
-            if test -s /fs/ram3/f11-most-live.log; then
-              tail -n 3 /fs/ram3/f11-most-live.log
-            fi
-            rm -f /fs/ram3/f11-most-live
-            if test -e /fs/ram3/f11-most-retry; then
-              rm -f /fs/ram3/f11-most-retry
-              force_retry=1
-              continue
-            fi
-            case "$rc" in
-              11) force_retry=1 ;;
-              3|4|5|6|10) force_retry=0 ;;
-              *) break ;;
-            esac
-          done
-        fi ;;
-    esac
+    # Keep the supervisor responsive even when the MOST client blocks in IPC.
+    run_reader() {
+      LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
+        "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/fs/ram3/f11-most-live.log &
+      reader=$!
+      sleep 1
+      while kill -0 "$reader" 2>/dev/null; do
+        if test -e "$probe_pause" || test -e /fs/ram3/f11-most-retry ||
+           test -f "$lease" || test -e "$P/disabled" || test -e "$P/most.off" ||
+           ! test -f "$P/most2.on" || ! kill -0 "$service_pid" 2>/dev/null; then
+          # Give the reader time to close its session normally.
+          sleep 2
+          if kill -0 "$reader" 2>/dev/null; then
+            echo "MOST2 stopping unresponsive reader pid=$reader"
+            kill -TERM "$reader" 2>/dev/null
+          fi
+          break
+        fi
+        sleep 1
+      done
+      wait "$reader"
+    }
+
     # Optional test slot only. Run before the normal diagnostic supervisor,
     # at most once per RAM lifetime. Never start a second tester.
     if test "$most_test" = 1 && test ! -e "$P/most.off" &&
@@ -395,21 +348,27 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
         kill -0 "$service_pid" 2>/dev/null || break
         test ! -f "$lease" && test ! -e "$probe_pause" && test ! -e "$P/disabled" &&
           test -f "$P/most2.on" && test ! -e "$P/most.off" || break
+        test -f "$R/service.lock" || break
+        if pidin -p most_dde arg 2>/dev/null | grep -q most_dde ||
+           pidin -p nbt_diagd_x86 arg 2>/dev/null | grep -q nbt_diagd_x86; then
+          echo "MOST2 waiting for previous diagnostic process"
+          break
+        fi
+        test ! -f "$lease" && test ! -e "$probe_pause" && test ! -e "$P/disabled" &&
+          test -f "$P/most2.on" && test ! -e "$P/most.off" || break
         rm -f /fs/ram3/f11-most-retry /fs/ram3/nbt-f11-diag-overlay
-        echo "MOST2 force retry loop attempt=$retry_attempt"
-        slay -f -Q nbt_diagd_x86 most_dde 2>/dev/null
-        sleep 1
+        echo "MOST2 reader start attempt=$retry_attempt"
         if test -s /fs/ram3/f11-most-live.log; then
           mv -f /fs/ram3/f11-most-live.log /fs/ram3/f11-most-live.prev.log
         fi
-        LD_LIBRARY_PATH=/fs/sda0/lib:/opt/sys/lib:/lib:/usr/lib:/proc/boot:/opt/mm/lib \
-          "$S/most_dde" --live-telemetry "$service_pid" </dev/null >/dev/null 2>/fs/ram3/f11-most-live.log
+        run_reader
         retry_rc=$?
         echo "MOST2 retry reader exited rc=$retry_rc"
         if test -s /fs/ram3/f11-most-live.log; then
           tail -n 3 /fs/ram3/f11-most-live.log
         fi
         rm -f /fs/ram3/f11-most-live
+        test ! -e "$probe_pause" || break
         if test -e /fs/ram3/f11-most-retry; then
           rm -f /fs/ram3/f11-most-retry
           retry_force=1
@@ -461,7 +420,7 @@ if test -x /var/opt/hmi/data/rw/NbtF11Diag/nbt_diagd_x86 || test "$most_test" !=
           echo "diagd launch pid=$! tick=$tick"
         fi
       fi
-      sleep 5
+      if test "$most_test" = 2; then sleep 1; else sleep 5; fi
       tick=$((tick+1))
     done
     echo "diagd supervisor ended service=$service_pid tick=$tick"

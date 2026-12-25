@@ -96,18 +96,10 @@ sleep() { step; }
 class Most2BootTests(unittest.TestCase):
     def simulate_most2(self, fake_rc_seq, fake_err="", flags=(), extra_hook=""):
         script = Path(__file__).with_name("nbt-aa-boot.sh").read_text(encoding="utf-8")
-        marker = "      *-MOST2-LIVE)\n"
-        start = script.index(marker) + len(marker)
-        end = script.index("        fi ;;\n", start) + len("        fi")
-        block = script[start:end]
-        lines = block.splitlines()
-        launch_idx = [i for i, line in enumerate(lines) if '"$S/most_dde" --live-telemetry' in line]
-        self.assertEqual(len(launch_idx), 1)
-        idx = launch_idx[0]
-        self.assertIn("LD_LIBRARY_PATH=", lines[idx - 1])
-        lines[idx - 1] = "            :"
-        lines[idx] = '            fake_most_dde 2>/fs/ram3/f11-most-live.log'
-        fragment = "\n".join(lines).replace("/fs/ram3/", "./")
+        block = script.split("    run_most2_retry() {", 1)[1].split("\n    }", 1)[0]
+        self.assertEqual(block.count("        run_reader\n"), 1)
+        fragment = ("run_most2_retry() {" + block + "\n}\nrun_most2_retry").replace("/fs/ram3/", "./")
+        fragment = fragment.replace("        run_reader\n", "        fake_most_dde 2>./f11-most-live.log\n")
         self.assertNotIn("/var/", fragment)
         self.assertNotIn("/fs/", fragment)
         # The test replaces most_dde with a shell function.
@@ -157,10 +149,10 @@ fake_most_dde() {{
         launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
         self.assertEqual(
             launches,
-            ["LAUNCH 1 after 10", "LAUNCH 2 after 15", "LAUNCH 3 after 30",
+            ["LAUNCH 1 after 1", "LAUNCH 2 after 5", "LAUNCH 3 after 15",
              "LAUNCH 4 after 30", "LAUNCH 5 after 30", "LAUNCH 6 after 30"],
         )
-        self.assertIn("MOST2 reader exited rc=5", out)
+        self.assertIn("MOST2 retry reader exited rc=5", out)
         self.assertIn("tunnel NRC=22 ecu=12 did=010C ms=1234", out)
         self.assertFalse(live_exists)
         self.assertTrue(prev_exists)
@@ -173,7 +165,7 @@ fake_most_dde() {{
         launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
         self.assertEqual(
             launches,
-            ["LAUNCH 1 after 10", "LAUNCH 2 after 1", "LAUNCH 3 after 2"],
+            ["LAUNCH 1 after 1", "LAUNCH 2 after 1", "LAUNCH 3 after 2"],
         )
         self.assertFalse(live_exists)
         self.assertFalse(retry_exists)
@@ -182,7 +174,7 @@ fake_most_dde() {{
         out, live_exists, prev_exists, _ = self.simulate_most2((8, 5), "", ("most2.on",))
         launches = [line for line in out.splitlines() if line.startswith("LAUNCH ")]
         self.assertEqual(len(launches), 1)
-        self.assertIn("MOST2 reader exited rc=8", out)
+        self.assertIn("MOST2 retry reader exited rc=8", out)
         self.assertFalse(live_exists)
         self.assertFalse(prev_exists)
 

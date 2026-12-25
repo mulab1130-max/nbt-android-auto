@@ -346,6 +346,32 @@ def _extract_base_payload(base_zip: Path, dst_payload: Path) -> None:
         raise ValueError(f"No payload/ directory found in base archive: {base_zip}")
 
 
+def verify_next6(slot: Path, manifest: dict) -> None:
+    """Check the actual F11 slot after all overlays, before emitting a release."""
+    required = {
+        "libNbtAndroidAutoMain.so": (b"CID F11 popup adapter ready", b"F11: direct return after parking"),
+        "boot.sh": (b"run_reader()", b"MOST2 resume requested", b'f11-most-retry', b'wait "$reader"'),
+        "most_dde": (b"f11-probe-pause", b"f11-most-retry", b"--live-telemetry"),
+        "nbt_decoder": (b"trips/pending", b"rvc-guard-ms", b"f11-most-retry", b"f11-probe-pause"),
+        "nbt_knob": (b"f11-most-retry-ui",),
+        "nbt_cluster": (b"6WA CAM HUD send", b"6WA idle gear="),
+    }
+    for name, markers in required.items():
+        rows = [r for r in manifest["files"] if r["source"] == "slot/" + name]
+        if len(rows) != 1 or rows[0]["target"] != "{slot}/" + name:
+            raise ValueError(f"NEXT6 slot entry missing or invalid: {name}")
+        data = (slot / name).read_bytes()
+        if len(data) != rows[0]["size"] or hashlib.sha256(data).hexdigest() != rows[0]["sha256"]:
+            raise ValueError(f"NEXT6 hash mismatch: {name}")
+        if name != "boot.sh" and not _is_elf32_x86(data):
+            raise ValueError(f"NEXT6 invalid binary: {name}")
+        for marker in markers:
+            if marker not in data:
+                raise ValueError(f"NEXT6 missing {marker!r} in {name}")
+    if not manifest.get("f11_cid") or not manifest["version"].endswith("-MOST2-LIVE"):
+        raise ValueError("NEXT6 requires F11 CID and a MOST2-LIVE version")
+
+
 def _verify_manifest(payload: Path) -> dict:
     manifest_path = payload / "installer" / "payload" / "manifest.json"
     if not manifest_path.is_file():
@@ -359,6 +385,8 @@ def _verify_manifest(payload: Path) -> dict:
         data = fp.read_bytes()
         if len(data) != row["size"] or hashlib.sha256(data).hexdigest() != row["sha256"]:
             raise ValueError(f"Manifest mismatch: {row['source']}")
+    if "NEXT6" in manifest.get("version", "").upper():
+        verify_next6(base_dir / "slot", manifest)
     return manifest
 
 
@@ -471,6 +499,10 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         if res.returncode == 0 and sha and not ver.endswith(f"-{sha}"):
             ver = f"{ver}-{sha}"
     manifest["version"] = ver + "-MOST2-LIVE"
+    if "NEXT6" in ver.upper():
+        if not main_so_src.is_file() or not knob_src.is_file():
+            raise ValueError("NEXT6 requires freshly built F11 CID and knob binaries")
+        manifest["f11_cid"] = b"CID F11 popup adapter ready" in main_so
 
     for fname, data, mode in slot_assets:
         (slot_dir / fname).write_bytes(data)

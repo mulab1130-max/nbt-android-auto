@@ -1,5 +1,9 @@
 # Changelog
 
+## NEXT6-F11-CID-RVC-R1-MOST2-LIVE
+
+Restore the F11 phone popup adapter, try direct return after parking before the MENU fallback, and supervise the MOST2 child across external scans. Retry backoff is now 1/5/15/30 seconds. Preserve the 13-unit HUD. Vehicle validation pending.
+
 Versions are named after the build date of the installer payload. Since 2026-12-07 the package version is the
 GitHub build's name (`2026.12.07.17-b345a1ff`: UTC date, run number, commit) with `+CLEAN` or `+DIRTY`; iDrive's
 Settings > About shows it for each slot.

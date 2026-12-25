@@ -168,6 +168,8 @@ def main():
     manifest = {'version': version, 'layout': 'slots', 'files': entries}
     if b'CID F11 popup adapter ready' in (OUT / 'slot/libNbtAndroidAutoMain.so').read_bytes():
         manifest['f11_cid'] = True
+    elif 'NEXT6' in version.upper():
+        sys.exit('NEXT6 requires NBT_F11_CID=1. No manifest written.')
     (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2),
                                        encoding='utf-8')
     print('payload', version, '->', OUT)

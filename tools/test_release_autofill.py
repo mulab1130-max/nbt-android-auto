@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 if __package__:
-    from .build_release_package import STANDALONE_INSTALLER_PY, package_release
+    from .build_release_package import STANDALONE_INSTALLER_PY, package_release, verify_next6
 else:
-    from build_release_package import STANDALONE_INSTALLER_PY, package_release
+    from build_release_package import STANDALONE_INSTALLER_PY, package_release, verify_next6
 
 
 def fake_elf(*markers: bytes) -> bytes:
@@ -31,6 +31,16 @@ class ReleasePackageTests(unittest.TestCase):
         self.marker.touch()
         self.ns = {"__name__": "release_gui", "__file__": str(self.launcher)}
         exec(STANDALONE_INSTALLER_PY, self.ns)
+
+    def test_next6_refuses_universal_plugin_even_with_matching_hash(self):
+        name = "libNbtAndroidAutoMain.so"
+        data = fake_elf(b"hud-3d-off")
+        (self.root / name).write_bytes(data)
+        row = {"source": "slot/" + name, "target": "{slot}/" + name,
+               "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        with self.assertRaisesRegex(ValueError, "CID F11 popup adapter ready"):
+            verify_next6(self.root, {"files": [row], "f11_cid": True,
+                                     "version": "NEXT6-TEST-MOST2-LIVE"})
 
     def test_no_password_autofill_code(self):
         self.assertNotIn("local_password", STANDALONE_INSTALLER_PY)

@@ -9,6 +9,8 @@ $out = "$root/build/most2"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Push-Location "$root/src/android_auto/knob"
 try {
+    qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -DF11_CID "-Wc,-march=i486" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "$root/src/idrive/aa_entry_plugin.cpp" -o "$out/libNbtAndroidAutoMain.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A"
+    if ($LASTEXITCODE) { throw 'F11 CID plugin build failed' }
     qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_cluster.cpp ref/dsi_client.cpp ref/most/client.cpp -o "$out/nbt_cluster" -lm
     if ($LASTEXITCODE) { throw 'cluster build failed' }
     qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" -Iref nbt_knob.cpp ref/dsi_client.cpp ref/most/client.cpp ref/car/ccs_input.cpp -o "$out/nbt_knob"

@@ -162,6 +162,7 @@ def add_nbt_aad(archive, checkout):
 
 
 def add_repo_sources(archive):
+    archive.add("src/f11_most_row.h", text(ROOT / "src/f11_most_row.h"))
     for folder in ("src/android_auto", "src/idrive", "src/carplay"):
         for path in sorted((ROOT / folder).rglob("*")):
             if path.is_file() and path.suffix in (".c", ".cpp", ".h", ".hpp"):

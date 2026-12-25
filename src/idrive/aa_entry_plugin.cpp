@@ -1605,6 +1605,10 @@ void TargetPoll::run() {
             }
             else if(running){
                 g_pdcReturnUntil=now+6000;
+                if(!g_pdcActive && g_gear!=kGearReverse && !g_cs.on && access(kLeave,F_OK)!=0){
+                    touch(kShowRequest);
+                    plog("F11: direct return after parking, MENU fallback armed",0);
+                }
                 pdcAutoMenuAt=now+1000;
                 pdcAutoShowAt=0;
                 pdcAutoShowTries=0;
@@ -1617,19 +1621,19 @@ void TargetPoll::run() {
         }
         if(pdcAutoMenuAt&&now>=pdcAutoMenuAt){
             pdcAutoMenuAt=0;
-            if(running&&!g_pdcActive&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
+            if(running&&!g_pdcActive&&g_gear!=kGearReverse&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
                 touch(kHidden);
                 unlink(kLeave);
                 int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
                 if(fd>=0){write(fd,"01\n",3);close(fd);}
-                pdcAutoShowAt=now+900;
+                pdcAutoShowAt=now+300;
                 ++pdcAutoShowTries;
                 plog("parking assistant off: sent MENU to dismiss parking screen (try)",pdcAutoShowTries);
             }
         }
         if(pdcAutoShowAt&&now>=pdcAutoShowAt){
             pdcAutoShowAt=0;
-            if(running&&!g_pdcActive&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
+            if(running&&!g_pdcActive&&g_gear!=kGearReverse&&!e->holdFocused()&&!g_cs.on&&access(kLeave,F_OK)!=0){
                 unlink(kLeave);
                 touch(kShowRequest);
                 plog("parking assistant off: show request after MENU (try)",pdcAutoShowTries);
