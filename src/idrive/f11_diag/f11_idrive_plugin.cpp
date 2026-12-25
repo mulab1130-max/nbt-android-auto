@@ -16,6 +16,9 @@
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 #include "f11_cluster_png.hpp"
 #include "f11_most_snapshot.hpp"
+#elif F11_PLUGIN_MODE == 2
+#include "f11_cluster_png.hpp"
+#include "f11_qr_trip.hpp"
 #endif
 #include <arpa/inet.h>
 #include <errno.h>
@@ -103,6 +106,11 @@ const unsigned kPollMs = 500;
 // Shared XML IDs across all 3 plugins
 const unsigned kStateMain = 10;
 const unsigned kStateConfirm = 20;
+#if F11_PLUGIN_MODE == 2
+const unsigned kStateQr = 30;
+const unsigned kModelQrImage = 315;
+const unsigned kQrCycleMs = 800;
+#endif
 const unsigned kActRun1 = 201;      // Mode 1: confirm regen, Mode 2: scan DTC
 const unsigned kActRun2 = 202;      // Mode 2: confirm clear DTC
 const unsigned kActConfirmYes = 211;
@@ -188,8 +196,17 @@ struct PollTask : bmw::Runnable {
     void run();
 };
 
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 static uint8_t g_clusterPngBuf[f11viz::MAX_PNG_BYTES];
+#endif
+#if F11_PLUGIN_MODE == 2
+struct QrTimerTask : bmw::Runnable {
+    F11App* app;
+    bool active;
+    QrTimerTask() : app(NULL), active(false) {}
+    void run();
+};
+static f11qr::QrBatch g_qrBatch;
 #endif
 
 struct F11App {
@@ -202,6 +219,10 @@ struct F11App {
 #if F11_PLUGIN_MODE == 1
     f11viz::DpfTelemetry dpfViz;
     bool vizDirty;
+#elif F11_PLUGIN_MODE == 2
+    QrTimerTask qrTimer;
+    bool qrFocused;
+    int qrPage;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
     f11viz::Telemetry viz;
     bool vizDirty;
@@ -215,6 +236,8 @@ struct F11App {
     F11App() : plugin(NULL),
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                vizDirty(true),
+#elif F11_PLUGIN_MODE == 2
+               qrFocused(false), qrPage(0),
 #endif
                mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
@@ -229,6 +252,9 @@ struct F11App {
         memset(&viz, 0, sizeof(viz));
 #endif
         poll.app = this;
+#if F11_PLUGIN_MODE == 2
+        qrTimer.app = this;
+#endif
     }
 
     ~F11App() {
@@ -588,6 +614,68 @@ void spawnCmd(F11App* app, int op, const char* busyMsg) {
     }
 }
 
+#if F11_PLUGIN_MODE == 2
+bool qrGetModuleCb(const uint8_t* mods, int x, int y) {
+    return qrcodegen_getModule(mods, x, y);
+}
+
+void pushQrPage(F11App* app) {
+    if (!app || !app->plugin || app->stopping) return;
+    int pageCnt = g_qrBatch.page_cnt;
+    if (pageCnt > 0 && app->qrPage >= pageCnt) app->qrPage = 0;
+    size_t pngLen = 0;
+    if (pageCnt > 0) {
+        const f11qr::QrPage& pg = g_qrBatch.pages[app->qrPage];
+        pngLen = f11viz::renderQrPng(pg.modules, pg.qr_size, &qrGetModuleCb,
+                                     app->qrPage, pageCnt, g_qrBatch.total_trips,
+                                     g_qrBatch.skipped_active, g_qrBatch.batch_id,
+                                     pg.qr_version, pg.ecc_low, pg.trip_cnt,
+                                     g_qrBatch.latest_line,
+                                     g_clusterPngBuf, sizeof(g_clusterPngBuf));
+    } else {
+        pngLen = f11viz::renderQrPng(NULL, 0, NULL,
+                                     0, 0, 0,
+                                     g_qrBatch.skipped_active, g_qrBatch.batch_id,
+                                     0, 0, 0,
+                                     g_qrBatch.latest_line,
+                                     g_clusterPngBuf, sizeof(g_clusterPngBuf));
+    }
+    if (pngLen > 0) {
+        bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
+        app->plugin->updateModel(kModelQrImage, img);
+    }
+}
+
+void QrTimerTask::run() {
+    if (!app || app->stopping || !app->plugin || !app->qrFocused || g_qrBatch.page_cnt <= 1) {
+        active = false;
+        return;
+    }
+    app->qrPage = (app->qrPage + 1) % g_qrBatch.page_cnt;
+    pushQrPage(app);
+    app->plugin->post(this, kQrCycleMs);
+}
+
+bool onQrFocus(void* obj, const bmw::Parcel& p) {
+    F11App* app = static_cast<F11App*>(obj);
+    bool gain = true;
+    p.readBool(gain);
+    app->qrFocused = gain;
+    if (gain) {
+        f11qr::buildBatch(&g_qrBatch);
+        app->qrPage = 0;
+        pushQrPage(app);
+        if (g_qrBatch.page_cnt > 1 && !app->qrTimer.active && app->plugin) {
+            app->qrTimer.active = true;
+            app->plugin->post(&app->qrTimer, kQrCycleMs);
+        }
+    } else {
+        app->qrTimer.active = false;
+    }
+    return true;
+}
+#endif
+
 void PollTask::run() {
     if (!app || app->stopping || !app->plugin) {
         active = false;
@@ -747,6 +835,8 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
 #elif F11_PLUGIN_MODE == 2
     bmw::ActionDelegate run1Del = { app, &onActRun1 };
     app->plugin->addHandler(kActRun1, run1Del);
+    bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };
+    app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif
 
     g_f11Created = true;
@@ -760,6 +850,10 @@ void pluginDestroy(void* p) {
     F11App* app = &g_f11App;
     app->stopping = true;
     app->focused = false;
+#if F11_PLUGIN_MODE == 2
+    app->qrFocused = false;
+    app->qrTimer.active = false;
+#endif
     bmw::PluginApp* plugin = static_cast<bmw::PluginApp*>(p ? p : app->plugin);
     if (plugin) {
         plugin->stop();
@@ -776,6 +870,10 @@ typedef char PluginAppInfoSizeCheck[(sizeof(PluginAppInfo) == 20) ? 1 : -1];
 #endif
 
 extern "C" {
+#if F11_PLUGIN_MODE == 2
+__attribute__((visibility("default")))
+extern const char f11qr_version_marker[] = "F11QR v1 trip sync ready";
+#endif
 __attribute__((visibility("default")))
 PluginAppInfo pluginAppInfo = {
     1, 0,

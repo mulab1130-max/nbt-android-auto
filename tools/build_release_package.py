@@ -405,7 +405,7 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
     daemon = (diag_root / "build" / "nbt_diagd_x86").read_bytes()
 
     plugins = {}
-    for name in ("Dpf", "Drive", "Xdrive"):
+    for name in ("Dpf", "Dtc", "Drive", "Xdrive"):
         so_name = f"libNbtF11{name}.so"
         plugins[name] = (so_name, (root / "build" / "most2" / so_name).read_bytes())
 
@@ -421,8 +421,10 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
 
     if b"--live-telemetry" not in boot or b"--live-telemetry" not in reader:
         raise ValueError("Missing --live-telemetry in boot.sh or most_dde")
-    if b"f11-most-live" not in decoder or any(b"f11-most-live" not in blob for _, blob in plugins.values()):
+    if b"f11-most-live" not in decoder or any(b"f11-most-live" not in blob for pname, (_, blob) in plugins.items() if pname != "Dtc"):
         raise ValueError("Missing f11-most-live support in decoder or plugins")
+    if b"F11QR v1 trip sync ready" not in plugins["Dtc"][1]:
+        raise ValueError("Rebuild libNbtF11Dtc.so with F11QR v1 trip sync support")
     if b"f11-most-retry" not in plugins["Dpf"][1]:
         raise ValueError("Rebuild libNbtF11Dpf.so with f11-most-retry Force Refresh support")
     if b"6WA CAM HUD send" not in cluster or b"\xeb\xac\xb4\xeb\xa3\x8c\xeb\xb0\xb0\xed\x8f\xac\xed\x8c\x90" not in cluster:
@@ -534,11 +536,13 @@ def _apply_most2_overlay(payload: Path, root: Path, diag_root: Path) -> None:
         spec.loader.exec_module(res_mod)
         with tempfile.TemporaryDirectory() as tmpdir:
             res_mod.build_resources(Path(tmpdir))
-            for pname in ("NbtF11Dpf", "NbtF11Drive"):
+            for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive"):
                 pdir = payload / "f11_plugins" / pname
                 pdir.mkdir(parents=True, exist_ok=True)
-                for rname in (f"{pname}.xml", f"{pname}_ALL_Texts.zip"):
-                    shutil.copy2(Path(tmpdir) / pname / rname, pdir / rname)
+                for rname in (f"{pname}.xml", f"{pname}_ALL_Texts.zip", f"{pname}_ALL_Images.zip"):
+                    src_res = Path(tmpdir) / pname / rname
+                    if src_res.is_file():
+                        shutil.copy2(src_res, pdir / rname)
 
     diag_dir = payload / "diag"
     diag_dir.mkdir(parents=True, exist_ok=True)

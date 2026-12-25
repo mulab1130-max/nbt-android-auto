@@ -144,6 +144,7 @@ def make_dtc_xml() -> str:
       <hmiAction id="2" target="10"/>
       <raAction id="201"/>
       <hmiAction id="202" target="20"/>
+      <hmiAction id="203" target="30"/>
       <combinedAction id="215">
         <actions>
           <raAction id="211"/>
@@ -165,13 +166,16 @@ def make_dtc_xml() -> str:
       <textIdModel id="23" textId="4" preinst="false"/>
       <textIdModel id="24" textId="5" preinst="false"/>
       <textIdModel id="25" textId="6" preinst="false"/>
+      <textIdModel id="26" textId="7" preinst="false"/>
 {models_xml}
+      <raImageModel id="315"/>
     </models>
     <hmiStates>
       <hmiState id="10" textModel="11" text="Fault Codes (DTC)">
         <components>
           <button id="430" action="201" model="21" text="Scan Vehicle ECUs"/>
           <button id="431" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
+          <button id="432" action="203" model="26" text="Trip Summary QR"/>
 {labels_xml}
         </components>
       </hmiState>
@@ -180,6 +184,19 @@ def make_dtc_xml() -> str:
           <label id="420" model="23" text="Engine must be OFF (Ignition ON). Clear all DTCs?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="421" action="215" model="24" text="Yes - Clear All DTCs"/>
           <button id="422" action="216" model="25" text="Cancel"/>
+        </components>
+      </hmiState>
+      <hmiState id="30" parentId="10" textModel="26" text="Trip Summary QR">
+        <components>
+          <image id="402" model="315">
+            <properties>
+              <property id="3" value="true"/>
+              <property id="9" value="668"/>
+              <property id="10" value="340"/>
+              <property id="20" value="0"/>
+              <property id="21" value="0"/>
+            </properties>
+          </image>
         </components>
       </hmiState>
     </hmiStates>
@@ -281,8 +298,9 @@ SPECS = [
             4: "시동 OFF(이그니션 ON) 상태에서만 삭제됩니다. 진행할까요?",
             5: "예 (일괄 삭제)",
             6: "취소",
+            7: "주행요약 QR 회수",
         },
-        False,
+        True,
     ),
     (
         "NbtF11Drive",

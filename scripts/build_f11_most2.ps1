@@ -24,9 +24,13 @@ try {
     $work = Split-Path $lib
     qcc.exe "-V4.4.2,gcc_ntox86" -O2 -Wall -Wextra "-Wc,-std=gnu99" "-I$lib/include" "-I$work/ffmpeg" "$root/src/android_auto/decoder/nbt_decoder.c" "$lib/libavcodec.a" "$lib/libavutil.a" -lm -o "$out/nbt_decoder"
     if ($LASTEXITCODE) { throw 'AA decoder build failed' }
-    foreach ($entry in @(@(1,'Dpf'),@(3,'Drive'),@(4,'Xdrive'))) {
+    qcc.exe "-V4.4.2,gcc_ntox86" -O2 -Wall -Wextra -fPIC "-Wc,-std=gnu99" -c "$root/src/idrive/f11_diag/qrcodegen.c" -o "$out/qrcodegen.o"
+    if ($LASTEXITCODE) { throw 'qrcodegen build failed' }
+    foreach ($entry in @(@(1,'Dpf'),@(2,'Dtc'),@(3,'Drive'),@(4,'Xdrive'))) {
         $mode, $name = $entry
-        qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
+        $extraObj = @()
+        if ($mode -eq 2) { $extraObj = @("$out/qrcodegen.o") }
+        qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" @extraObj -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
         if ($LASTEXITCODE) { throw "$name plugin build failed" }
     }
     py "$root/src/idrive/f11_diag/make_f11_diag_resources.py" "$root/build/f11_plugins"

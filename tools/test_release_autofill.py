@@ -101,6 +101,7 @@ class ReleasePackageTests(unittest.TestCase):
         )
         new_decoder = fake_elf(b"f11-most-live", b"dpf_valid=", b"SOOT %+.1fg")
         new_plugin = fake_elf(b"f11-most-live", b"f11-most-retry")
+        new_dtc_plugin = fake_elf(b"F11QR v1 trip sync ready")
         new_daemon = fake_elf(b"dpf_valid=")
 
         (aa / "scripts").mkdir(parents=True)
@@ -119,6 +120,7 @@ class ReleasePackageTests(unittest.TestCase):
         (aa / "build" / "most2" / "nbt_decoder").write_bytes(new_decoder)
         for name in ("Dpf", "Drive", "Xdrive"):
             (aa / "build" / "most2" / f"libNbtF11{name}.so").write_bytes(new_plugin)
+        (aa / "build" / "most2" / "libNbtF11Dtc.so").write_bytes(new_dtc_plugin)
         (diag / "build" / "most").mkdir(parents=True)
         (diag / "build" / "most" / "most_dde").write_bytes(new_reader)
         (diag / "build" / "nbt_diagd_x86").write_bytes(new_daemon)
@@ -145,7 +147,8 @@ class ReleasePackageTests(unittest.TestCase):
             self.assertNotIn(b"\r\n", zf.read(f"{top}/payload/installer/payload/slot/restart.sh"))
             self.assertIn(b'action="202"', zf.read(f"{top}/payload/f11_plugins/NbtF11Dpf/NbtF11Dpf.xml"))
             self.assertNotIn(b'action="201"', zf.read(f"{top}/payload/f11_plugins/NbtF11Drive/NbtF11Drive.xml"))
-            self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dtc/libNbtF11Dtc.so"), b"dtc-keep")
+            self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dtc/libNbtF11Dtc.so"), new_dtc_plugin)
+            self.assertIn(b'hmiState id="30"', zf.read(f"{top}/payload/f11_plugins/NbtF11Dtc/NbtF11Dtc.xml"))
             self.assertEqual(zf.read(f"{top}/payload/f11_plugins/NbtF11Dpf/libNbtF11Dpf.so"), new_plugin)
             self.assertEqual(zf.read(f"{top}/payload/diag/nbt_diagd_x86"), new_daemon)
 
