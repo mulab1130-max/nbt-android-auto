@@ -651,8 +651,24 @@ class F11QrTripTests(unittest.TestCase):
         self.assertIn(b"F11QR v1 trip sync ready", blob)
         xml_txt = xml.read_text(encoding="utf-8")
         self.assertIn('hmiState id="30"', xml_txt)
+        self.assertIn('<image id="440" model="315">', xml_txt)
+        self.assertIn('action="204"', xml_txt)
+        self.assertIn('<raAction id="206"/>', xml_txt)
         self.assertIn('property id="9" value="668"', xml_txt)
         self.assertIn('property id="10" value="340"', xml_txt)
+        import xml.etree.ElementTree as ET
+        for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
+            pxml = ROOT / "build" / "f11_plugins" / pname / f"{pname}.xml"
+            if not pxml.is_file():
+                continue
+            seen = {}
+            for elem in ET.fromstring(pxml.read_text(encoding="utf-8")).iter():
+                if elem.tag == "property":
+                    continue
+                eid = elem.attrib.get("id")
+                if eid is not None:
+                    self.assertNotIn(eid, seen, f"{pname}: duplicate XML id={eid} ({seen.get(eid)} vs {elem.tag})")
+                    seen[eid] = elem.tag
         self.assertTrue(img_zip.is_file())
         with zipfile.ZipFile(img_zip) as zf:
             self.assertGreaterEqual(len(zf.namelist()), 1)

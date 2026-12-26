@@ -144,7 +144,12 @@ def make_dtc_xml() -> str:
       <hmiAction id="2" target="10"/>
       <raAction id="201"/>
       <hmiAction id="202" target="20"/>
-      <hmiAction id="203" target="30"/>
+      <combinedAction id="204">
+        <actions>
+          <raAction id="206"/>
+          <hmiAction id="207" target="30"/>
+        </actions>
+      </combinedAction>
       <combinedAction id="215">
         <actions>
           <raAction id="211"/>
@@ -175,7 +180,7 @@ def make_dtc_xml() -> str:
         <components>
           <button id="430" action="201" model="21" text="Scan Vehicle ECUs"/>
           <button id="431" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
-          <button id="432" action="203" model="26" text="Trip Summary QR"/>
+          <button id="432" action="204" model="26" text="Trip Summary QR"/>
 {labels_xml}
         </components>
       </hmiState>
@@ -188,7 +193,7 @@ def make_dtc_xml() -> str:
       </hmiState>
       <hmiState id="30" parentId="10" textModel="26" text="Trip Summary QR">
         <components>
-          <image id="402" model="315">
+          <image id="440" model="315">
             <properties>
               <property id="3" value="true"/>
               <property id="9" value="668"/>
@@ -323,10 +328,24 @@ SPECS = [
 ]
 
 
+def validate_unique_ids(plugin_name: str, xml_text: str):
+    root = ET.fromstring(xml_text)
+    seen = {}
+    for elem in root.iter():
+        if elem.tag == "property":
+            continue
+        eid = elem.attrib.get("id")
+        if eid is None:
+            continue
+        if eid in seen:
+            raise ValueError(f"{plugin_name}: duplicate XML id={eid!r} ({seen[eid]} vs {elem.tag})")
+        seen[eid] = elem.tag
+
+
 def build_resources(out_root: Path):
     placeholder_png = make_placeholder_png(668, 340)
     for name, etch_id, xml_text, texts, has_image in SPECS:
-        ET.fromstring(xml_text)
+        validate_unique_ids(name, xml_text)
         manifest_text = make_manifest(name, etch_id)
         ET.fromstring(manifest_text)
 

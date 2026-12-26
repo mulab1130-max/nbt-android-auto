@@ -108,6 +108,7 @@ const unsigned kStateMain = 10;
 const unsigned kStateConfirm = 20;
 #if F11_PLUGIN_MODE == 2
 const unsigned kStateQr = 30;
+const unsigned kActQrOpen = 206;
 const unsigned kModelQrImage = 315;
 const unsigned kQrCycleMs = 800;
 #endif
@@ -223,6 +224,7 @@ struct F11App {
     QrTimerTask qrTimer;
     bool qrFocused;
     int qrPage;
+    long long qrLastBuildMs;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
     f11viz::Telemetry viz;
     bool vizDirty;
@@ -237,7 +239,7 @@ struct F11App {
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                vizDirty(true),
 #elif F11_PLUGIN_MODE == 2
-               qrFocused(false), qrPage(0),
+               qrFocused(false), qrPage(0), qrLastBuildMs(0),
 #endif
                mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
@@ -615,6 +617,21 @@ void spawnCmd(F11App* app, int op, const char* busyMsg) {
 }
 
 #if F11_PLUGIN_MODE == 2
+static long long qrMonoMs() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+    }
+    return 0;
+}
+
+static void qrLog(const char* msg) {
+    FILE* f = fopen("/fs/ram3/nbt-f11-qr.log", "a");
+    if (!f) return;
+    fprintf(f, "%lld %s\n", qrMonoMs(), msg);
+    fclose(f);
+}
+
 bool qrGetModuleCb(const uint8_t* mods, int x, int y) {
     return qrcodegen_getModule(mods, x, y);
 }
@@ -643,6 +660,34 @@ void pushQrPage(F11App* app) {
     if (pngLen > 0) {
         bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
         app->plugin->updateModel(kModelQrImage, img);
+        char lbuf[96];
+        snprintf(lbuf, sizeof(lbuf), "push page=%d/%d trips=%d skip=%d png=%u",
+                 app->qrPage + 1, pageCnt, g_qrBatch.total_trips,
+                 g_qrBatch.skipped_active, (unsigned)pngLen);
+        qrLog(lbuf);
+    } else {
+        qrLog("push failed: pngLen=0");
+    }
+}
+
+void enterQrView(F11App* app, const char* reason) {
+    if (!app || app->stopping || !app->plugin) return;
+    long long now = qrMonoMs();
+    if (app->qrLastBuildMs == 0 || now < app->qrLastBuildMs || now - app->qrLastBuildMs >= 500) {
+        f11qr::buildBatch(&g_qrBatch);
+        app->qrLastBuildMs = now;
+        app->qrPage = 0;
+        char lbuf[128];
+        snprintf(lbuf, sizeof(lbuf), "enter(%s) trips=%d pages=%d skip=%d err=%d batch=%08X",
+                 reason, g_qrBatch.total_trips, g_qrBatch.page_cnt,
+                 g_qrBatch.skipped_active, g_qrBatch.parse_errors, (unsigned)g_qrBatch.batch_id);
+        qrLog(lbuf);
+    }
+    app->qrFocused = true;
+    pushQrPage(app);
+    if (g_qrBatch.page_cnt > 1 && !app->qrTimer.active && app->plugin) {
+        app->qrTimer.active = true;
+        app->plugin->post(&app->qrTimer, kQrCycleMs);
     }
 }
 
@@ -656,21 +701,21 @@ void QrTimerTask::run() {
     app->plugin->post(this, kQrCycleMs);
 }
 
+bool onActQrOpen(void* obj, const bmw::Parcel&) {
+    enterQrView(static_cast<F11App*>(obj), "action");
+    return true;
+}
+
 bool onQrFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
     bool gain = true;
     p.readBool(gain);
-    app->qrFocused = gain;
     if (gain) {
-        f11qr::buildBatch(&g_qrBatch);
-        app->qrPage = 0;
-        pushQrPage(app);
-        if (g_qrBatch.page_cnt > 1 && !app->qrTimer.active && app->plugin) {
-            app->qrTimer.active = true;
-            app->plugin->post(&app->qrTimer, kQrCycleMs);
-        }
+        enterQrView(app, "focus");
     } else {
+        app->qrFocused = false;
         app->qrTimer.active = false;
+        qrLog("leave(focus)");
     }
     return true;
 }
@@ -835,6 +880,8 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
 #elif F11_PLUGIN_MODE == 2
     bmw::ActionDelegate run1Del = { app, &onActRun1 };
     app->plugin->addHandler(kActRun1, run1Del);
+    bmw::ActionDelegate qrOpenDel = { app, &onActQrOpen };
+    app->plugin->addHandler(kActQrOpen, qrOpenDel);
     bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };
     app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif
