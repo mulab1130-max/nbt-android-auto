@@ -110,6 +110,7 @@ struct f11_trip_stats {
     int dpf_valid, dpf_since_km, dpf_avg_km;
     double dpf_soot_g, dpf_ash_g;
     int dpf_regen_seen, dpf_regen_interrupted;
+    int finalized;
     long long last_write_ms, last_persist_ms;
 };
 
@@ -238,7 +239,7 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
     }
 }
 
-static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf, size_t cap) {
+static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int finalized, char *buf, size_t cap) {
     char amb[24] = "null", fuel[24] = "null", fuelp[24] = "null", rng[24] = "null", soc[24] = "null";
     char avgc[24] = "null", minb[24] = "null", avgb[24] = "null", battv[24] = "null";
     char lclt[24] = "null", leoil[24] = "null", liat[24] = "null", latf[24] = "null", bst[24] = "null";
@@ -316,7 +317,7 @@ static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf
     }
 
     return snprintf(buf, cap,
-        "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\","
+        "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\",\"trip_finalized\":%d,"
         "\"odometer_km\":null,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
         "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
         "\"dpf_soot\":%s,\"dtc_codes\":\"\","
@@ -328,7 +329,7 @@ static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf
         "\"samples\":%d,\"trip_km\":%d,\"trip_min\":%d,\"avg_cons_l100\":%s,"
         "\"cold_start\":%d,\"avg_batt_v\":%s,\"max_boost_bar\":%s,\"max_egt_c\":%s,"
         "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
-        tx, scanned,
+        tx, scanned, finalized ? 1 : 0,
         battv, lclt, leoil,
         liat, fuelp, bst, latf,
         soot,
@@ -340,6 +341,10 @@ static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf
         t->samples, t->trip_km, t->trip_min, avgc,
         t->cold_start, avgb, mbst, megt,
         soot, ash, since, davg);
+}
+
+static inline int f11_trip_format_json(const struct f11_trip_stats *t, char *buf, size_t cap) {
+    return f11_trip_format_json_ex(t, t ? t->finalized : 0, buf, cap);
 }
 
 struct f11_trip_file_entry {
@@ -386,14 +391,16 @@ static inline void f11_trip_prune_pending(const char *dir_path, int max_files) {
     }
 }
 
-static inline int f11_trip_persist_pending(struct f11_trip_stats *t,
-                                           const char *pending_dir,
-                                           long long now_ms, int pid,
-                                           int max_files) {
+static inline int f11_trip_persist_pending_ex(struct f11_trip_stats *t,
+                                              const char *pending_dir,
+                                              long long now_ms, int pid,
+                                              int max_files, int finalized) {
     if (!t || !pending_dir || !pending_dir[0]) return -1;
+    /* Same-tx_id immutability guard: never downgrade an already-finalized trip. */
+    if (t->finalized && !finalized) return 0;
     f11_trip_ensure_tx_id(t, now_ms, pid);
     char json[2048];
-    int n = f11_trip_format_json(t, json, sizeof(json));
+    int n = f11_trip_format_json_ex(t, finalized ? 1 : 0, json, sizeof(json));
     if (n <= 0 || n >= (int)sizeof(json)) return -2;
     char final_path[256], tmp_path[264];
     int pn = snprintf(final_path, sizeof(final_path), "%s/%s.json", pending_dir, t->tx_id);
@@ -409,8 +416,16 @@ static inline int f11_trip_persist_pending(struct f11_trip_stats *t,
         unlink(tmp_path);
         return -6;
     }
+    if (finalized) t->finalized = 1;
     f11_trip_prune_pending(pending_dir, max_files);
     return 0;
+}
+
+static inline int f11_trip_persist_pending(struct f11_trip_stats *t,
+                                           const char *pending_dir,
+                                           long long now_ms, int pid,
+                                           int max_files) {
+    return f11_trip_persist_pending_ex(t, pending_dir, now_ms, pid, max_files, 0);
 }
 
 static inline int f11_num(const char *json,const char *key,double *v) {

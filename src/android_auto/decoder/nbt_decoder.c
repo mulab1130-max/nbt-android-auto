@@ -1011,13 +1011,15 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
     panel_text_at(b, L, y0 + 7 * PANEL_LINE, 2);
 }
 
+static struct f11_trip_stats g_f11_trip;
+
 static void f11_trip_write_if_due(struct f11_trip_stats *t, long long now)
 {
     if (!t->started_ms) return;
     if (now - t->last_write_ms < 10000 && t->last_write_ms > 0) return;
     f11_trip_ensure_tx_id(t, now, (int)getpid());
     char json[2048];
-    int n = f11_trip_format_json(t, json, sizeof(json));
+    int n = f11_trip_format_json_ex(t, 0, json, sizeof(json));
     if (n <= 0 || n >= (int)sizeof(json)) return;
     FILE *fp = fopen(F11_TRIP_SUMMARY ".tmp", "w");
     if (!fp) return;
@@ -1031,7 +1033,6 @@ static void f11_compose(const char *kombi, const char *cds)
     struct f11_sample v;
     memset(&v,0,sizeof v);
     static struct f11_cycle cycle;
-    static struct f11_trip_stats trip;
     static struct f11_sample last_full;
     static long long last_full_ms;
     int conn=0, held=0;
@@ -1099,19 +1100,19 @@ static void f11_compose(const char *kombi, const char *cds)
             if (kombi_value(kombi, "hours", &trip_h) && kombi_value(kombi, "minutes", &kv)) trip_m = trip_h * 60 + kv;
             else if (kombi_value(kombi, "minutes", &kv)) trip_m = kv;
         }
-        f11_trip_update(&trip, now, &v, !paused && !held && conn,
+        f11_trip_update(&g_f11_trip, now, &v, !paused && !held && conn,
                         has_amb, amb, has_fuel, fuel, has_rng, rng,
                         has_soc, soc, has_avg, avg_c, trip_km, trip_m);
-        if (now - trip.last_write_ms >= 10000 || trip.last_write_ms == 0) {
-            f11_trip_write_if_due(&trip, now);
-            trip.last_write_ms = now;
+        if (now - g_f11_trip.last_write_ms >= 10000 || g_f11_trip.last_write_ms == 0) {
+            f11_trip_write_if_due(&g_f11_trip, now);
+            g_f11_trip.last_write_ms = now;
         }
-        if ((trip.samples > 0 || trip.has_fuel || trip.has_ambient) &&
-            (trip.last_persist_ms == 0 || now - trip.last_persist_ms >= 60000)) {
+        if ((g_f11_trip.samples > 0 || g_f11_trip.has_fuel || g_f11_trip.has_ambient) &&
+            (g_f11_trip.last_persist_ms == 0 || now - g_f11_trip.last_persist_ms >= 60000)) {
             mkdir(F11_TRIPS_DIR, 0755);
             mkdir(F11_TRIPS_PENDING_DIR, 0755);
-            f11_trip_persist_pending(&trip, F11_TRIPS_PENDING_DIR, now, (int)getpid(), F11_TRIP_MAX_PENDING);
-            trip.last_persist_ms = now;
+            f11_trip_persist_pending_ex(&g_f11_trip, F11_TRIPS_PENDING_DIR, now, (int)getpid(), F11_TRIP_MAX_PENDING, 0);
+            g_f11_trip.last_persist_ms = now;
         }
     }
     int retry_ui = access(F11_MOST_RETRY_FLAG, F_OK) == 0;
@@ -1126,7 +1127,7 @@ static void f11_compose(const char *kombi, const char *cds)
     if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
     if (g_panel.page == 2) {
-        f11_draw_page2(v, gear, &trip);
+        f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
         panel_text_at(paused ? "DIAG PAUSED" : (retry_ui || most2 ? "MOST2 RETRY..." : "BMW WAIT"),PANEL_PAD_X,PANEL_PAD_Y,0);
         panel_text_at(f11_gear(gear),g_panel.w/2,PANEL_PAD_Y,1);
@@ -3616,6 +3617,13 @@ static int run(void)
         decoder_reset();
     }
     say("stopping: window hidden, stream closed");
+    if (g_f11_trip.started_ms && !g_f11_trip.finalized &&
+        (g_f11_trip.samples > 0 || g_f11_trip.has_fuel || g_f11_trip.has_ambient)) {
+        mkdir(F11_TRIPS_DIR, 0755);
+        mkdir(F11_TRIPS_PENDING_DIR, 0755);
+        f11_trip_persist_pending_ex(&g_f11_trip, F11_TRIPS_PENDING_DIR, now_ms(), (int)getpid(), F11_TRIP_MAX_PENDING, 1);
+        unlink(F11_TRIP_SUMMARY);
+    }
     car_close();
     usleep(200000);
     return 0;

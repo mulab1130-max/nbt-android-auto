@@ -733,19 +733,20 @@ void clearEta() {
     g_etaOn = false;
 }
 
-struct Nav { long long destM, etaS; int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
+struct Nav { long long seq, destM, etaS; int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
-    n = Nav(); n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
+    n = Nav(); n.seq = 0; n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
     n.destM = n.etaS = -1;
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
         while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
-        if (!strncmp(line, "status=", 7)) n.status = atoi(line + 7);
+        if (!strncmp(line, "seq=", 4)) n.seq = atoll(line + 4);
+        else if (!strncmp(line, "status=", 7)) n.status = atoi(line + 7);
         else if (!strncmp(line, "type=", 5)) n.type = atoi(line + 5);
         else if (!strncmp(line, "angle=", 6)) n.angle = atoll(line + 6);
         else if (!strncmp(line, "has_angle=", 10)) n.hasAngle = atoi(line + 10) != 0;
@@ -1241,6 +1242,11 @@ int main(int argc, char** argv) {
     f11hud::HudCountdown turnCountdown, camCountdown;
     int previousTurn = -1;
     std::string previousRoad;
+    long long lastNavSeq = -1, navRxMs = -1, lastNavRawDist = -1, lastNavMtime = -1;
+    int lastNavType = -1, lastNavUnit = -1;
+    std::string lastNavRoad, lastNavRawText;
+    long long lastHudDistSendMs = 0;
+    const long long kHudDistMinIntervalMs = 200;
     long long lastTjaText = -1;
     long long warningStart = -1;
     std::string pagedRoad;
@@ -1289,20 +1295,39 @@ int main(int argc, char** argv) {
         double curSpdKmh = 0.0;
         const bool hasSpd = camEngine.freshSpeed(t, curSpdKmh);
         const bool tja = tjaLatch.update(rawTja, !bmw && inDriveGear && !explicitOff, curSpdKmh, hasSpd, t);
-        const long long navAge = fresh ? time(0) - n.mtime : -1;
-        if (!demo && !bmw && g_6wa && g_hud && navAge >= 0 && navAge <= 2 &&
-            hasSpd && !n.distText.empty() && n.unit == 1 && (n.status == 1 || n.status == 3)) {
-            const long long adjusted = turnCountdown.update(n.dist,
-                f11hud::turnHudMeters(n.type, n.unit, n.dist, curSpdKmh, navAge),
+        if (!demo && fresh) {
+            const bool seqAdvanced = (n.seq > 0 && n.seq != lastNavSeq);
+            const bool contentChanged = (n.seq == 0 && (n.mtime != lastNavMtime || n.dist != lastNavRawDist ||
+                n.distText != lastNavRawText || n.type != lastNavType || n.unit != lastNavUnit || n.road != lastNavRoad));
+            if (navRxMs < 0 || seqAdvanced || contentChanged) {
+                navRxMs = t;
+                lastNavSeq = n.seq;
+                lastNavMtime = n.mtime;
+                lastNavRawDist = n.dist;
+                lastNavRawText = n.distText;
+                lastNavType = n.type;
+                lastNavUnit = n.unit;
+                lastNavRoad = n.road;
+            }
+        } else {
+            navRxMs = -1;
+            lastNavSeq = -1;
+        }
+        if (!demo && !bmw && g_6wa && g_hud && navRxMs >= 0 &&
+            hasSpd && !n.distText.empty() && (n.status == 1 || n.status == 3)) {
+            const long long elapsedMs = (t >= navRxMs) ? (t - navRxMs) : 0;
+            const int origUnit = n.unit;
+            f11hud::NavHudDist pred = f11hud::predictNavHudDist(n.type, origUnit, n.dist, n.distText, curSpdKmh, elapsedMs);
+            const long long clamped = turnCountdown.update(n.dist, pred.meters,
                 previousTurn == n.type && previousRoad == n.road);
+            if (clamped != pred.meters) {
+                pred = f11hud::formatNavHudDist(clamped, origUnit);
+            }
             previousTurn = n.type;
             previousRoad = n.road;
-            if (adjusted != n.dist) {
-                char meters[16];
-                snprintf(meters, sizeof meters, "%lld", adjusted);
-                n.dist = adjusted;
-                n.distText = meters;
-            }
+            n.dist = pred.meters;
+            n.unit = pred.unit;
+            n.distText = pred.text;
         } else previousTurn = -1;
         if (tja != lastTjaLog || tjaLatch.holding != lastTjaHoldLog) {
             lastTjaLog = tja;
@@ -1470,12 +1495,17 @@ int main(int argc, char** argv) {
                     if (dist.size() > 4) dist = dist.substr(0, 4);
                     unit = unitText(n.unit);
                 }
-                if (dist != shownDist) {
+                const bool unitChanged = (unit != shownUnit);
+                const bool distChanged = (dist != shownDist);
+                const bool allowDistSend = due || (big != drawn) || unitChanged || lastHudDistSendMs == 0 ||
+                    (t - lastHudDistSendMs >= kHudDistMinIntervalMs);
+                if (distChanged && allowDistSend) {
                     if (layout.street) hudText(layout.dist, dist);
                     else text(layout.dist, dist);
                     shownDist = dist;
+                    lastHudDistSendMs = t;
                 }
-                if (unit != shownUnit) {
+                if (unitChanged) {
                     if (layout.street) hudText(layout.unit, unit);
                     else text(layout.unit, unit);
                     shownUnit = unit;

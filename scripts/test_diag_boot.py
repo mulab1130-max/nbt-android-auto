@@ -185,5 +185,61 @@ fake_most_dde() {{
         self.assertFalse(prev_exists)
 
 
+class TripFinalizationBootTests(unittest.TestCase):
+    def run_boot_finalize(self, files, decoder_pid=False, decoder_running=False, already_done=False):
+        script = Path(__file__).with_name("nbt-aa-boot.sh").read_text(encoding="utf-8")
+        marker = '# Promote prior-boot in-progress trips ("trip_finalized":0 -> 1)'
+        self.assertIn(marker, script)
+        start = script.index(marker)
+        end = script.index("\nfi\n", start) + 4
+        block = script[start:end].replace("/fs/ram3/", "./ram3/")
+        self.assertNotIn("/var/", block)
+        self.assertNotIn("/fs/", block)
+        with tempfile.TemporaryDirectory() as temp:
+            tpath = Path(temp)
+            pending = tpath / "P" / "trips" / "pending"
+            pending.mkdir(parents=True)
+            (tpath / "R").mkdir(parents=True)
+            (tpath / "ram3").mkdir(parents=True)
+            if decoder_pid:
+                (tpath / "R" / "decoder.pid").write_text("123\n", encoding="utf-8")
+            if already_done:
+                (tpath / "ram3" / "f11-trips-boot-finalized").mkdir()
+            for name, content in files.items():
+                (pending / name).write_text(content, encoding="utf-8")
+            pidin_body = "echo nbt_decoder; return 0" if decoder_running else "return 1"
+            code = f"""
+set -e
+P=./P
+R=./R
+pidin() {{ {pidin_body}; }}
+{block}
+"""
+            run = subprocess.run([shutil.which("bash") or "sh", "-s"], input=code,
+                                 text=True, capture_output=True, cwd=temp, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return {p.name: p.read_text(encoding="utf-8") for p in pending.iterdir()}
+
+    def test_promotes_in_progress_and_preserves_legacy_and_finalized(self):
+        legacy = '{"tx_id":"nbt_legacy_1","trip_km":12}\n'
+        inprog = '{"tx_id":"nbt_20261226_100000_1","trip_finalized":0,"trip_km":5}\n'
+        done = '{"tx_id":"nbt_20261226_090000_1","trip_finalized":1,"trip_km":30}\n'
+        out = self.run_boot_finalize({
+            "legacy.json": legacy,
+            "inprog.json": inprog,
+            "done.json": done,
+        })
+        self.assertEqual(out["legacy.json"], legacy)
+        self.assertEqual(out["inprog.json"], inprog.replace('"trip_finalized":0', '"trip_finalized":1'))
+        self.assertEqual(out["done.json"], done)
+        self.assertEqual(set(out.keys()), {"legacy.json", "inprog.json", "done.json"})
+
+    def test_skips_when_decoder_alive_or_already_finalized_this_boot(self):
+        inprog = '{"tx_id":"nbt_20261226_100000_1","trip_finalized":0,"trip_km":5}\n'
+        self.assertEqual(self.run_boot_finalize({"a.json": inprog}, decoder_pid=True)["a.json"], inprog)
+        self.assertEqual(self.run_boot_finalize({"a.json": inprog}, decoder_running=True)["a.json"], inprog)
+        self.assertEqual(self.run_boot_finalize({"a.json": inprog}, already_done=True)["a.json"], inprog)
+
+
 if __name__ == "__main__":
     unittest.main()

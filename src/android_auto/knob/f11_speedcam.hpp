@@ -550,6 +550,7 @@ public:
         std::vector<CameraRec>::const_iterator it =
             std::lower_bound(recs_.begin(), recs_.end(), minLat, LatLess());
         double bestLat = 0;
+        double bestFwd = 0.0;
         double bestDist = 1e9;
         double missDist = 1e9;
         uint8_t missType = 0, missSpd = 0;
@@ -586,6 +587,7 @@ public:
 
             if (dist < bestDist) {
                 bestLat = latOff;
+                bestFwd = fwdDiff;
                 bestDist = dist;
                 best.active = true;
                 best.dist_m = ((int)((dist + 5.0) / 10.0)) * 10;
@@ -646,6 +648,11 @@ public:
                 if (secHasEnd_) {
                     double remM = 0.0, dummyB = 0.0;
                     geoDistBrg(curLat, curLon, secEndLat_, secEndLon_, remM, dummyB);
+                    const long long fixAgeMsSec = (nowMs > gMs) ? (nowMs - gMs) : 0;
+                    if (fixAgeMsSec > 0 && fixAgeMsSec <= 1500 && curSpd >= 5.0) {
+                        remM -= (curSpd / 3.6) * ((double)fixAgeMsSec / 1000.0);
+                        if (remM < 10.0) remM = 10.0;
+                    }
                     best.dist_m = (remM >= 1000.0)
                         ? (((int)((remM + 50.0) / 100.0)) * 100)
                         : (((int)((remM + 5.0) / 10.0)) * 10);
@@ -656,8 +663,14 @@ public:
             }
         }
         best.raw_dist_m = best.dist_m;
-        if (best.active && best.cam_type != 6 && leadM > 0) {
-            const int meters = (int)(bestDist - leadM + 5.0);
+        const long long fixAgeMs = (nowMs > gMs) ? (nowMs - gMs) : 0;
+        double drM = 0.0;
+        if (best.active && best.cam_type != 6 && fixAgeMs > 0 && fixAgeMs <= 1500 && curSpd >= 5.0) {
+            drM = (curSpd / 3.6) * ((double)fixAgeMs / 1000.0) * cos(bestFwd * 0.017453292519943295);
+            if (drM < 0.0) drM = 0.0;
+        }
+        if (best.active && best.cam_type != 6 && (leadM > 0 || drM > 0.0)) {
+            const int meters = (int)(bestDist - drM - leadM + 5.0);
             best.dist_m = meters < 10 ? 10 : (meters / 10) * 10;
         }
         return best;

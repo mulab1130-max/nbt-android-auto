@@ -103,7 +103,7 @@ def make_dpf_xml() -> str:
     <hmiStates>
       <hmiState id="10" textModel="11" text="DPF Diag &amp; Regen">
         <components>
-          <button id="410" action="201" model="21" text="Request Forced DPF Regen"/>
+          <button id="410" action="201" model="21" text="DPF Forced Regen (Disabled)"/>
           <button id="411" action="202" model="26" text="Force Refresh"/>
           <image id="401" model="301">
             <properties>
@@ -116,11 +116,11 @@ def make_dpf_xml() -> str:
           </image>
         </components>
       </hmiState>
-      <hmiState id="20" parentId="10" textModel="21" text="Request Forced DPF Regen">
+      <hmiState id="20" parentId="10" textModel="21" text="DPF Forced Regen (Disabled)">
         <components>
-          <label id="420" model="22" text="Request DPF regeneration?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <label id="423" model="25" text="Req: CLT 75C+, 60km/h+"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <button id="421" action="215" model="23" text="Yes - Request Regen"/>
+          <label id="420" model="22" text="SAFETY BLOCK: Disabled (unverified N47 RID)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="423" model="25" text="Monitoring only to prevent drivetrain warning"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="421" action="215" model="23" text="Blocked (Monitoring Only)"/>
           <button id="422" action="216" model="24" text="Cancel"/>
         </components>
       </hmiState>
@@ -282,12 +282,12 @@ SPECS = [
         221,
         make_dpf_xml(),
         {
-            1: "DPF 진단 및 재생",
-            2: "DPF 강제 재생 요청",
-            3: "DPF 강제 재생을 요청할까요?",
-            4: "예 (강제 재생 요청)",
+            1: "DPF 진단 및 모니터링",
+            2: "DPF 강제 재생 (안전 차단)",
+            3: "안전 차단: N47D20D 루틴 미검증 및 주행 중 오류 방지로 비활성화됨",
+            4: "확인 (모니터링 전용)",
             5: "취소",
-            6: "조건: 냉각수 75C+, 60km/h+ 주행",
+            6: "실차 검증 전까지 구동장치 경고 방지를 위해 실행이 차단됩니다.",
             7: "강제 새로고침 (재연결)",
         },
         True,

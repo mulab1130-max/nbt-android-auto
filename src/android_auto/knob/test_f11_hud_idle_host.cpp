@@ -342,6 +342,39 @@ int main() {
     checkInt("turn_not_metric", f11hud::turnHudMeters(8,6,90,60,0),90);
     checkInt("turn_floor", f11hud::turnHudMeters(7,1,4,60,0),1);
 
+    // Fast dead-reckoned guidance distance (all active forward maneuvers, km->m transition, guards)
+    {
+        f11hud::NavHudDist p0 = f11hud::predictNavHudDist(12, 1, 500, "500", 108.0, 0);      // fork, 30 m/s * 0.5 s = 15 m -> 485 -> 490
+        f11hud::NavHudDist p1 = f11hud::predictNavHudDist(12, 1, 500, "500", 108.0, 500);    // 30 m/s * 1.0 s = 30 m -> 470
+        f11hud::NavHudDist p2 = f11hud::predictNavHudDist(24, 1, 500, "500", 108.0, 1000);   // ramp, 30 m/s * 1.5 s = 45 m -> 455 -> 460
+        f11hud::NavHudDist p3 = f11hud::predictNavHudDist(32, 1, 500, "500", 108.0, 1500);   // roundabout, 30 m/s * 2.0 s = 60 m -> 440
+        checkBool("pred_fork_0_1", p0.meters >= p1.meters && p1.meters < 500 && p1.unit == 1);
+        checkBool("pred_ramp_roundabout", p2.meters < p1.meters && p3.meters < p2.meters && p3.meters == 440);
+        checkStr("pred_text_440", p3.text, "440");
+
+        f11hud::NavHudDist pNear = f11hud::predictNavHudDist(7, 1, 100, "100", 72.0, 1000); // 20 m/s * 1.5 s = 30 m -> 70
+        checkInt("pred_near_70", pNear.meters, 70);
+        checkInt("pred_near_unit", pNear.unit, 1);
+
+        f11hud::NavHudDist pKmToM = f11hud::predictNavHudDist(12, 2, 1000, "1.0", 108.0, 1000); // 1000 - 45 = 955 -> 960 m
+        checkInt("pred_km_to_m_unit", pKmToM.unit, 1);
+        checkBool("pred_km_to_m_val", pKmToM.meters >= 950 && pKmToM.meters <= 960);
+
+        f11hud::NavHudDist pStop = f11hud::predictNavHudDist(7, 1, 200, "200", 0.0, 1000);
+        checkInt("pred_stopped", pStop.meters, 200);
+        f11hud::NavHudDist pStale = f11hud::predictNavHudDist(7, 1, 200, "200", 108.0, 2600);
+        checkInt("pred_stale", pStale.meters, 200);
+        f11hud::NavHudDist pDest = f11hud::predictNavHudDist(19, 1, 200, "200", 108.0, 1000);
+        checkInt("pred_dest_unchanged", pDest.meters, 200);
+        f11hud::NavHudDist pImp = f11hud::predictNavHudDist(7, 6, 200, "200", 108.0, 1000);
+        checkInt("pred_imperial_unchanged", pImp.meters, 200);
+
+        f11hud::HudCountdown fastCd;
+        checkInt("pred_cd_start", fastCd.update(500, p1.meters, false), p1.meters);
+        checkInt("pred_cd_decel_clamp", fastCd.update(500, p0.meters, true), p1.meters);
+        checkInt("pred_cd_advance", fastCd.update(500, p3.meters, true), p3.meters);
+    }
+
     // Multi-color compass tape roles: 'N' -> kIdleNorth, center pointer -> kIdlePointer, E/S/W -> kIdleNormal
     {
         const std::vector<f11hud::Poly> northPs = f11hud::gearTapePolys("D", true, 0.0, false);

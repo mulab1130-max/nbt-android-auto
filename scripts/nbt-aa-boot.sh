@@ -110,6 +110,24 @@ if test -e $R/service.lock; then
 fi
 mkdir -p $R
 chmod 700 $R
+# Promote prior-boot in-progress trips ("trip_finalized":0 -> 1) once per boot before nbt_decoder starts.
+# Legacy files without "trip_finalized" are left completely untouched for ENET sync.
+if test ! -e $R/decoder.pid &&
+   ! pidin -p nbt_decoder arg 2>/dev/null | grep -q nbt_decoder &&
+   mkdir /fs/ram3/f11-trips-boot-finalized 2>/dev/null; then
+  if test -d "$P/trips/pending"; then
+    for tf in "$P/trips/pending"/*.json; do
+      test -f "$tf" || continue
+      if grep -q '"trip_finalized":0' "$tf" 2>/dev/null; then
+        if sed 's/"trip_finalized":0/"trip_finalized":1/g' "$tf" > "$tf.fin.tmp" && test -s "$tf.fin.tmp"; then
+          mv -f "$tf.fin.tmp" "$tf"
+        else
+          rm -f "$tf.fin.tmp"
+        fi
+      fi
+    done
+  fi
+fi
 for f in native_service oneplus_native nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
   cp $S/$f $R/$f && chmod 700 $R/$f
 done

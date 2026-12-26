@@ -673,6 +673,17 @@ class F11QrTripTests(unittest.TestCase):
         with zipfile.ZipFile(img_zip) as zf:
             self.assertGreaterEqual(len(zf.namelist()), 1)
 
+    def test_dpf_regen_safety_block_in_resources_and_plugin(self):
+        so = ROOT / "build" / "most2" / "libNbtF11Dpf.so"
+        xml = ROOT / "build" / "f11_plugins" / "NbtF11Dpf" / "NbtF11Dpf.xml"
+        if not so.is_file():
+            self.skipTest("libNbtF11Dpf.so not built yet")
+        blob = so.read_bytes()
+        self.assertIn(b"SAFETY BLOCK: DPF regen disabled", blob)
+        self.assertNotIn(b'{"cmd":"dpf_regen"}', blob)
+        xml_txt = xml.read_text(encoding="utf-8")
+        self.assertIn("SAFETY BLOCK: Disabled", xml_txt)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()

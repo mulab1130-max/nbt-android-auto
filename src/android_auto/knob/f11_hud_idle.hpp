@@ -582,6 +582,74 @@ inline long long turnHudMeters(int type, int unit, long long meters, double kmh,
     return meters > lead ? meters - lead : 1;
 }
 
+struct NavHudDist {
+    long long meters;
+    int unit;          // 1 = m, 2/3 = km
+    std::string text;
+};
+
+// Format a clamped guidance distance consistently with predictNavHudDist().
+inline NavHudDist formatNavHudDist(long long meters, int origUnit) {
+    NavHudDist out;
+    out.meters = meters;
+    char buf[24];
+    if ((origUnit == 2 || origUnit == 3) && meters >= 1000) {
+        out.unit = origUnit;
+        snprintf(buf, sizeof(buf), "%.1f", (double)meters / 1000.0);
+        out.text = buf;
+    } else {
+        out.unit = 1;
+        if (meters < 1) out.meters = 1;
+        snprintf(buf, sizeof(buf), "%lld", out.meters);
+        out.text = buf;
+    }
+    return out;
+}
+
+// Fast dead-reckoned guidance distance countdown between 1-2 s Android Auto nav packets.
+// Covers all active forward maneuvers (turns, forks, ramps, roundabouts), excluding destination (19).
+inline NavHudDist predictNavHudDist(int type, int unit, long long rawMeters,
+                                    const std::string& rawText,
+                                    double kmh, long long elapsedMs) {
+    NavHudDist raw;
+    raw.meters = rawMeters;
+    raw.unit = unit;
+    raw.text = rawText;
+    if (type < 1 || type == 19 || elapsedMs < 0 || elapsedMs > 2500 ||
+        !(kmh >= 5.0 && kmh <= 300.0)) {
+        return raw;
+    }
+    const double speedMs = kmh / 3.6;
+    double travelM = speedMs * ((double)elapsedMs / 1000.0 + 0.5);
+    const double maxAdvance = speedMs * 3.0;
+    if (travelM > maxAdvance) travelM = maxAdvance;
+
+    if (unit == 1 && rawMeters > 1 && rawMeters <= 999) {
+        double rem = (double)rawMeters - travelM;
+        if (rem < 1.0) rem = 1.0;
+        long long q = 1;
+        if (rem >= 200.0) q = ((long long)((rem + 5.0) / 10.0)) * 10;
+        else if (rem >= 10.0) q = ((long long)((rem + 2.5) / 5.0)) * 5;
+        else q = (long long)(rem + 0.5);
+        if (q < 1) q = 1;
+        if (q > rawMeters) q = rawMeters;
+        return formatNavHudDist(q, 1);
+    }
+    if ((unit == 2 || unit == 3) && rawMeters >= 1000 && rawMeters < 10000) {
+        double rem = (double)rawMeters - travelM;
+        if (rem < 995.0) {
+            long long q = ((long long)((rem + 5.0) / 10.0)) * 10;
+            if (q < 10) q = 10;
+            return formatNavHudDist(q, 1);
+        }
+        long long q = ((long long)((rem + 50.0) / 100.0)) * 100;
+        if (q < 1000) q = 1000;
+        if (q > rawMeters) q = rawMeters;
+        return formatNavHudDist(q, unit);
+    }
+    return raw;
+}
+
 // ---- Cold-engine warning HUD (N47D20D MOST2 /fs/ram3/f11-most-live line 3) ----
 struct ColdSample {
     bool valid;

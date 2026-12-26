@@ -50,6 +50,8 @@ struct TripRecord {
     int dpf_regen_interrupted;
     int dpf_valid;
     int has_batt_cnt;
+    int has_finalized_field;
+    int finalized;
     uint32_t bitmap;
     int32_t ambient_x10;
     uint32_t fuel_x10;
@@ -94,6 +96,8 @@ struct QrBatch {
     int page_cnt;
     int total_trips;
     int skipped_active;
+    int skipped_unfinalized;
+    int skipped_legacy;
     int parse_errors;
     char latest_line[48];
     QrPage pages[MAX_QR_PAGES];
@@ -297,10 +301,33 @@ static inline bool readTopNum(const char* js, const char* key, double* out) {
     return true;
 }
 
+static inline bool isJsonDelim(char c) {
+    return c == '\0' || c == ',' || c == '}' || c == ']' ||
+           c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// Strict top-level finalization flag reader: only integer 1 or boolean true counts as finalized.
+static inline void readTopFinalized(const char* js, int* hasField, int* isFinalized) {
+    *hasField = 0;
+    *isFinalized = 0;
+    const char* v = NULL;
+    if (!findTopLevelValue(js, "trip_finalized", &v)) return;
+    *hasField = 1;
+    if (strncmp(v, "true", 4) == 0 && isJsonDelim(v[4])) {
+        *isFinalized = 1;
+        return;
+    }
+    if (v[0] == '1' && isJsonDelim(v[1])) {
+        *isFinalized = 1;
+        return;
+    }
+}
+
 static inline bool parseTripJson(const char* js, TripRecord* r) {
     memset(r, 0, sizeof(*r));
     if (!readTopStr(js, "tx_id", r->tx_id, sizeof(r->tx_id)) || r->tx_id[0] == '\0') return false;
     classifyTxId(r);
+    readTopFinalized(js, &r->has_finalized_field, &r->finalized);
 
     readTopStr(js, "scanned_at", r->scanned_at, sizeof(r->scanned_at));
     if (r->scanned_at[0] && parseIsoUtc(r->scanned_at, &r->scanned_epoch)) {
@@ -548,23 +575,23 @@ static inline int estimateQrChars(const TripRecord* trips, int count) {
     return 6 + (int)b45;
 }
 
-static inline void buildBatch(QrBatch* batch) {
+static inline void buildBatchFromPaths(QrBatch* batch,
+                                       const char* pendingDir,
+                                       const char* activeFile,
+                                       const char* mostLiveFile,
+                                       time_t nowEpoch) {
+    (void)mostLiveFile;
+    (void)nowEpoch;
     memset(batch, 0, sizeof(*batch));
 
-    // P0: identify active in-progress trip so it is NEVER uploaded prematurely.
+    // Defense-in-depth: also identify the active in-progress trip tx_id if present.
     char activeTx[48] = "";
     static char fileBuf[4096];
-    if (readSmallFile(kActiveFile, fileBuf, sizeof(fileBuf))) {
+    if (activeFile && activeFile[0] && readSmallFile(activeFile, fileBuf, sizeof(fileBuf))) {
         readTopStr(fileBuf, "tx_id", activeTx, sizeof(activeTx));
     }
-    time_t nowEpoch = time(NULL);
-    bool liveFresh = false;
-    struct stat liveSt;
-    if (stat(kMostLiveFile, &liveSt) == 0 && nowEpoch >= liveSt.st_mtime && (nowEpoch - liveSt.st_mtime) < 30) {
-        liveFresh = true;
-    }
 
-    DIR* d = opendir(kPendingDir);
+    DIR* d = pendingDir ? opendir(pendingDir) : NULL;
     if (!d) {
         snprintf(batch->latest_line, sizeof(batch->latest_line), "DIR UNAVAILABLE");
         return;
@@ -578,7 +605,7 @@ static inline void buildBatch(QrBatch* batch) {
         if (len < 6 || len >= sizeof(files[0].name)) continue;
         if (strcmp(de->d_name + len - 5, ".json") != 0) continue;
         char full[256];
-        int fn = snprintf(full, sizeof(full), "%s/%s", kPendingDir, de->d_name);
+        int fn = snprintf(full, sizeof(full), "%s/%s", pendingDir, de->d_name);
         if (fn <= 0 || fn >= (int)sizeof(full)) continue;
         struct stat st;
         if (stat(full, &st) != 0) continue;
@@ -600,19 +627,14 @@ static inline void buildBatch(QrBatch* batch) {
         memcpy(base, files[i].name, nlen - 5);
         base[nlen - 5] = '\0';
 
-        // Skip active trip by exact tx_id match
+        // Defense-in-depth: skip active trip by exact tx_id match
         if (activeTx[0] && strcmp(base, activeTx) == 0) {
-            ++batch->skipped_active;
-            continue;
-        }
-        // Skip recently modified files while live telemetry is actively running
-        if (liveFresh && nowEpoch >= files[i].mtime && (nowEpoch - files[i].mtime) < 90) {
             ++batch->skipped_active;
             continue;
         }
 
         char full[256];
-        snprintf(full, sizeof(full), "%s/%s", kPendingDir, files[i].name);
+        snprintf(full, sizeof(full), "%s/%s", pendingDir, files[i].name);
         if (!readSmallFile(full, fileBuf, sizeof(fileBuf))) {
             ++batch->parse_errors;
             continue;
@@ -626,11 +648,23 @@ static inline void buildBatch(QrBatch* batch) {
             ++batch->skipped_active;
             continue;
         }
+        // STRICT P0 ALLOW-LIST: only explicitly finalized trips may enter QR.
+        // Legacy files without trip_finalized are preserved untouched on disk for ENET sync.
+        if (!rec.has_finalized_field) {
+            ++batch->skipped_legacy;
+            ++batch->skipped_active;
+            continue;
+        }
+        if (rec.finalized != 1) {
+            ++batch->skipped_unfinalized;
+            ++batch->skipped_active;
+            continue;
+        }
 
         trips[tcnt++] = rec;
         hash = fnv1aUpdate(hash, rec.tx_id, strlen(rec.tx_id));
-        uint32_t mt = (uint32_t)files[i].mtime;
-        hash = fnv1aUpdate(hash, &mt, sizeof(mt));
+        hash = fnv1aUpdate(hash, &rec.samples, sizeof(rec.samples));
+        hash = fnv1aUpdate(hash, &rec.trip_km, sizeof(rec.trip_km));
     }
 
     batch->batch_id = (hash == 0u) ? 1u : hash;
@@ -707,6 +741,10 @@ static inline void buildBatch(QrBatch* batch) {
         ++builtPages;
     }
     batch->page_cnt = builtPages;
+}
+
+static inline void buildBatch(QrBatch* batch) {
+    buildBatchFromPaths(batch, kPendingDir, kActiveFile, kMostLiveFile, time(NULL));
 }
 
 } // namespace f11qr

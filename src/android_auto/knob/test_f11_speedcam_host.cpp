@@ -248,6 +248,26 @@ int main(int argc, char** argv) {
     assert(!hEnd.active || hEnd.cam_type != 6);
     printf("Test 8 (section-avg exit): OK (active=%d, type=%u)\n", (int)hEnd.active, (unsigned)hEnd.cam_type);
 
+    // 9. Test inter-fix dead-reckoning at 108 km/h (30 m/s) between 1 Hz GPS fixes
+    {
+        f11cam::SpeedCamEngine engDr;
+        engDr.setDbPath(argv[1]);
+        assert(engDr.loadDb());
+        const double drCamLat = 33.224560, drCamLon = 126.256040, drRad = 43.0 * 3.141592653589793 / 180.0;
+        const double drCos = cos(drCamLat * 3.141592653589793 / 180.0);
+        const double appLat = drCamLat - (400.0 * cos(drRad)) / 111320.0;
+        const double appLon = drCamLon - (400.0 * sin(drRad)) / (111320.0 * drCos);
+        engDr.setFix(appLat, appLon, 43.0, true, 108.0, 10000);
+        f11cam::CameraHit h0 = engDr.query(10000, false);
+        f11cam::CameraHit h500 = engDr.query(10500, false);
+        f11cam::CameraHit h1000 = engDr.query(11000, false);
+        assert(h0.active && h500.active && h1000.active);
+        assert(h500.dist_m < h0.dist_m);
+        assert(h1000.dist_m < h500.dist_m);
+        assert(h0.raw_dist_m == h1000.raw_dist_m);
+        printf("Test 9 (inter-fix DR 108km/h): OK -> t0=%dm t500=%dm t1000=%dm\n", h0.dist_m, h500.dist_m, h1000.dist_m);
+    }
+
     printf("ALL SPEEDCAM TESTS PASSED!\n");
     return 0;
 }

@@ -519,8 +519,17 @@ void* cmdWorker(void* p) {
     delete arg;
 
     char resp[8192];
-    const char* req = (op == 1) ? "{\"cmd\":\"dpf_regen\"}"
-                    : (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
+    if (op == 1) {
+        pthread_mutex_lock(&app->mx);
+        snprintf(app->statusLine, sizeof(app->statusLine),
+                 "SAFETY BLOCK: DPF regen disabled (unverified N47 RID)");
+        app->setLineLocked(6, app->statusLine);
+        app->cmdBusy = false;
+        pthread_mutex_unlock(&app->mx);
+        app->pushToHmi();
+        return NULL;
+    }
+    const char* req = (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
                                 : "{\"cmd\":\"clear_dtc\"}";
     int n = udpRpc(req, resp, sizeof(resp), 8000);
 
@@ -678,9 +687,10 @@ void enterQrView(F11App* app, const char* reason) {
         app->qrLastBuildMs = now;
         app->qrPage = 0;
         char lbuf[128];
-        snprintf(lbuf, sizeof(lbuf), "enter(%s) trips=%d pages=%d skip=%d err=%d batch=%08X",
+        snprintf(lbuf, sizeof(lbuf), "enter(%s) trips=%d pages=%d skip=%d unfin=%d legacy=%d err=%d batch=%08X",
                  reason, g_qrBatch.total_trips, g_qrBatch.page_cnt,
-                 g_qrBatch.skipped_active, g_qrBatch.parse_errors, (unsigned)g_qrBatch.batch_id);
+                 g_qrBatch.skipped_active, g_qrBatch.skipped_unfinalized,
+                 g_qrBatch.skipped_legacy, g_qrBatch.parse_errors, (unsigned)g_qrBatch.batch_id);
         qrLog(lbuf);
     }
     app->qrFocused = true;
@@ -823,7 +833,12 @@ bool onActRun2(void* obj, const bmw::Parcel&) {
 bool onConfirmYes(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 1
-    spawnCmd(app, 1, "Sending DPF forced regen request...");
+    pthread_mutex_lock(&app->mx);
+    snprintf(app->statusLine, sizeof(app->statusLine),
+             "SAFETY BLOCK: DPF regen disabled (unverified N47 RID)");
+    app->setLineLocked(6, app->statusLine);
+    pthread_mutex_unlock(&app->mx);
+    app->pushToHmi();
 #elif F11_PLUGIN_MODE == 2
     spawnCmd(app, 3, "Clearing DTCs (checking engine OFF)...");
 #else
