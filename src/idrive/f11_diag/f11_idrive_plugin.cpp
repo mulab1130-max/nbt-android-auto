@@ -519,17 +519,56 @@ void* cmdWorker(void* p) {
     delete arg;
 
     char resp[8192];
-    if (op == 1) {
+    if (op == 1 &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most2.on", F_OK) == 0 &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most.off", F_OK) != 0) {
+        const char* const kReqPath = "/fs/ram3/f11-dpf-regen-req";
+        const char* const kResPath = "/fs/ram3/f11-dpf-regen-res";
+        unlink(kResPath);
+        int fd = open(kReqPath, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        if (fd < 0) {
+            pthread_mutex_lock(&app->mx);
+            snprintf(app->statusLine, sizeof(app->statusLine), "Comm error: cannot signal MOST2 reader");
+            app->setLineLocked(6, app->statusLine);
+            app->cmdBusy = false;
+            pthread_mutex_unlock(&app->mx);
+            app->pushToHmi();
+            return NULL;
+        }
+        close(fd);
+        int got = 0;
+        for (int i = 0; i < 80; ++i) {
+            FILE* rf = fopen(kResPath, "r");
+            if (rf) {
+                size_t rn = fread(resp, 1, sizeof(resp) - 1, rf);
+                fclose(rf);
+                resp[rn] = '\0';
+                unlink(kResPath);
+                if (rn > 0) { got = 1; break; }
+            }
+            usleep(100000);
+        }
         pthread_mutex_lock(&app->mx);
-        snprintf(app->statusLine, sizeof(app->statusLine),
-                 "SAFETY BLOCK: DPF regen disabled (unverified N47 RID)");
+        if (!got) {
+            unlink(kReqPath);
+            snprintf(app->statusLine, sizeof(app->statusLine), "Comm error: MOST2 reader did not reply");
+        } else {
+            double ok = 0;
+            char reason[160] = "";
+            jsonNum(resp, "ok", &ok);
+            jsonStr(resp, "reason", reason, sizeof(reason));
+            snprintf(app->statusLine, sizeof(app->statusLine), "%s: %s",
+                     ok > 0.5 ? "OK" : "REJECTED",
+                     reason[0] ? reason : (ok > 0.5 ? "2E 5FB4 sent" : "Failed"));
+        }
         app->setLineLocked(6, app->statusLine);
         app->cmdBusy = false;
         pthread_mutex_unlock(&app->mx);
         app->pushToHmi();
         return NULL;
     }
-    const char* req = (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
+    const char* req = (op == 1) ? "{\"cmd\":\"dpf_regen\"}"
+                    : (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
                                 : "{\"cmd\":\"clear_dtc\"}";
     int n = udpRpc(req, resp, sizeof(resp), 8000);
 
@@ -833,12 +872,7 @@ bool onActRun2(void* obj, const bmw::Parcel&) {
 bool onConfirmYes(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
 #if F11_PLUGIN_MODE == 1
-    pthread_mutex_lock(&app->mx);
-    snprintf(app->statusLine, sizeof(app->statusLine),
-             "SAFETY BLOCK: DPF regen disabled (unverified N47 RID)");
-    app->setLineLocked(6, app->statusLine);
-    pthread_mutex_unlock(&app->mx);
-    app->pushToHmi();
+    spawnCmd(app, 1, "Requesting DPF regen (2E 5FB4)...");
 #elif F11_PLUGIN_MODE == 2
     spawnCmd(app, 3, "Clearing DTCs (checking engine OFF)...");
 #else
