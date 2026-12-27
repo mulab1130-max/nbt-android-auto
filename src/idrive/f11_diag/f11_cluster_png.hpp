@@ -501,7 +501,7 @@ struct DpfTelemetry {
     unsigned since_km;
     float fuel_l;
     unsigned time_s;
-    char status_msg[64];
+    char status_msg[96];
 };
 
 static size_t encodeCompressedRgb24Png(const Canvas& cv, int imgH, uint8_t* out, size_t outMax) {
@@ -690,13 +690,28 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
     static Canvas cv;
     cv.clear(C_BG);
 
+    // Bottom status banner (always visible so regen OK / REJECTED reasons show immediately).
+    const int barX = 8, barW = W - 16, barH = 22, barY = DPF_H - barH - 2; // y=216..237
+    const char* smsg = d.status_msg[0] ? d.status_msg
+                     : (d.connected ? "2E 5FB4 READY" : "DIAGD / MOST2 WAIT");
+    uint8_t scol = C_AMBER;
+    if (strncmp(smsg, "OK", 2) == 0) scol = C_GREEN;
+    else if (strncmp(smsg, "REJECTED", 8) == 0 ||
+             strncmp(smsg, "Comm error", 10) == 0 ||
+             strncmp(smsg, "nbt_diagd offline", 17) == 0) scol = C_RED;
+
     if (!d.connected) {
-        cv.drawTextCenter(W/2,102,"DPF WAIT",4,C_AMBER);
-        return encodeCompressedRgb24Png(cv,DPF_H,outPng,outMax);
+        cv.drawTextCenter(W/2, 92, "DPF WAIT", 4, C_AMBER);
+        cv.fillRect(barX, barY, barW, barH, C_CARD);
+        cv.drawRect(barX, barY, barW, barH, scol);
+        int sScale = (strlen(smsg) <= 52) ? 2 : 1;
+        int sY = barY + (barH - 7 * sScale) / 2;
+        cv.drawTextCenter(W/2, sY, smsg, sScale, scol);
+        return encodeCompressedRgb24Png(cv, DPF_H, outPng, outMax);
     }
-    const int padX = 8, topY = 4, gapX = 12, gapY = 5;
+    const int padX = 8, topY = 3, gapX = 12, gapY = 3;
     const int cw = (W - padX * 2 - gapX) / 2;         // 320 px
-    const int ch = (DPF_H - topY - 4 - gapY * 3) / 4; // 54 px
+    const int ch = 50;                                // 3 + 4*50 + 3*3 = 212 px (above y=216)
     const int col0 = padX;
     const int col1 = padX + cw + gapX;
 
@@ -753,6 +768,13 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
     snprintf(v, sizeof(v), "%uKM %02u:%02u", d.since_km, hrs, mins);
     cv.draw6waCell(col1, topY + 3 * (ch + gapY), cw, ch, 0,
                    "LAST", v, "", false, 0.0f, C_WHITE_BAR);
+
+    // Bottom status bar (OK / REJECTED / READY)
+    cv.fillRect(barX, barY, barW, barH, C_CARD);
+    cv.drawRect(barX, barY, barW, barH, scol);
+    int sScale = (strlen(smsg) <= 52) ? 2 : 1;
+    int sY = barY + (barH - 7 * sScale) / 2;
+    cv.drawTextCenter(W/2, sY, smsg, sScale, scol);
 
     return encodeCompressedRgb24Png(cv, DPF_H, outPng, outMax);
 }

@@ -110,7 +110,6 @@ const unsigned kStateConfirm = 20;
 const unsigned kStateQr = 30;
 const unsigned kActQrOpen = 206;
 const unsigned kActQrPauseNext = 208;
-const unsigned kActQrArchiveYes = 217;
 const unsigned kModelQrImage = 315;
 const unsigned kQrCycleMs = 800;
 #endif
@@ -360,7 +359,6 @@ struct F11App {
             if (++missCount >= 3) {
 #if F11_PLUGIN_MODE == 1
                 memset(&dpfViz,0,sizeof(dpfViz));
-                snprintf(dpfViz.status_msg, sizeof(dpfViz.status_msg), "nbt_diagd offline (CDS only)");
                 if (dpfViz.coolant_c == 0.0f) {
                     FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
                     if (tf) {
@@ -823,19 +821,6 @@ bool onActQrPauseNext(void* obj, const bmw::Parcel&) {
     return true;
 }
 
-bool onActQrArchiveYes(void* obj, const bmw::Parcel&) {
-    F11App* app = static_cast<F11App*>(obj);
-    if (!app || app->stopping || !app->plugin) return true;
-    int moved = f11qr::archiveFinalizedTrips(f11qr::kPendingDir, f11qr::kSentDir, 100);
-    char lbuf[64];
-    snprintf(lbuf, sizeof(lbuf), "archive moved=%d", moved);
-    qrLog(lbuf);
-    app->qrPaused = false;
-    app->qrLastBuildMs = 0;
-    enterQrView(app, "archive");
-    return true;
-}
-
 bool onQrFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
     bool gain = true;
@@ -942,6 +927,7 @@ bool onActRun2(void* obj, const bmw::Parcel&) {
     requestMostRetry(true);
     pthread_mutex_lock(&app->mx);
     app->missCount = 0;
+    app->statusLine[0] = '\0';
     pthread_mutex_unlock(&app->mx);
     app->refreshTelemetry();
     app->pushToHmi();
@@ -1015,8 +1001,6 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kActQrOpen, qrOpenDel);
     bmw::ActionDelegate qrPauseDel = { app, &onActQrPauseNext };
     app->plugin->addHandler(kActQrPauseNext, qrPauseDel);
-    bmw::ActionDelegate qrArchDel = { app, &onActQrArchiveYes };
-    app->plugin->addHandler(kActQrArchiveYes, qrArchDel);
     bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };
     app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif

@@ -651,15 +651,15 @@ class F11QrTripTests(unittest.TestCase):
         self.assertIn(b"F11QR v1 trip sync ready", blob)
         xml_txt = xml.read_text(encoding="utf-8")
         self.assertIn('hmiState id="30"', xml_txt)
-        self.assertIn('hmiState id="40"', xml_txt)
+        self.assertNotIn('hmiState id="40"', xml_txt)
         self.assertIn('<button id="441" action="208"', xml_txt)
-        self.assertIn('<button id="442" action="209"', xml_txt)
+        self.assertNotIn('id="442"', xml_txt)
         self.assertIn('<image id="440" model="315">', xml_txt)
         self.assertIn('action="204"', xml_txt)
         self.assertIn('<raAction id="206"/>', xml_txt)
         self.assertIn('property id="9" value="668"', xml_txt)
         self.assertIn('property id="10" value="340"', xml_txt)
-        self.assertIn(b"archive moved=", blob)
+        self.assertNotIn(b"archive moved=", blob)
         import xml.etree.ElementTree as ET
         for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
             pxml = ROOT / "build" / "f11_plugins" / pname / f"{pname}.xml"
@@ -685,9 +685,50 @@ class F11QrTripTests(unittest.TestCase):
         blob = so.read_bytes()
         self.assertIn(b"f11-dpf-regen-req", blob)
         self.assertIn(b"2E 5FB4", blob)
+        self.assertIn(b"2E 5FB4 READY", blob)
         self.assertNotIn(b"AB75", blob)
         xml_txt = xml.read_text(encoding="utf-8")
         self.assertIn("2E 5FB4", xml_txt)
+
+    def test_dpf_status_banner_renders_in_png(self):
+        zig = ROOT.parent / "nbt-f11-diag" / "build" / "most" / "compiler" / "ziglang" / "zig.exe"
+        if not zig.is_file():
+            self.skipTest("zig compiler not present")
+        import subprocess, tempfile
+        hdr = (ROOT / "src" / "idrive" / "f11_diag" / "f11_cluster_png.hpp").as_posix()
+        harness = f'''
+#include <assert.h>
+#include <string.h>
+#include "{hdr}"
+int main() {{
+    static uint8_t a[f11viz::MAX_PNG_BYTES];
+    static uint8_t b[f11viz::MAX_PNG_BYTES];
+    static uint8_t c[f11viz::MAX_PNG_BYTES];
+    f11viz::DpfTelemetry d;
+    memset(&d, 0, sizeof(d));
+    d.connected = 1; d.soot_g = 24.0f; d.coolant_c = 88.0f;
+    size_t na = f11viz::renderDpfPng(d, a, sizeof(a));
+    assert(na > 100 && na <= f11viz::MAX_PNG_BYTES);
+    strcpy(d.status_msg, "REJECTED: Coolant < 75C prerequisite");
+    size_t nb = f11viz::renderDpfPng(d, b, sizeof(b));
+    assert(nb > 100 && nb <= f11viz::MAX_PNG_BYTES);
+    assert(na != nb || memcmp(a, b, na) != 0);
+    d.connected = 0;
+    size_t nc = f11viz::renderDpfPng(d, c, sizeof(c));
+    assert(nc > 100 && nc <= f11viz::MAX_PNG_BYTES);
+    return 0;
+}}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            src = t / "t_banner.cpp"
+            exe = t / "t_banner.exe"
+            src.write_text(harness, encoding="utf-8")
+            cr = subprocess.run([str(zig), "c++", "-std=c++98", "-fno-exceptions", "-fno-rtti", str(src), "-o", str(exe)],
+                                capture_output=True, text=True, timeout=120)
+            self.assertEqual(cr.returncode, 0, cr.stderr + cr.stdout)
+            rr = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(rr.returncode, 0, rr.stderr + rr.stdout)
 
 
 def main() -> int:
