@@ -17,7 +17,7 @@ namespace f11viz {
 enum {
     W = 668,
     H = 340,
-    MAX_PNG_BYTES = 262144
+    MAX_PNG_BYTES = 98304
 };
 
 // BMW NBT Dark-Graphite & Amber/White Instrument Palette

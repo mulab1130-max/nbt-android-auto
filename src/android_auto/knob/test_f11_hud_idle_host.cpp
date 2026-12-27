@@ -468,6 +468,23 @@ int main() {
         checkBool("tja_moving_clear", !latch.update(false, true, 8.0, true, 82501));
     }
 
+    // DPF active regeneration HUD telemetry & alert formatting
+    {
+        f11hud::DpfHudSample d;
+        checkBool("dpf_parse_inactive",
+                  f11hud::parseDpfLiveJson("{\"connected\":1,\"dpf_active\":0,\"dpf_soot\":14.2,\"egt_pre_dpf\":290.0}", d) &&
+                  d.valid && !d.active && f11hud::formatDpfRegenLine(d, true).empty());
+        checkBool("dpf_parse_active",
+                  f11hud::parseDpfLiveJson("{\"connected\":1,\"dpf_active\":1,\"dpf_soot\":18.4,\"egt_pre_dpf\":610.5}", d) &&
+                  d.valid && d.active && d.hasSoot && d.hasEgt);
+        const std::string parkLine = f11hud::formatDpfRegenLine(d, true);
+        const std::string driveLine = f11hud::formatDpfRegenLine(d, false);
+        checkBool("dpf_park_warn", parkLine == "DPF\xEC\x9E\xAC\xEC\x83\x9D \xEC\x8B\x9C\xEB\x8F\x99\xEC\x9C\xA0\xEC\xA7\x80");
+        checkBool("dpf_drive_warn", driveLine == "DPF\xEC\x9E\xAC\xEC\x83\x9D 18g 610C");
+        checkBool("dpf_phase_on", f11hud::dpfRegenAlertPhase(1000) && f11hud::dpfRegenAlertPhase(3999));
+        checkBool("dpf_phase_off", !f11hud::dpfRegenAlertPhase(4000) && !f11hud::dpfRegenAlertPhase(9999));
+    }
+
     printf("test_f11_hud_idle_host: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

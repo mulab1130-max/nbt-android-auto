@@ -807,6 +807,62 @@ inline bool idleColdTempPhase(long long nowMs) {
     return ((nowMs / 1000LL) % 15LL) >= 10LL;
 }
 
+// DPF active regeneration HUD telemetry (reuses MOST2 Row 0 already polled every 8 s — zero extra bus traffic).
+struct DpfHudSample {
+    bool valid;
+    bool active;
+    bool hasSoot;
+    double sootG;
+    bool hasEgt;
+    double egtC;
+    DpfHudSample() : valid(false), active(false), hasSoot(false), sootG(0.0), hasEgt(false), egtC(0.0) {}
+};
+
+inline bool parseDpfLiveJson(const char* json, DpfHudSample& out) {
+    out = DpfHudSample();
+    if (!json || !json[0]) return false;
+    const char* act = strstr(json, "\"dpf_active\":");
+    if (!act) return false;
+    out.valid = true;
+    out.active = atoi(act + 13) > 0;
+    const char* soot = strstr(json, "\"dpf_soot\":");
+    if (soot) {
+        out.hasSoot = true;
+        out.sootG = atof(soot + 11);
+    }
+    const char* egt = strstr(json, "\"egt_pre_dpf\":");
+    if (egt) {
+        out.hasEgt = true;
+        out.egtC = atof(egt + 14);
+    }
+    return true;
+}
+
+// Format concise UTF-8 HUD warning (fits <=16 display columns for 6WA HUD slot 0x0C):
+//   - Park gear (P): "DPF재생 시동유지" (warns owner not to shut off engine mid-regen)
+//   - Driving:       "DPF재생 18g 610C" (or "DPF재생 18g" if EGT missing)
+inline std::string formatDpfRegenLine(const DpfHudSample& d, bool inParkGear) {
+    if (!d.valid || !d.active) return std::string();
+    if (inParkGear) {
+        return std::string("DPF\xEC\x9E\xAC\xEC\x83\x9D \xEC\x8B\x9C\xEB\x8F\x99\xEC\x9C\xA0\xEC\xA7\x80");
+    }
+    char buf[48];
+    if (d.hasSoot && d.hasEgt && d.egtC > 0.0) {
+        snprintf(buf, sizeof(buf), "DPF\xEC\x9E\xAC\xEC\x83\x9D %.0fg %.0fC", d.sootG, d.egtC);
+    } else if (d.hasSoot) {
+        snprintf(buf, sizeof(buf), "DPF\xEC\x9E\xAC\xEC\x83\x9D %.0fg", d.sootG);
+    } else {
+        return std::string("DPF \xEC\x9E\xAC\xEC\x83\x9D\xEC\xA4\x91");
+    }
+    return std::string(buf);
+}
+
+// Periodic HUD phase for active DPF regeneration while driving (alternates 4 s alert / 6 s normal).
+inline bool dpfRegenAlertPhase(long long nowMs) {
+    if (nowMs < 0) nowMs = 0;
+    return ((nowMs / 1000LL) % 10LL) < 4LL;
+}
+
 // Idle HUD layout: bold gear indicator (upper y 16..60, 44 px) + 20 px gap + wide scrolling compass tape (lower y 80..107).
 // When tjaActive is true, adds perspective lane bars flanking the gear glyph and a compact steering-wheel icon on the left.
 // Otherwise when coldIcon is true, draws a compact thermometer icon in the left margin (orange role on overload).

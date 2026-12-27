@@ -99,6 +99,7 @@ const char* const kHud3dOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-3d-off"
 const char* const kHudSlabOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-slab-off";
 const char* const kHudInvertOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-invert-off";
 const char* const kHudColdOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-cold-off";
+const char* const kHudDpfOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-dpf-off";
 const char* const kHudPaletteFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette";
 const char* const kHudPaletteTest = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-palette-test";
 const char* const kHeadlightsFile = "/fs/ram3/nbt-aa-headlights";
@@ -495,38 +496,94 @@ bool drawManeuver3d(const carrow::Style& st, int type, bool hasAngle, long long 
     return sentAnyColour;
 }
 
-// F11 6WA+HUD TJA (5AR) state: prefer MOST2 /fs/ram3/f11-most-live 4th line (ICM 1C DC3B, <=5 s TTL),
-// falling back to nbt_diagd_x86 /fs/ram3/nbt-f11-diag-overlay (<=10 s mtime TTL).
-bool readTjaActive(bool& explicitOff) {
-    explicitOff = false;
+// Unified cached reader for /fs/ram3/f11-most-live (replaces 2x fopen per 40ms loop).
+// Uses stat(mtime, size) + 150ms throttle; TTL expiry is still evaluated against `now` every call.
+struct MostLiveSnapshot {
+    bool valid;
+    long long dpfStamp;
+    f11hud::DpfHudSample dpf;
+    long long driveStamp;
+    f11hud::ColdSample cold;
+    long long tjaStamp;
+    int tjaRaw;
+    bool hasTjaRaw;
+    bool tjaBool;
+    MostLiveSnapshot() : valid(false), dpfStamp(0), driveStamp(0), tjaStamp(0), tjaRaw(0), hasTjaRaw(false), tjaBool(false) {}
+};
+
+void refreshMostLiveCache(long long now, MostLiveSnapshot& cache) {
+    static long long sLastCheckMs = -1;
+    static time_t sLastMtime = 0;
+    static off_t sLastSize = -1;
+    if (sLastCheckMs >= 0 && now >= sLastCheckMs && now - sLastCheckMs < 150) {
+        return;
+    }
+    sLastCheckMs = now;
+    struct stat st;
+    if (stat("/fs/ram3/f11-most-live", &st) != 0) {
+        cache = MostLiveSnapshot();
+        sLastMtime = 0;
+        sLastSize = -1;
+        return;
+    }
+    if (cache.valid && st.st_mtime == sLastMtime && st.st_size == sLastSize) {
+        return;
+    }
     FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
-    if (mf) {
-        char line[600];
-        bool haveLine = false;
-        for (int i = 0; i < 4; ++i) {
-            if (!fgets(line, sizeof(line), mf)) { haveLine = false; break; }
-            haveLine = true;
-        }
-        fclose(mf);
-        if (haveLine) {
-            long long stamp = 0;
-            if (sscanf(line, "%lld", &stamp) == 1 && stamp > 0) {
-                const long long now = nowMs();
-                if (stamp <= now && now - stamp <= 5000) {
-                    const char* sp = strchr(line, ' ');
-                    if (sp) {
-                        const char* raw = strstr(sp + 1, "\"tja_raw\":");
-                        if (raw) {
-                            const int value = atoi(raw + strlen("\"tja_raw\":"));
-                            explicitOff = value != 0x20 && value != 0x21;
-                            return value == 0x21;
-                        }
-                        return strstr(sp + 1, "\"tja\":1") != 0;
-                    }
+    if (!mf) return;
+    sLastMtime = st.st_mtime;
+    sLastSize = st.st_size;
+    MostLiveSnapshot next;
+    next.valid = true;
+    char line[600];
+    int rowIdx = 0;
+    while (fgets(line, sizeof(line), mf) && rowIdx < 4) {
+        long long stamp = 0;
+        const char* sp = strchr(line, ' ');
+        if (sp && sscanf(line, "%lld", &stamp) == 1 && stamp > 0) {
+            const char* js = sp + 1;
+            if (rowIdx == 0) {
+                if (f11hud::parseDpfLiveJson(js, next.dpf)) next.dpfStamp = stamp;
+            } else if (rowIdx == 1 || strstr(js, "\"drive_mask\":")) {
+                if (strstr(js, "\"drive_mask\":")) {
+                    f11hud::parseDriveLiveJson(js, next.cold);
+                    next.driveStamp = stamp;
+                }
+            } else if (rowIdx == 3) {
+                next.tjaStamp = stamp;
+                const char* raw = strstr(js, "\"tja_raw\":");
+                if (raw) {
+                    next.hasTjaRaw = true;
+                    next.tjaRaw = atoi(raw + 10);
+                    next.tjaBool = (next.tjaRaw == 0x21);
+                } else {
+                    next.hasTjaRaw = false;
+                    next.tjaBool = (strstr(js, "\"tja\":1") != 0);
                 }
             }
         }
+        ++rowIdx;
     }
+    fclose(mf);
+    cache = next;
+}
+
+bool readTjaFromCache(const MostLiveSnapshot& cache, long long now, bool& explicitOff) {
+    explicitOff = false;
+    if (cache.valid && cache.tjaStamp > 0 && cache.tjaStamp <= now && now - cache.tjaStamp <= 5000) {
+        if (cache.hasTjaRaw) {
+            explicitOff = (cache.tjaRaw != 0x20 && cache.tjaRaw != 0x21);
+            return cache.tjaRaw == 0x21;
+        }
+        return cache.tjaBool;
+    }
+    static long long sLastOverlayCheckMs = -1;
+    static bool sOverlayTja = false;
+    if (sLastOverlayCheckMs >= 0 && now >= sLastOverlayCheckMs && now - sLastOverlayCheckMs < 500) {
+        return sOverlayTja;
+    }
+    sLastOverlayCheckMs = now;
+    sOverlayTja = false;
     struct stat st;
     if (stat(kF11Overlay, &st) != 0) return false;
     if (time(0) - st.st_mtime > 10) return false;
@@ -537,31 +594,20 @@ bool readTjaActive(bool& explicitOff) {
     fclose(fp);
     buf[n] = 0;
     const char* p = strstr(buf, "tja=");
-    return p && atoi(p + 4) > 0;
+    sOverlayTja = (p && atoi(p + 4) > 0);
+    return sOverlayTja;
 }
 
-// F11 6WA+HUD cold-engine telemetry: MOST2 /fs/ram3/f11-most-live drivetrain row ("drive_mask":, <= 10 s TTL).
-f11hud::ColdSample readColdLive(long long nowMs) {
-    f11hud::ColdSample out;
-    FILE* mf = fopen("/fs/ram3/f11-most-live", "r");
-    if (!mf) return out;
-    char line[600];
-    bool haveLine = false;
-    while (fgets(line, sizeof(line), mf)) {
-        if (strstr(line, "\"drive_mask\":")) {
-            haveLine = true;
-            break;
-        }
-    }
-    fclose(mf);
-    if (!haveLine) return out;
-    long long stamp = 0;
-    if (sscanf(line, "%lld", &stamp) != 1 || stamp <= 0) return out;
-    if (stamp - nowMs > 2000LL || nowMs - stamp > 10000LL) return out;
-    const char* sp = strchr(line, ' ');
-    if (!sp) return out;
-    f11hud::parseDriveLiveJson(sp + 1, out);
-    return out;
+f11hud::ColdSample readColdFromCache(const MostLiveSnapshot& cache, long long now) {
+    if (!cache.valid || cache.driveStamp <= 0) return f11hud::ColdSample();
+    if (cache.driveStamp - now > 2000LL || now - cache.driveStamp > 10000LL) return f11hud::ColdSample();
+    return cache.cold;
+}
+
+f11hud::DpfHudSample readDpfFromCache(const MostLiveSnapshot& cache, long long now) {
+    if (!cache.valid || cache.dpfStamp <= 0) return f11hud::DpfHudSample();
+    if (cache.dpfStamp - now > 2000LL || now - cache.dpfStamp > 15000LL) return f11hud::DpfHudSample();
+    return cache.dpf;
 }
 
 void fillRect(int x0, int y0, int x1, int y1) {
@@ -1199,6 +1245,9 @@ int main(int argc, char** argv) {
     bool hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
     bool palTest = (access(kHudPaletteTest, F_OK) == 0);
     bool hudColdOff = (access(kHudColdOff, F_OK) == 0);
+    bool hudDpfOff = (access(kHudDpfOff, F_OK) == 0);
+    MostLiveSnapshot mostCache;
+    bool lastDpfActiveLog = false;
     HudPalette pal = readHudPalette();
     int carNight = readCarNight();
     long long lastCfgPoll = 0;
@@ -1265,6 +1314,7 @@ int main(int argc, char** argv) {
             hudSlabOff = (access(kHudSlabOff, F_OK) == 0);
             hudInvertOff = (access(kHudInvertOff, F_OK) == 0);
             hudColdOff = (access(kHudColdOff, F_OK) == 0);
+            hudDpfOff = (access(kHudDpfOff, F_OK) == 0);
             palTest = (access(kHudPaletteTest, F_OK) == 0);
             pal = readHudPalette();
             carNight = readCarNight();
@@ -1289,9 +1339,11 @@ int main(int argc, char** argv) {
         const bool bmw = t < g_bmwUntil;
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const int gearCode = f11hud::readGearFile(kGearFile);
+        const bool inParkGear = (gearCode == 3 || gearCode == 15);
         const bool inDriveGear = (gearCode >= 4 && gearCode <= 12); // D, D1..D8 only (blocks P/R/N/ignition-only)
+        if (!bmw) refreshMostLiveCache(t, mostCache);
         bool explicitOff = false;
-        const bool rawTja = !bmw && inDriveGear && readTjaActive(explicitOff);
+        const bool rawTja = !bmw && inDriveGear && readTjaFromCache(mostCache, t, explicitOff);
         double curSpdKmh = 0.0;
         const bool hasSpd = camEngine.freshSpeed(t, curSpdKmh);
         const bool tja = tjaLatch.update(rawTja, !bmw && inDriveGear && !explicitOff, curSpdKmh, hasSpd, t);
@@ -1335,7 +1387,14 @@ int main(int argc, char** argv) {
             printf("[cluster] tja=%d (raw=%d hold=%d spd=%.1f hasSpd=%d)\n",
                    (int)tja, (int)rawTja, (int)tjaLatch.holding, curSpdKmh, (int)hasSpd);
         }
-        const f11hud::ColdSample coldSample = (!bmw && !hudColdOff) ? readColdLive(t) : f11hud::ColdSample();
+        const f11hud::ColdSample coldSample = (!bmw && !hudColdOff) ? readColdFromCache(mostCache, t) : f11hud::ColdSample();
+        const f11hud::DpfHudSample dpfSample = (!bmw && !hudDpfOff) ? readDpfFromCache(mostCache, t) : f11hud::DpfHudSample();
+        const bool dpfRegenActive = dpfSample.valid && dpfSample.active;
+        if (dpfRegenActive != lastDpfActiveLog) {
+            lastDpfActiveLog = dpfRegenActive;
+            printf("[cluster] dpf regen=%d soot=%.1fg egt=%.0fC park=%d\n",
+                   (int)dpfRegenActive, dpfSample.sootG, dpfSample.egtC, (int)inParkGear);
+        }
         const f11hud::ColdLevel coldLevel = coldTracker.update(coldSample, t, !bmw && !hudColdOff);
         if ((int)coldLevel != lastColdLevel) {
             lastColdLevel = (int)coldLevel;
@@ -1524,8 +1583,12 @@ int main(int argc, char** argv) {
                 } else if (!camToast.empty()) {
                     roadText = camToast;
                 } else if (wantIdleOnly) {
-                    if (coldLevel == f11hud::kColdOverload) {
+                    if (dpfRegenActive && inParkGear) {
+                        roadText = f11hud::formatDpfRegenLine(dpfSample, true);
+                    } else if (coldLevel == f11hud::kColdOverload) {
                         roadText = f11hud::coldAlertText();
+                    } else if (dpfRegenActive && f11hud::dpfRegenAlertPhase(t)) {
+                        roadText = f11hud::formatDpfRegenLine(dpfSample, false);
                     } else if (coldLevel == f11hud::kColdWarmReady) {
                         roadText = f11hud::coldWarmReadyText();
                     } else if (coldLevel == f11hud::kColdWarming && f11hud::idleColdTempPhase(t)) {
@@ -1548,6 +1611,8 @@ int main(int argc, char** argv) {
                     }
                 } else if (!nearTurn && coldLevel == f11hud::kColdOverload) {
                     roadText = f11hud::coldAlertText();
+                } else if (!nearTurn && dpfRegenActive && (inParkGear || f11hud::dpfRegenAlertPhase(t))) {
+                    roadText = f11hud::formatDpfRegenLine(dpfSample, inParkGear);
                 } else if (!nearTurn && coldLevel == f11hud::kColdWarmReady) {
                     roadText = f11hud::coldWarmReadyText();
                 } else {

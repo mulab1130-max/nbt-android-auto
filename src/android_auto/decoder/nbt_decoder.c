@@ -1108,7 +1108,7 @@ static void f11_compose(const char *kombi, const char *cds)
             g_f11_trip.last_write_ms = now;
         }
         if ((g_f11_trip.samples > 0 || g_f11_trip.has_fuel || g_f11_trip.has_ambient) &&
-            (g_f11_trip.last_persist_ms == 0 || now - g_f11_trip.last_persist_ms >= 60000)) {
+            (g_f11_trip.last_persist_ms == 0 || now - g_f11_trip.last_persist_ms >= 240000)) {
             mkdir(F11_TRIPS_DIR, 0755);
             mkdir(F11_TRIPS_PENDING_DIR, 0755);
             f11_trip_persist_pending_ex(&g_f11_trip, F11_TRIPS_PENDING_DIR, now, (int)getpid(), F11_TRIP_MAX_PENDING, 0);

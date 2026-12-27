@@ -651,11 +651,15 @@ class F11QrTripTests(unittest.TestCase):
         self.assertIn(b"F11QR v1 trip sync ready", blob)
         xml_txt = xml.read_text(encoding="utf-8")
         self.assertIn('hmiState id="30"', xml_txt)
+        self.assertIn('hmiState id="40"', xml_txt)
+        self.assertIn('<button id="441" action="208"', xml_txt)
+        self.assertIn('<button id="442" action="209"', xml_txt)
         self.assertIn('<image id="440" model="315">', xml_txt)
         self.assertIn('action="204"', xml_txt)
         self.assertIn('<raAction id="206"/>', xml_txt)
         self.assertIn('property id="9" value="668"', xml_txt)
         self.assertIn('property id="10" value="340"', xml_txt)
+        self.assertIn(b"archive moved=", blob)
         import xml.etree.ElementTree as ET
         for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
             pxml = ROOT / "build" / "f11_plugins" / pname / f"{pname}.xml"

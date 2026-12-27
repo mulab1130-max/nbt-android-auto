@@ -150,6 +150,8 @@ def make_dtc_xml() -> str:
           <hmiAction id="207" target="30"/>
         </actions>
       </combinedAction>
+      <raAction id="208"/>
+      <hmiAction id="209" target="40"/>
       <combinedAction id="215">
         <actions>
           <raAction id="211"/>
@@ -162,6 +164,13 @@ def make_dtc_xml() -> str:
           <hmiAction id="214" target="10"/>
         </actions>
       </combinedAction>
+      <combinedAction id="219">
+        <actions>
+          <raAction id="217"/>
+          <hmiAction id="218" target="30"/>
+        </actions>
+      </combinedAction>
+      <hmiAction id="220" target="30"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -172,6 +181,11 @@ def make_dtc_xml() -> str:
       <textIdModel id="24" textId="5" preinst="false"/>
       <textIdModel id="25" textId="6" preinst="false"/>
       <textIdModel id="26" textId="7" preinst="false"/>
+      <textIdModel id="27" textId="8" preinst="false"/>
+      <textIdModel id="28" textId="9" preinst="false"/>
+      <textIdModel id="29" textId="10" preinst="false"/>
+      <textIdModel id="31" textId="11" preinst="false"/>
+      <textIdModel id="32" textId="6" preinst="false"/>
 {models_xml}
       <raImageModel id="315"/>
     </models>
@@ -193,6 +207,8 @@ def make_dtc_xml() -> str:
       </hmiState>
       <hmiState id="30" parentId="10" textModel="26" text="Trip Summary QR">
         <components>
+          <button id="441" action="208" model="27" text="Pause / Next Page"/>
+          <button id="442" action="209" model="28" text="Archive Synced Trips"/>
           <image id="440" model="315">
             <properties>
               <property id="3" value="true"/>
@@ -202,6 +218,13 @@ def make_dtc_xml() -> str:
               <property id="21" value="0"/>
             </properties>
           </image>
+        </components>
+      </hmiState>
+      <hmiState id="40" parentId="30" textModel="28" text="Archive Synced Trips">
+        <components>
+          <label id="450" model="29" text="Move finalized trips to sent/?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="451" action="219" model="31" text="Yes - Archive Finalized"/>
+          <button id="452" action="220" model="32" text="Cancel"/>
         </components>
       </hmiState>
     </hmiStates>
@@ -304,6 +327,10 @@ SPECS = [
             5: "예 (일괄 삭제)",
             6: "취소",
             7: "주행요약 QR 회수",
+            8: "QR 일시정지 / 다음 페이지",
+            9: "회수 완료 주행 정리 (sent 이동)",
+            10: "완료된 주행요약을 sent/로 이동할까요? (진행중·레거시 보존)",
+            11: "예 (정리 실행)",
         },
         True,
     ),

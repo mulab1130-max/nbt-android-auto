@@ -406,6 +406,7 @@ static inline int f11_trip_persist_pending_ex(struct f11_trip_stats *t,
     int pn = snprintf(final_path, sizeof(final_path), "%s/%s.json", pending_dir, t->tx_id);
     int tn = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", final_path);
     if (pn <= 0 || pn >= (int)sizeof(final_path) || tn <= 0 || tn >= (int)sizeof(tmp_path)) return -3;
+    const int is_new_file = (access(final_path, F_OK) != 0);
     FILE *fp = fopen(tmp_path, "w");
     if (!fp) return -4;
     if (fputs(json, fp) == EOF || fclose(fp) != 0) {
@@ -417,7 +418,10 @@ static inline int f11_trip_persist_pending_ex(struct f11_trip_stats *t,
         return -6;
     }
     if (finalized) t->finalized = 1;
-    f11_trip_prune_pending(pending_dir, max_files);
+    /* Only scan/prune pending directory on new file creation or finalization (cuts flash/stat I/O). */
+    if (is_new_file || finalized) {
+        f11_trip_prune_pending(pending_dir, max_files);
+    }
     return 0;
 }
 

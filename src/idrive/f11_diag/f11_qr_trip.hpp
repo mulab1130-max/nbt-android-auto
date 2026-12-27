@@ -32,6 +32,7 @@ enum {
 };
 
 static const char* const kPendingDir   = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/trips/pending";
+static const char* const kSentDir      = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/trips/sent";
 static const char* const kActiveFile   = "/fs/ram3/f11-trip-summary.json";
 static const char* const kMostLiveFile = "/fs/ram3/f11-most-live";
 static const char* const kBase45Chars  = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
@@ -745,6 +746,81 @@ static inline void buildBatchFromPaths(QrBatch* batch,
 
 static inline void buildBatch(QrBatch* batch) {
     buildBatchFromPaths(batch, kPendingDir, kActiveFile, kMostLiveFile, time(NULL));
+}
+
+// Move only explicitly finalized trips ("trip_finalized":1/true) from pending -> sent.
+// Active/unfinalized (0) and legacy files without the flag are preserved untouched.
+static inline int archiveFinalizedTrips(const char* pendingDir, const char* sentDir, int maxSent = 100) {
+    if (!pendingDir || !pendingDir[0] || !sentDir || !sentDir[0]) return -1;
+    mkdir(sentDir, 0755);
+
+    DIR* d = opendir(pendingDir);
+    if (!d) return -2;
+
+    static FileEntry files[MAX_PENDING_SCAN];
+    int fcnt = 0;
+    struct dirent* de;
+    while ((de = readdir(d)) != NULL && fcnt < MAX_PENDING_SCAN) {
+        size_t len = strlen(de->d_name);
+        if (len < 6 || len >= sizeof(files[0].name)) continue;
+        if (strcmp(de->d_name + len - 5, ".json") != 0) continue;
+        char full[256];
+        int fn = snprintf(full, sizeof(full), "%s/%s", pendingDir, de->d_name);
+        if (fn <= 0 || fn >= (int)sizeof(full)) continue;
+        struct stat st;
+        if (stat(full, &st) != 0) continue;
+        strcpy(files[fcnt].name, de->d_name);
+        files[fcnt].mtime = st.st_mtime;
+        ++fcnt;
+    }
+    closedir(d);
+
+    static char fileBuf[4096];
+    int moved = 0;
+    for (int i = 0; i < fcnt; ++i) {
+        char src[256], dst[256];
+        snprintf(src, sizeof(src), "%s/%s", pendingDir, files[i].name);
+        if (!readSmallFile(src, fileBuf, sizeof(fileBuf))) continue;
+        int hasFlag = 0, isFin = 0;
+        readTopFinalized(fileBuf, &hasFlag, &isFin);
+        if (!hasFlag || isFin != 1) continue;
+        snprintf(dst, sizeof(dst), "%s/%s", sentDir, files[i].name);
+        if (rename(src, dst) == 0) {
+            ++moved;
+        }
+    }
+
+    // Keep at most maxSent newest archived files in sentDir
+    if (maxSent > 0) {
+        DIR* sd = opendir(sentDir);
+        if (sd) {
+            int scnt = 0;
+            static FileEntry sfiles[MAX_PENDING_SCAN];
+            while ((de = readdir(sd)) != NULL && scnt < MAX_PENDING_SCAN) {
+                size_t len = strlen(de->d_name);
+                if (len < 6 || len >= sizeof(sfiles[0].name)) continue;
+                if (strcmp(de->d_name + len - 5, ".json") != 0) continue;
+                char full[256];
+                int fn = snprintf(full, sizeof(full), "%s/%s", sentDir, de->d_name);
+                if (fn <= 0 || fn >= (int)sizeof(full)) continue;
+                struct stat st;
+                if (stat(full, &st) != 0) continue;
+                strcpy(sfiles[scnt].name, de->d_name);
+                sfiles[scnt].mtime = st.st_mtime;
+                ++scnt;
+            }
+            closedir(sd);
+            if (scnt > maxSent) {
+                qsort(sfiles, (size_t)scnt, sizeof(sfiles[0]), cmpFileDesc);
+                for (int i = maxSent; i < scnt; ++i) {
+                    char full[256];
+                    snprintf(full, sizeof(full), "%s/%s", sentDir, sfiles[i].name);
+                    unlink(full);
+                }
+            }
+        }
+    }
+    return moved;
 }
 
 } // namespace f11qr

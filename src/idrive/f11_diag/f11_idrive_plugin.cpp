@@ -109,6 +109,8 @@ const unsigned kStateConfirm = 20;
 #if F11_PLUGIN_MODE == 2
 const unsigned kStateQr = 30;
 const unsigned kActQrOpen = 206;
+const unsigned kActQrPauseNext = 208;
+const unsigned kActQrArchiveYes = 217;
 const unsigned kModelQrImage = 315;
 const unsigned kQrCycleMs = 800;
 #endif
@@ -219,14 +221,19 @@ struct F11App {
     char statusLine[96];
 #if F11_PLUGIN_MODE == 1
     f11viz::DpfTelemetry dpfViz;
+    f11viz::DpfTelemetry lastDpfViz;
+    bool hasLastViz;
     bool vizDirty;
 #elif F11_PLUGIN_MODE == 2
     QrTimerTask qrTimer;
     bool qrFocused;
+    bool qrPaused;
     int qrPage;
     long long qrLastBuildMs;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
     f11viz::Telemetry viz;
+    f11viz::Telemetry lastViz;
+    bool hasLastViz;
     bool vizDirty;
 #endif
     bool mostSnapshot;
@@ -237,9 +244,9 @@ struct F11App {
 
     F11App() : plugin(NULL),
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
-               vizDirty(true),
+               hasLastViz(false), vizDirty(true),
 #elif F11_PLUGIN_MODE == 2
-               qrFocused(false), qrPage(0), qrLastBuildMs(0),
+               qrFocused(false), qrPaused(false), qrPage(0), qrLastBuildMs(0),
 #endif
                mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
         pthread_mutex_init(&mx, NULL);
@@ -250,8 +257,10 @@ struct F11App {
         statusLine[0] = '\0';
 #if F11_PLUGIN_MODE == 1
         memset(&dpfViz, 0, sizeof(dpfViz));
+        memset(&lastDpfViz, 0, sizeof(lastDpfViz));
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         memset(&viz, 0, sizeof(viz));
+        memset(&lastViz, 0, sizeof(lastViz));
 #endif
         poll.app = this;
 #if F11_PLUGIN_MODE == 2
@@ -273,12 +282,20 @@ struct F11App {
         if (!plugin || stopping) return;
 #if F11_PLUGIN_MODE == 1
         f11viz::DpfTelemetry dcopy;
+        bool same = false;
         pthread_mutex_lock(&mx);
         strncpy(dpfViz.status_msg, statusLine, sizeof(dpfViz.status_msg) - 1);
         dpfViz.status_msg[sizeof(dpfViz.status_msg) - 1] = '\0';
         dcopy = dpfViz;
+        if (hasLastViz && memcmp(&dcopy, &lastDpfViz, sizeof(dcopy)) == 0) {
+            same = true;
+        } else {
+            lastDpfViz = dcopy;
+            hasLastViz = true;
+        }
         vizDirty = false;
         pthread_mutex_unlock(&mx);
+        if (same) return;
         size_t pngLen = f11viz::renderDpfPng(dcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
         if (pngLen > 0) {
             bmw::Image img(g_clusterPngBuf, (unsigned)pngLen);
@@ -286,10 +303,18 @@ struct F11App {
         }
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         f11viz::Telemetry vcopy;
+        bool same = false;
         pthread_mutex_lock(&mx);
         vcopy = viz;
+        if (hasLastViz && memcmp(&vcopy, &lastViz, sizeof(vcopy)) == 0) {
+            same = true;
+        } else {
+            lastViz = vcopy;
+            hasLastViz = true;
+        }
         vizDirty = false;
         pthread_mutex_unlock(&mx);
+        if (same) return;
 #if F11_PLUGIN_MODE == 4
         size_t pngLen = f11viz::renderXdrivePng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
 #else
@@ -567,10 +592,38 @@ void* cmdWorker(void* p) {
         app->pushToHmi();
         return NULL;
     }
-    const char* req = (op == 1) ? "{\"cmd\":\"dpf_regen\"}"
-                    : (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
-                                : "{\"cmd\":\"clear_dtc\"}";
-    int n = udpRpc(req, resp, sizeof(resp), 8000);
+    int n = 0;
+    if ((op == 2 || op == 3) &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most2.on", F_OK) == 0 &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/most.off", F_OK) != 0) {
+        const char* const kDtcReq = "/fs/ram3/f11-dtc-req";
+        const char* const kDtcRes = "/fs/ram3/f11-dtc-res";
+        unlink(kDtcRes);
+        FILE* wf = fopen(kDtcReq, "w");
+        if (wf) {
+            fputs(op == 2 ? "scan\n" : "clear\n", wf);
+            fclose(wf);
+            for (int i = 0; i < 150; ++i) {
+                FILE* rf = fopen(kDtcRes, "r");
+                if (rf) {
+                    size_t rn = fread(resp, 1, sizeof(resp) - 1, rf);
+                    fclose(rf);
+                    resp[rn] = '\0';
+                    unlink(kDtcRes);
+                    if (rn > 0) { n = (int)rn; break; }
+                }
+                usleep(100000);
+            }
+            if (n <= 0) unlink(kDtcReq);
+        } else {
+            n = -1;
+        }
+    } else {
+        const char* req = (op == 1) ? "{\"cmd\":\"dpf_regen\"}"
+                        : (op == 2) ? "{\"cmd\":\"scan_dtc\"}"
+                                    : "{\"cmd\":\"clear_dtc\"}";
+        n = udpRpc(req, resp, sizeof(resp), 8000);
+    }
 
     pthread_mutex_lock(&app->mx);
     if (n <= 0) {
@@ -741,7 +794,7 @@ void enterQrView(F11App* app, const char* reason) {
 }
 
 void QrTimerTask::run() {
-    if (!app || app->stopping || !app->plugin || !app->qrFocused || g_qrBatch.page_cnt <= 1) {
+    if (!app || app->stopping || !app->plugin || !app->qrFocused || app->qrPaused || g_qrBatch.page_cnt <= 1) {
         active = false;
         return;
     }
@@ -755,6 +808,34 @@ bool onActQrOpen(void* obj, const bmw::Parcel&) {
     return true;
 }
 
+bool onActQrPauseNext(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+    if (!app || app->stopping || !app->plugin || g_qrBatch.page_cnt <= 0) return true;
+    if (!app->qrPaused) {
+        app->qrPaused = true;
+        app->qrTimer.active = false;
+        qrLog("pause");
+    } else {
+        app->qrPage = (app->qrPage + 1) % g_qrBatch.page_cnt;
+        pushQrPage(app);
+        qrLog("next(paused)");
+    }
+    return true;
+}
+
+bool onActQrArchiveYes(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+    if (!app || app->stopping || !app->plugin) return true;
+    int moved = f11qr::archiveFinalizedTrips(f11qr::kPendingDir, f11qr::kSentDir, 100);
+    char lbuf[64];
+    snprintf(lbuf, sizeof(lbuf), "archive moved=%d", moved);
+    qrLog(lbuf);
+    app->qrPaused = false;
+    app->qrLastBuildMs = 0;
+    enterQrView(app, "archive");
+    return true;
+}
+
 bool onQrFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
     bool gain = true;
@@ -763,6 +844,7 @@ bool onQrFocus(void* obj, const bmw::Parcel& p) {
         enterQrView(app, "focus");
     } else {
         app->qrFocused = false;
+        app->qrPaused = false;
         app->qrTimer.active = false;
         qrLog("leave(focus)");
     }
@@ -931,6 +1013,10 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kActRun1, run1Del);
     bmw::ActionDelegate qrOpenDel = { app, &onActQrOpen };
     app->plugin->addHandler(kActQrOpen, qrOpenDel);
+    bmw::ActionDelegate qrPauseDel = { app, &onActQrPauseNext };
+    app->plugin->addHandler(kActQrPauseNext, qrPauseDel);
+    bmw::ActionDelegate qrArchDel = { app, &onActQrArchiveYes };
+    app->plugin->addHandler(kActQrArchiveYes, qrArchDel);
     bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };
     app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif
