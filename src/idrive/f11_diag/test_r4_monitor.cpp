@@ -16,6 +16,10 @@ int main() {
         size_t n=f11viz::renderMonitor(tab,m,png,sizeof png);
         assert(n>100 && n<=sizeof png && png[0]==137 && png[1]=='P');
     }
+    for (int tab=0;tab<7;tab++) {
+        size_t n=f11viz::renderMonitorPreview(tab,m,"All ECUs OK",png,sizeof png);
+        assert(n>100 && n<=sizeof png && png[0]==137 && png[1]=='P');
+    }
     f11qr::TripRecord trips[2];
     assert(f11qr::parseTripJson("{\"tx_id\":\"nbt_boot_123_1\",\"samples\":10,\"idle_maf_kgh\":null}",trips));
     assert(f11qr::parseTripJson("{\"tx_id\":\"nbt_boot_124_2\",\"samples\":20,\"odometer_km\":180123,\"trip_fuel_l\":4.25,\"scan_hex\":\"121234560F\",\"idle_maf_kgh\":56.59}",trips+1));

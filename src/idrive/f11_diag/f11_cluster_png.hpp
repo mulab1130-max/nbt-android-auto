@@ -1098,6 +1098,272 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
     return encodeCompressedRgb24Png(cv,H,out,cap);
 }
 
+enum { PREV_H = 300 };
+
+// Compact 668x300 preview for the OEM-style toolbarHmiState right pane (below button 509).
+static inline size_t renderMonitorPreview(int tab,const MonitorData& m,const char* dtcLine,
+                                          uint8_t* out,size_t cap) {
+    const Telemetry& t=m.drive;
+    const DpfTelemetry& d=m.dpf;
+    static Canvas cv;
+    cv.clear(C_BG);
+    char v[32];
+
+    if (tab==0) {
+        if (!t.connected) {
+            const bool paused = access("/fs/ram3/f11-commute.lock/owner", F_OK) == 0;
+            cv.drawTextCenter(W/2, 40, paused ? "DIAG PAUSED" : "RECONNECTING", 4, C_AMBER);
+            cv.drawTextCenter(W/2, 98, "RPM --   BOOST --   TORQUE --   ACCEL --", 2, C_LABEL);
+            cv.drawTextCenter(W/2, 148, "COOLANT       ENGINE OIL", 3, C_LABEL);
+            char coolant[16] = "--", oil[16] = "--";
+            if (t.coolant_c != 0) snprintf(coolant, sizeof(coolant), "%.0f*C", t.coolant_c);
+            if (t.engine_oil_c != 0) snprintf(oil, sizeof(oil), "%.0f*C", t.engine_oil_c);
+            cv.drawTextCenter(184, 190, coolant, 4, C_VALUE);
+            cv.drawTextCenter(455, 190, oil, 4, C_VALUE);
+            cv.drawTextCenter(W/2, 258, "CLICK OR RIGHT JOG FOR FULLSCREEN", 2, C_UNIT);
+            return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+        }
+        const float trqDisp = ((t.rpm < 100.0f && (t.mask & 1)) || t.eng_trq_nm < 0.0f) ? 0.0f : t.eng_trq_nm;
+        const int cy = 66, r = 58;
+        snprintf(v, sizeof(v), "%.0f", t.rpm);
+        if (t.most && !(t.mask&1)) strcpy(v,"--");
+        cv.drawArcGauge(85, cy, r, t.rpm / 5000.0f, "RPM", v, "", t.rpm >= 4300.0f ? C_RED : C_AMBER, true);
+        snprintf(v, sizeof(v), "%.2f", t.boost_bar);
+        if (t.most && (t.mask&6)!=6) strcpy(v,"--");
+        cv.drawArcGauge(251, cy, r, (t.boost_bar + 0.1f) / 2.3f, "BOOST", v, "", t.boost_bar >= 1.9f ? C_RED : C_AMBER, true);
+        snprintf(v, sizeof(v), "%.0f", trqDisp);
+        if (t.most && !(t.mask&256)) strcpy(v,"--");
+        cv.drawArcGauge(417, cy, r, trqDisp / 500.0f, "TRQ", v, "", C_AMBER, false);
+        snprintf(v, sizeof(v), "%.0f", t.accel_pct);
+        if (t.most && !(t.mask&16)) strcpy(v,"--");
+        cv.drawArcGauge(583, cy, r, t.accel_pct / 100.0f, "ACCEL", v, "", C_WHITE_BAR, false);
+
+        const int padX = 8, gapX = 10, gapY = 4, topY = 132, ch = 52;
+        const int cw = (W - padX * 2 - gapX) / 2;
+        const int col0 = padX, col1 = padX + cw + gapX;
+
+        snprintf(v, sizeof(v), "%.0f", t.coolant_c);
+        if (t.most && !(t.mask&32) && !t.coolant_c) strcpy(v,"--");
+        cv.drawCell(col0, topY, cw, ch, 2, "COOLANT", v, "*C", true, (t.coolant_c - 20.0f) / 100.0f,
+                    t.coolant_c < 70.0f ? C_BLUE : (t.coolant_c > 102.0f ? C_RED : C_AMBER));
+        snprintf(v, sizeof(v), "%.0f", t.engine_oil_c);
+        if (t.most && !(t.mask&256) && !t.engine_oil_c) strcpy(v,"--");
+        cv.drawCell(col1, topY, cw, ch, 2, "ENGINE OIL", v, "*C", true, (t.engine_oil_c - 20.0f) / 110.0f,
+                    t.engine_oil_c < 65.0f ? C_BLUE : (t.engine_oil_c > 118.0f ? C_RED : C_AMBER));
+        snprintf(v, sizeof(v), "%.0f", t.trans_oil_c);
+        if (t.most && !(t.mask&128)) strcpy(v,"--");
+        cv.drawCell(col0, topY + (ch + gapY), cw, ch, 3, "TRANS OIL", v, "*C", true, (t.trans_oil_c - 20.0f) / 100.0f,
+                    t.trans_oil_c < 50.0f ? C_BLUE : (t.trans_oil_c > 105.0f ? C_RED : C_AMBER));
+        snprintf(v, sizeof(v), "%.0f", t.egt_c);
+        if (t.most && !(t.mask&256)) strcpy(v,"--");
+        cv.drawCell(col1, topY + (ch + gapY), cw, ch, 5, "DPF", v, "*C", true, t.egt_c / 700.0f,
+                    t.egt_c > 550.0f ? C_RED : C_AMBER);
+        snprintf(v, sizeof(v), "%.0f/%.0f", t.intake_c, t.post_ic_c);
+        if (t.most && (t.mask&264)!=264) strcpy(v,"--");
+        cv.drawCell(col0, topY + 2 * (ch + gapY), cw, ch, 5, "IN / IC", v, "*C", false, 0.0f, C_AMBER);
+        if (t.most && !(t.mask & 64)) strcpy(v,"--");
+        else if (t.batt_soc > 0.5f) snprintf(v, sizeof(v), "%.1fV/%.0f%%", t.batt_v, t.batt_soc);
+        else snprintf(v, sizeof(v), "%.1fV", t.batt_v);
+        cv.drawCell(col1, topY + 2 * (ch + gapY), cw, ch, 4, "BATTERY", v, "", false, 0.0f,
+                    t.batt_v >= 12.2f ? C_GREEN : C_RED);
+        return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+    }
+
+    if (tab==1) {
+        bool inParkOrNeutral = false;
+        FILE* gf = fopen("/fs/ram3/nbt-aa-gear", "r");
+        if (gf) {
+            char gb[32];
+            size_t gn = fread(gb, 1, sizeof(gb) - 1, gf);
+            fclose(gf);
+            gb[gn] = '\0';
+            const char* p = gb;
+            while (*p && (*p < '0' || *p > '9')) ++p;
+            if (*p) {
+                int gearCode = atoi(p);
+                if (gearCode == 1 || gearCode == 3 || gearCode == 15) inParkOrNeutral = true;
+            }
+        }
+        float clutchNm = (t.xdrv_ok && t.xdrv_front_nm > 0.0f) ? t.xdrv_front_nm : 0.0f;
+        float engNm    = (t.rpm >= 100.0f && t.eng_trq_nm > 0.0f) ? t.eng_trq_nm : 0.0f;
+        float driveNm  = inParkOrNeutral ? 0.0f : engNm;
+        float lockFrac = inParkOrNeutral ? 0.0f : (clutchNm / 1000.0f);
+        if (lockFrac < 0.0f) lockFrac = 0.0f;
+        if (lockFrac > 1.0f) lockFrac = 1.0f;
+        float fRatio = lockFrac * 0.5f;
+        float frontNm = driveNm * fRatio, rearNm = driveNm - frontNm;
+        float fFrac = frontNm / 225.0f; if (fFrac > 1.0f) fFrac = 1.0f;
+        float rFrac = rearNm / 225.0f; if (rFrac > 1.0f) rFrac = 1.0f;
+        int fPct = 0, rPct = inParkOrNeutral ? 0 : 100;
+        if (!inParkOrNeutral && (driveNm > 1.0f || clutchNm > 1.0f)) {
+            fPct = (int)(fRatio * 100.0f + 0.5f);
+            if (fPct < 0) fPct = 0; if (fPct > 50) fPct = 50;
+            rPct = 100 - fPct;
+        }
+        const int lx = 8, ly = 4, lw = 334, lh = 292;
+        cv.fillRect(lx, ly, lw, lh, C_TRACK);
+        cv.drawRect(lx, ly, lw, lh, C_BORDER);
+        const int cx = lx + lw / 2, cy = ly + lh / 2, fy = cy - 66, ry = cy + 66;
+        cv.drawRect(cx - 102, cy - 108, 204, 216, C_BORDER);
+        const bool frontOn = frontNm > 15.0f, rearOn = rearNm > 15.0f;
+        uint8_t frontCol = frontOn ? C_BLUE : C_BLUE_DIM;
+        uint8_t rearCol  = rearOn  ? C_AMBER : C_AMBER_DIM;
+        cv.fillRect(cx - 6, cy - 22, 12, (ry - (cy - 22)), rearCol);
+        cv.fillRect(cx - 4, fy, 8, (cy - 18) - fy, frontCol);
+        cv.fillRect(cx - 84, fy - 6, 168, 12, frontCol);
+        cv.fillRect(cx - 84, ry - 6, 168, 12, rearCol);
+        cv.fillRect(cx - 24, fy - 22, 48, 36, C_CARD_TOP);
+        cv.drawRect(cx - 24, fy - 22, 48, 36, C_UNIT);
+        cv.drawTextCenter(cx, fy - 10, "ENG", 2, C_LABEL);
+        cv.fillRect(cx - 24, cy - 20, 48, 40, C_CARD_TOP);
+        cv.drawRect(cx - 24, cy - 20, 48, 40, frontOn ? C_BLUE : (rearOn ? C_AMBER : C_BORDER));
+        cv.drawTextCenter(cx, cy - 7, "VTG", 2, C_VALUE);
+        const int wx[4] = { cx - 88, cx + 88, cx - 88, cx + 88 };
+        const int wy[4] = { fy, fy, ry, ry };
+        for (int i = 0; i < 4; ++i) {
+            bool isFront = (i < 2);
+            float wf = isFront ? fFrac : rFrac;
+            uint8_t wc = isFront ? frontCol : rearCol;
+            int x0 = wx[i] - 20, y0 = wy[i] - 32;
+            cv.fillRect(x0, y0, 40, 64, C_CARD);
+            cv.drawRect(x0, y0, 40, 64, wc);
+            cv.drawRect(x0 + 1, y0 + 1, 38, 62, wc);
+            int fh = (int)(54.0f * wf + 0.5f); if (fh > 54) fh = 54;
+            if (fh > 0) cv.fillRect(x0 + 5, y0 + 59 - fh, 30, fh, wc);
+        }
+        cv.drawTextCenter(cx, ly + 8, "FRONT", 2, frontOn ? C_BLUE : C_LABEL);
+        cv.drawTextCenter(cx, ly + lh - 22, "REAR", 2, rearOn ? C_AMBER_HI : C_LABEL);
+
+        const int rx = 352, rw = W - rx - 8;
+        snprintf(v, sizeof(v), "%.0f", engNm);
+        cv.drawArcGauge(rx + rw / 2, 62, 54, engNm / 500.0f, t.connected ? "TORQUE" : "WAIT", v, "", C_AMBER, false);
+        snprintf(v, sizeof(v), "%.0f", frontNm);
+        cv.drawCell(rx, 124, rw, 52, 0, "FRONT", v, "Nm", true, fFrac, C_BLUE);
+        snprintf(v, sizeof(v), "%.0f", rearNm);
+        cv.drawCell(rx, 180, rw, 52, 0, "REAR", v, "Nm", true, rFrac, C_AMBER);
+        cv.fillRect(rx, 236, rw, 58, C_CARD);
+        cv.drawRect(rx, 236, rw, 58, C_BORDER);
+        snprintf(v, sizeof(v), "F %d%% : R %d%%", fPct, rPct);
+        cv.drawTextCenter(rx + rw / 2, 244, v, 2, C_VALUE);
+        const int bx = rx + 10, bw = rw - 20, barY = 266, barH = 20;
+        cv.fillRect(bx, barY, bw, barH, C_TRACK);
+        int fw = (bw * fPct) / 100;
+        if (fw > 0) cv.fillRect(bx, barY, fw, barH, C_BLUE);
+        if (bw - fw > 0) cv.fillRect(bx + fw, barY, bw - fw, barH, C_AMBER);
+        cv.drawRect(bx, barY, bw, barH, C_TRACK_BDR);
+        return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+    }
+
+    if (tab==2) {
+        cv.fillRect(8, 4, W - 16, 32, C_CARD);
+        cv.drawRect(8, 4, W - 16, 32, C_BORDER);
+        cv.drawText(18, 12, "DPF MONITOR", 2, C_AMBER);
+        cv.drawTextRight(W - 18, 14, "CLICK / RIGHT -> REGEN & STATS", 1, C_UNIT);
+        const int barX = 8, barW = W - 16, barH = 22, barY = 274;
+        const char* smsg = d.status_msg[0] ? d.status_msg : (d.connected ? "2E 5FB4 READY" : "DIAGD / MOST2 WAIT");
+        uint8_t scol = C_AMBER;
+        if (strncmp(smsg, "OK", 2) == 0) scol = C_GREEN;
+        else if (strncmp(smsg, "REJECTED", 8) == 0 || strncmp(smsg, "Comm error", 10) == 0) scol = C_RED;
+        if (!d.connected) {
+            cv.drawTextCenter(W/2, 132, "DPF WAIT", 4, C_AMBER);
+        } else {
+            const int padX = 8, topY = 42, gapX = 12, gapY = 3, ch = 55;
+            const int cw = (W - padX * 2 - gapX) / 2;
+            const int col0 = padX, col1 = padX + cw + gapX;
+            snprintf(v, sizeof(v), "%.1f", d.soot_g);
+            cv.draw6waCell(col0, topY, cw, ch, 5, "SOOT", v, "g", true, d.soot_g / 60.0f,
+                           d.soot_g >= 50.0f ? C_RED : (d.soot_g >= 35.0f ? C_AMBER : C_GREEN));
+            snprintf(v, sizeof(v), "%.1f", d.ash_g);
+            cv.draw6waCell(col1, topY, cw, ch, 5, "OIL ASH", v, "g", true, d.ash_g / 80.0f,
+                           d.ash_g >= 60.0f ? C_RED : C_AMBER);
+            snprintf(v, sizeof(v), "%.0f", d.coolant_c);
+            cv.draw6waCell(col0, topY + (ch + gapY), cw, ch, 2, "COOLANT", v, "*C", true, (d.coolant_c - 20.0f) / 100.0f,
+                           d.coolant_c < 75.0f ? C_BLUE : (d.coolant_c > 102.0f ? C_RED : C_AMBER));
+            snprintf(v, sizeof(v), "%.0f", d.egt_c);
+            cv.draw6waCell(col1, topY + (ch + gapY), cw, ch, 5, "DPF EGT", v, "*C", true, d.egt_c / 700.0f,
+                           d.egt_c >= 550.0f ? C_RED : C_AMBER);
+            snprintf(v, sizeof(v), "%u", d.avg_km);
+            cv.draw6waCell(col0, topY + 2 * (ch + gapY), cw, ch, 0, "AVG RGN", v, "km", false, 0.0f, C_WHITE_BAR);
+            const float diffp_hpa = d.diffp_bar * 1000.0f;
+            snprintf(v, sizeof(v), "%.0f", diffp_hpa);
+            cv.draw6waCell(col1, topY + 2 * (ch + gapY), cw, ch, 1, "DIFF P", v, "hPa", true,
+                           diffp_hpa > 0.0f ? (diffp_hpa / 300.0f) : 0.0f, diffp_hpa >= 250.0f ? C_RED : C_AMBER);
+            const char* rstate = d.regen_active ? "ACTIVE" : (d.regen_blocked ? "BLOCKED" : (d.regen_req ? "REQUEST" : "NORMAL"));
+            uint8_t rcol = d.regen_active ? C_AMBER : (d.regen_blocked ? C_RED : (d.regen_req ? C_AMBER_HI : C_GREEN));
+            cv.draw6waCell(col0, topY + 3 * (ch + gapY), cw, ch, 3, "REGEN", rstate, "", false, 0.0f, rcol);
+            unsigned hrs = d.time_s / 3600U, mins = (d.time_s % 3600U) / 60U;
+            snprintf(v, sizeof(v), "%uKM %02u:%02u", d.since_km, hrs, mins);
+            cv.draw6waCell(col1, topY + 3 * (ch + gapY), cw, ch, 0, "LAST", v, "", false, 0.0f, C_WHITE_BAR);
+        }
+        cv.fillRect(barX, barY, barW, barH, C_CARD);
+        cv.drawRect(barX, barY, barW, barH, scol);
+        int sScale = (strlen(smsg) <= 52) ? 2 : 1;
+        cv.drawTextCenter(W/2, barY + (barH - 7 * sScale) / 2, smsg, sScale, scol);
+        return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+    }
+
+    if (tab==3 || tab==5) {
+        const char* title = tab==3 ? "INJECTION / TURBO" : "BATTERY / IBS";
+        cv.drawText(16, 8, title, 2, C_AMBER);
+        cv.drawTextRight(W - 16, 11, "CLICK / RIGHT -> FULLSCREEN", 1, C_UNIT);
+        char val[8][24];
+        const char* name[8];
+        for (int j=0;j<8;++j) strcpy(val[j],"--");
+        if (tab==3) {
+            const char* keys[]={"CYL 1 MG","CYL 2 MG","CYL 3 MG","CYL 4 MG","RAIL BAR","MAF KG/H","BOOST BAR","EGR CMD %"};
+            memcpy(name,keys,sizeof name);
+            if (m.railOk && m.railTgtOk) snprintf(val[4],24,"%.0f/%.0f",m.rail,m.railTgt);
+            else if (m.railOk) snprintf(val[4],24,"%.1f",m.rail);
+            if (m.mafOk) snprintf(val[5],24,"%.1f",m.maf);
+            if (t.connected && (t.mask&6)==6) snprintf(val[6],24,"%.2f",t.boost_bar);
+            if (m.egrOk) snprintf(val[7],24,"%.1f",m.egr);
+        } else {
+            const char* keys[]={"DDE V","IBS V","CURRENT A","ALT A","SOC %","BAT TEMP C","AMBIENT C","TRIP MIN V"};
+            memcpy(name,keys,sizeof name);
+            if (t.connected && (t.mask&64)) snprintf(val[0],24,"%.2f",t.batt_v);
+            if (m.ibsVOk) snprintf(val[1],24,"%.2f",m.ibsV);
+            if (m.altAOk) snprintf(val[3],24,"%.0f",m.altA);
+            if (t.batt_soc>0 && t.batt_soc<=100) snprintf(val[4],24,"%.0f",t.batt_soc);
+            if (m.battTempOk) snprintf(val[5],24,"%.0f",m.battTemp);
+            if (m.ambientOk) snprintf(val[6],24,"%.1f",m.ambient);
+            if (m.minOk) snprintf(val[7],24,"%.2f",m.minV);
+        }
+        for (int j=0;j<8;++j)
+            cv.drawCell(8+330*(j%2),32+67*(j/2),322,63,0,name[j],val[j],"",false,0,C_AMBER);
+        return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+    }
+
+    if (tab==4) {
+        cv.drawText(16, 8, "8HP / TRANSMISSION", 2, C_AMBER);
+        char atf[24] = "--";
+        if (t.connected && (t.mask&128)) snprintf(atf,24,"%.0f C",t.trans_oil_c);
+        cv.drawTextRight(W - 16, 8, atf, 2, C_VALUE);
+        cv.drawText(30, 44, "CLUTCH", 2, C_LABEL);
+        cv.drawText(210, 44, "FILL MBAR", 2, C_LABEL);
+        cv.drawText(430, 44, "FAST MS", 2, C_LABEL);
+        for (int j=0;j<5;++j) {
+            char label[2] = {(char)('A'+j),0};
+            cv.drawText(56, 76+j*44, label, 3, C_AMBER);
+            cv.drawText(244, 76+j*44, "--", 3, C_VALUE);
+            cv.drawText(457, 76+j*44, "--", 3, C_VALUE);
+        }
+        return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+    }
+
+    // tab == 6: Fault Codes summary card
+    cv.fillRect(16, 16, W - 32, PREV_H - 32, C_CARD);
+    cv.fillRect(17, 17, W - 34, 2, C_CARD_TOP);
+    cv.drawRect(16, 16, W - 32, PREV_H - 32, C_BORDER);
+    cv.drawTextCenter(W/2, 34, "FAULT CODES (9 ECUS)", 3, C_AMBER);
+    cv.fillRect(36, 68, W - 72, 1, C_BORDER);
+    const char* head = (dtcLine && dtcLine[0]) ? dtcLine : "PRESS CLICK OR RIGHT JOG TO SCAN";
+    int hScale = (strlen(head) <= 32) ? 2 : 1;
+    cv.drawTextCenter(W/2, 118, head, hScale, C_VALUE);
+    cv.drawTextCenter(W/2, 180, "CLICK / RIGHT JOG -> SCAN & CLEAR", 2, C_BLUE);
+    cv.drawTextCenter(W/2, 232, "DDE / EGS / VTG / DSC / ICM / FEM / KOMBI / IHKA / NBT", 1, C_UNIT);
+    return encodeCompressedRgb24Png(cv,PREV_H,out,cap);
+}
+
 } // namespace f11viz
 
 #endif // F11_CLUSTER_PNG_HPP

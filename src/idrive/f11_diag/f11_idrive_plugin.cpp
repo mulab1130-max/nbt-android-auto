@@ -212,9 +212,23 @@ struct QrTimerTask : bmw::Runnable {
 static f11qr::QrBatch g_qrBatch;
 #endif
 
+static long long f11MonoMs() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+    }
+    return 0;
+}
+
 struct F11App {
 #if F11_PLUGIN_MODE == 3
     int tab;
+    bool inPreview;
+    int previewTab;
+    int lastPreviewTab;
+    bool toolbarFocused;
+    long long lastChildLeaveMs;
+    char lastPreviewDtc[96];
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
     double extra[8];
@@ -259,6 +273,12 @@ struct F11App {
                mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
 #if F11_PLUGIN_MODE == 3
         tab=0;
+        inPreview=false;
+        previewTab=0;
+        lastPreviewTab=-1;
+        toolbarFocused=false;
+        lastChildLeaveMs=0;
+        lastPreviewDtc[0]='\0';
         extraUntil=0;
         memset(&lastMonitor,0,sizeof lastMonitor);
         memset(extraValid,0,sizeof extraValid);
@@ -298,7 +318,8 @@ struct F11App {
 
 #if F11_PLUGIN_MODE == 3
     void pushMonitor() {
-        if (tab==6) {
+        const int activeTab = inPreview ? previewTab : tab;
+        if (!inPreview && activeTab==6) {
             char copy[kNumLines][96];
             pthread_mutex_lock(&mx);
             memcpy(copy,lines,sizeof copy);
@@ -319,7 +340,7 @@ struct F11App {
         long long now=ts.tv_sec*1000LL+ts.tv_nsec/1000000;
         FILE* fp=fopen("/fs/ram3/f11-most-live","r");
         if (fp) {
-            if ((tab==2 || tab==7) && readMostRows(fp,now,buf,sizeof buf,1)) {
+            if ((activeTab==2 || activeTab==7) && readMostRows(fp,now,buf,sizeof buf,1)) {
                 f11viz::DpfTelemetry& d=m.dpf;
                 double x;
                 d.connected=jsonNum(buf,"dpf_soot",&x);
@@ -340,18 +361,18 @@ struct F11App {
             }
             fclose(fp);
         }
-        if (tab==3 && now<extraUntil && viz.connected) {
+        if (activeTab==3 && now<extraUntil && viz.connected) {
             m.railOk=extraValid[0]; m.rail=extra[0];
             m.mafOk=extraValid[1]; m.maf=extra[1];
             m.egrOk=extraValid[2]; m.egr=extra[2];
             m.railTgtOk=extraValid[7]; m.railTgt=extra[7];
         }
-        if (tab==5 && now<extraUntil && viz.connected) {
+        if (activeTab==5 && now<extraUntil && viz.connected) {
             m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
             m.altAOk=extraValid[4]; m.altA=extra[4];
             m.battTempOk=extraValid[5]; m.battTemp=extra[5];
         }
-        if (tab==5 || tab==7) {
+        if (activeTab==5 || activeTab==7) {
             fp=fopen("/fs/ram3/f11-trip-summary.json","r");
             if (fp) {
                 size_t n=fread(buf,1,sizeof(buf)-1,fp);
@@ -363,11 +384,36 @@ struct F11App {
                 m.loadOk=jsonNum(buf,"diffp_load_hpa",&m.loadP);
             }
         }
+        if (inPreview) {
+            char dtcHeadline[96];
+            dtcHeadline[0] = '\0';
+            if (activeTab==6) {
+                pthread_mutex_lock(&mx);
+                strncpy(dtcHeadline, lines[0], sizeof(dtcHeadline)-1);
+                dtcHeadline[sizeof(dtcHeadline)-1] = '\0';
+                pthread_mutex_unlock(&mx);
+            }
+            if (hasLastViz && lastPreviewTab==activeTab && !memcmp(&m,&lastMonitor,sizeof m) &&
+                (activeTab!=6 || !strcmp(dtcHeadline, lastPreviewDtc))) return;
+            size_t n=f11viz::renderMonitorPreview(activeTab,m,dtcHeadline,g_clusterPngBuf,sizeof g_clusterPngBuf);
+            if (n) {
+                bmw::Image img(g_clusterPngBuf,(unsigned)n);
+                plugin->updateModel(300,img);
+                lastMonitor=m;
+                lastPreviewTab=activeTab;
+                if (activeTab==6) {
+                    strncpy(lastPreviewDtc, dtcHeadline, sizeof(lastPreviewDtc)-1);
+                    lastPreviewDtc[sizeof(lastPreviewDtc)-1] = '\0';
+                }
+                hasLastViz=true;
+            }
+            return;
+        }
         if (hasLastViz && !memcmp(&m,&lastMonitor,sizeof m)) return;
-        size_t n=f11viz::renderMonitor(tab,m,g_clusterPngBuf,sizeof g_clusterPngBuf);
+        size_t n=f11viz::renderMonitor(activeTab,m,g_clusterPngBuf,sizeof g_clusterPngBuf);
         if (n) {
             bmw::Image img(g_clusterPngBuf,(unsigned)n);
-            plugin->updateModel(301+tab,img);
+            plugin->updateModel(301+activeTab,img);
             lastMonitor=m;
             hasLastViz=true;
         }
@@ -1062,8 +1108,77 @@ bool onConfirmNo(void*, const bmw::Parcel&) {
 #endif
 
 #if F11_PLUGIN_MODE == 3
-bool onMonitorHubFocus(void* obj, const bmw::Parcel&) {
-    static_cast<F11App*>(obj)->focused = false;
+static void showPreviewTab(F11App* app, int idx) {
+    if (!app || app->stopping || !app->plugin) return;
+    app->toolbarFocused = true;
+    app->inPreview = true;
+    app->previewTab = idx;
+    app->tab = idx;
+    app->hasLastViz = false;
+    app->focused = true;
+    app->refreshTelemetry();
+    app->pushToHmi();
+    if (!app->poll.active && app->plugin) {
+        app->poll.active = true;
+        app->plugin->post(&app->poll, kPollMs);
+    }
+}
+bool onMonitorHubFocus(void* obj, const bmw::Parcel& p) {
+    F11App* app = static_cast<F11App*>(obj);
+    bool gain = true;
+    p.readBool(gain);
+    if (gain) {
+        app->inPreview = true;
+        app->tab = app->previewTab;
+        app->hasLastViz = false;
+        app->focused = true;
+        app->refreshTelemetry();
+        app->pushToHmi();
+        if (!app->poll.active && app->plugin) {
+            app->poll.active = true;
+            app->plugin->post(&app->poll, kPollMs);
+        }
+    } else if (app->inPreview) {
+        app->inPreview = false;
+        app->focused = false;
+    }
+    return true;
+}
+template<int N>
+bool onToolbarSelect(void* obj, const bmw::Parcel&) {
+    showPreviewTab(static_cast<F11App*>(obj), N);
+    return true;
+}
+template<int N>
+bool onToolbarBtnFocus(void* obj, const bmw::Parcel& p) {
+    bool gain = true;
+    p.readBool(gain);
+    if (gain) showPreviewTab(static_cast<F11App*>(obj), N);
+    return true;
+}
+bool onPreviewBtnFocus(void* obj, const bmw::Parcel& p) {
+    F11App* app = static_cast<F11App*>(obj);
+    bool gain = true;
+    p.readBool(gain);
+    if (gain && app && !app->stopping && app->plugin) {
+        long long now = f11MonoMs();
+        if (app->inPreview && app->toolbarFocused && (now - app->lastChildLeaveMs > 800)) {
+            app->toolbarFocused = false;
+            app->plugin->triggerEvent(780 + (unsigned)app->previewTab);
+        } else {
+            app->toolbarFocused = false;
+        }
+    }
+    return true;
+}
+bool onPreviewBtnClick(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+    if (!app || app->stopping || !app->plugin) return true;
+    app->toolbarFocused = false;
+    app->plugin->triggerEvent(780 + (unsigned)app->previewTab);
+    return true;
+}
+bool onMonitorNoop(void*, const bmw::Parcel&) {
     return true;
 }
 template<int N>
@@ -1072,9 +1187,12 @@ bool onMonitorFocus(void* obj,const bmw::Parcel& p) {
     bool gain=true;
     p.readBool(gain);
     if (!gain) {
-        if (app->tab==N) app->focused=false;
+        app->lastChildLeaveMs = f11MonoMs();
+        if (!app->inPreview && app->tab==N) app->focused=false;
         return true;
     }
+    app->inPreview=false;
+    app->toolbarFocused=false;
     app->tab=N;
     app->hasLastViz=false;
     app->focused=true;
@@ -1168,6 +1286,24 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
 #if F11_PLUGIN_MODE == 3
     bmw::ActionDelegate hubDel = { app, &onMonitorHubFocus };
     app->plugin->addHandler(10, 1, hubDel);
+    bmw::ActionDelegate tbSelects[] = {
+        {app,&onToolbarSelect<0>},{app,&onToolbarSelect<1>},{app,&onToolbarSelect<2>},{app,&onToolbarSelect<3>},
+        {app,&onToolbarSelect<4>},{app,&onToolbarSelect<5>},{app,&onToolbarSelect<6>}
+    };
+    bmw::ActionDelegate tbFocus[] = {
+        {app,&onToolbarBtnFocus<0>},{app,&onToolbarBtnFocus<1>},{app,&onToolbarBtnFocus<2>},{app,&onToolbarBtnFocus<3>},
+        {app,&onToolbarBtnFocus<4>},{app,&onToolbarBtnFocus<5>},{app,&onToolbarBtnFocus<6>}
+    };
+    bmw::ActionDelegate noopDel = { app, &onMonitorNoop };
+    for (int j=0;j<7;++j) {
+        app->plugin->addHandler(290+j, tbSelects[j]);
+        app->plugin->addHandler(500+j, 1, tbFocus[j]);
+        app->plugin->addHandler(770+j, noopDel);
+    }
+    bmw::ActionDelegate prevFocusDel = { app, &onPreviewBtnFocus };
+    bmw::ActionDelegate prevClickDel = { app, &onPreviewBtnClick };
+    app->plugin->addHandler(509, 1, prevFocusDel);
+    app->plugin->addHandler(239, prevClickDel);
     bmw::ActionDelegate tabs[]={
         {app,&onMonitorFocus<0>},{app,&onMonitorFocus<1>},{app,&onMonitorFocus<2>},{app,&onMonitorFocus<3>},
         {app,&onMonitorFocus<4>},{app,&onMonitorFocus<5>},{app,&onMonitorFocus<6>},{app,&onMonitorFocus<7>}

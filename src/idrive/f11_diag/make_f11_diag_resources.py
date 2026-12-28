@@ -130,6 +130,124 @@ def make_dpf_xml() -> str:
 """
 
 
+def make_toolbar_icon_png(kind: int, size: int = 48) -> bytes:
+    """Pure-Python 48x48 RGBA BMW OEM-style white silhouette icon with subtle drop shadow."""
+    import math
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ss = 2
+    sw = size * ss
+    mask = [[0.0] * sw for _ in range(sw)]
+
+    def dot(px: float, py: float, r: float) -> None:
+        r2 = r * r
+        x0 = max(0, int(px - r - 1))
+        x1 = min(sw - 1, int(px + r + 1))
+        y0 = max(0, int(py - r - 1))
+        y1 = min(sw - 1, int(py + r + 1))
+        for y in range(y0, y1 + 1):
+            dy = y - py
+            for x in range(x0, x1 + 1):
+                dx = x - px
+                if dx * dx + dy * dy <= r2:
+                    mask[y][x] = 1.0
+
+    def line(x0: float, y0: float, x1: float, y1: float, w: float) -> None:
+        steps = max(1, int(math.hypot(x1 - x0, y1 - y0) * 2))
+        for i in range(steps + 1):
+            t = i / steps
+            dot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, w * 0.5)
+
+    def rect(x: float, y: float, w: float, h: float, fill: bool = False, stroke: float = 4.0) -> None:
+        if fill:
+            for yy in range(max(0, int(y)), min(sw, int(y + h) + 1)):
+                for xx in range(max(0, int(x)), min(sw, int(x + w) + 1)):
+                    mask[yy][xx] = 1.0
+        else:
+            line(x, y, x + w, y, stroke)
+            line(x, y + h, x + w, y + h, stroke)
+            line(x, y, x, y + h, stroke)
+            line(x + w, y, x + w, y + h, stroke)
+
+    def ring(cx: float, cy: float, r: float, stroke: float, a0_deg: float = 0.0, a1_deg: float = 360.0) -> None:
+        steps = max(36, int((a1_deg - a0_deg) * 1.5))
+        for i in range(steps + 1):
+            ang = math.radians(a0_deg + (a1_deg - a0_deg) * (i / steps))
+            dot(cx + math.cos(ang) * r, cy + math.sin(ang) * r, stroke * 0.5)
+
+    s = float(sw)
+    if kind == 0:  # Drivetrain: tachometer dial + needle
+        ring(s * 0.5, s * 0.54, s * 0.34, 6.0, 140, 400)
+        line(s * 0.5, s * 0.54, s * 0.70, s * 0.33, 5.5)
+        dot(s * 0.5, s * 0.54, 6.0)
+        line(s * 0.28, s * 0.78, s * 0.72, s * 0.78, 5.0)
+    elif kind == 1:  # xDrive: 4 wheels + axles + VTG center box
+        rect(s * 0.16, s * 0.14, s * 0.14, s * 0.24, fill=True)
+        rect(s * 0.70, s * 0.14, s * 0.14, s * 0.24, fill=True)
+        rect(s * 0.16, s * 0.62, s * 0.14, s * 0.24, fill=True)
+        rect(s * 0.70, s * 0.62, s * 0.14, s * 0.24, fill=True)
+        line(s * 0.26, s * 0.26, s * 0.74, s * 0.26, 6.0)
+        line(s * 0.26, s * 0.74, s * 0.74, s * 0.74, 6.0)
+        line(s * 0.50, s * 0.26, s * 0.50, s * 0.74, 6.5)
+        rect(s * 0.40, s * 0.40, s * 0.20, s * 0.20, fill=True)
+    elif kind == 2:  # DPF: exhaust canister + particulate dots
+        rect(s * 0.24, s * 0.30, s * 0.52, s * 0.40, fill=False, stroke=6.0)
+        line(s * 0.08, s * 0.50, s * 0.24, s * 0.50, 6.0)
+        line(s * 0.76, s * 0.50, s * 0.92, s * 0.50, 6.0)
+        for dx, dy in ((0.37, 0.43), (0.50, 0.43), (0.63, 0.43), (0.43, 0.57), (0.57, 0.57)):
+            dot(s * dx, s * dy, 4.2)
+    elif kind == 3:  # Injector / Turbo: turbo snail housing + intake pipe
+        ring(s * 0.46, s * 0.54, s * 0.26, 6.5, 0, 360)
+        dot(s * 0.46, s * 0.54, 7.5)
+        line(s * 0.46, s * 0.28, s * 0.88, s * 0.28, 6.5)
+        line(s * 0.70, s * 0.54, s * 0.88, s * 0.54, 5.0)
+    elif kind == 4:  # 8HP Transmission: gear wheel / cog
+        ring(s * 0.50, s * 0.50, s * 0.24, 6.5, 0, 360)
+        dot(s * 0.50, s * 0.50, 5.5)
+        for i in range(8):
+            ang = math.radians(i * 45)
+            line(s * 0.50 + math.cos(ang) * s * 0.25, s * 0.50 + math.sin(ang) * s * 0.25,
+                 s * 0.50 + math.cos(ang) * s * 0.38, s * 0.50 + math.sin(ang) * s * 0.38, 7.5)
+    elif kind == 5:  # Battery IBS: battery + terminals + +/-
+        rect(s * 0.14, s * 0.32, s * 0.72, s * 0.48, fill=False, stroke=6.0)
+        rect(s * 0.24, s * 0.20, s * 0.14, s * 0.12, fill=True)
+        rect(s * 0.62, s * 0.20, s * 0.14, s * 0.12, fill=True)
+        line(s * 0.26, s * 0.56, s * 0.40, s * 0.56, 5.0)
+        line(s * 0.33, s * 0.49, s * 0.33, s * 0.63, 5.0)
+        line(s * 0.60, s * 0.56, s * 0.74, s * 0.56, 5.0)
+    else:  # Fault Codes: warning triangle + exclamation
+        line(s * 0.50, s * 0.16, s * 0.14, s * 0.82, 6.5)
+        line(s * 0.50, s * 0.16, s * 0.86, s * 0.82, 6.5)
+        line(s * 0.14, s * 0.82, s * 0.86, s * 0.82, 6.5)
+        line(s * 0.50, s * 0.38, s * 0.50, s * 0.61, 6.5)
+        dot(s * 0.50, s * 0.71, 4.2)
+
+    alpha = [[0.0] * size for _ in range(size)]
+    for y in range(size):
+        for x in range(size):
+            v = (mask[y * 2][x * 2] + mask[y * 2][x * 2 + 1] +
+                 mask[y * 2 + 1][x * 2] + mask[y * 2 + 1][x * 2 + 1]) * 0.25
+            alpha[y][x] = v
+
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)
+        for x in range(size):
+            fg = alpha[y][x]
+            sh = alpha[y - 2][x - 2] * 0.6 if (y >= 2 and x >= 2) else 0.0
+            oa = fg + sh * (1.0 - fg)
+            if oa <= 0.001:
+                rows.extend((0, 0, 0, 0))
+            else:
+                rgb = int(min(255, max(0, (240.0 * fg) / oa)))
+                rows.extend((rgb, rgb, rgb, int(min(255, max(0, oa * 255.0)))))
+    ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(rows), 6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
 def favourite_entry(xml: str, target: int) -> str:
     # HmiMain3D accepts dynamically triggered combinedAction, not a bare hmiAction.
     action = (
@@ -145,6 +263,8 @@ def favourite_entry(xml: str, target: int) -> str:
     if idx < 0:
         raise ValueError("favourite_entry: closing </actions> not found")
     xml = xml[:idx] + action + xml[idx:]
+    if "    </events>" in xml:
+        return xml.replace("    </events>", '      <actionEvent id="790" action="791"/>\n    </events>', 1)
     events = (
         "    </models>\n"
         "    <events>\n"
@@ -195,6 +315,7 @@ MONITOR_TEXT = {
     10: "DPF 강제 재생을 요청할까요? (2E 5FB4)", 11: "예 (강제 재생 요청)", 12: "취소",
     13: "9개 ECU 스캔", 14: "고장코드 삭제 (시동 OFF)", 15: "시동 OFF 상태에서 일괄 삭제할까요?",
     16: "예 (일괄 삭제)", 17: "다시 읽기", 18: "통계", 19: "DPF 모니터",
+    20: "전체화면 보기 (우측 조그 / 클릭)",
 }
 
 MONITOR_ASCII = {
@@ -203,13 +324,13 @@ MONITOR_ASCII = {
     10: "Request DPF regeneration (2E 5FB4)?", 11: "Yes - Request Regen", 12: "Cancel",
     13: "Scan 9 ECUs", 14: "Clear DTCs (Engine OFF)", 15: "Engine must be OFF. Clear all DTCs?",
     16: "Yes - Clear All DTCs", 17: "Refresh", 18: "Stats", 19: "DPF Monitor",
+    20: "Fullscreen View",
 }
 
 
 def make_drive_xml() -> str:
-    # Option 1: root state 10 is a clean 7-button menu hub with no image;
-    # state 18 holds the unobstructed 668x340 Drivetrain gauges.
-    # Keep all XML text="..." attributes pure ASCII; localized Korean lives in *_ALL_Texts.zip.
+    # OEM-style BMW ID4 toolbarHmiState: compact left icon rail (7 items) + live 668x300 preview on right;
+    # right-jog or click opens full-screen 668x340 child state. Pure ASCII XML text attributes.
     actions = ['      <hmiAction id="2" target="10"/>']
     models = ['      <textIdModel id="3" textId="1" preinst="false"/>']
     models += [
@@ -217,7 +338,10 @@ def make_drive_xml() -> str:
         for n in sorted(MONITOR_ASCII)
         if n != 1
     ]
+    models += [f'      <imageIdModel id="{201 + n}" imageId="{101 + n}"/>' for n in range(7)]
+    models += ['      <raImageModel id="300"/>']
     models += [f'      <raDataModel id="{320 + n}"/>' for n in range(12)]
+    events = []
     states = []
 
     def button(idx: int, action: int, text: int) -> str:
@@ -235,8 +359,29 @@ def make_drive_xml() -> str:
             f'      </hmiState>'
         )
 
-    hub_buttons = [button(500 + n, 230 + n, n + 2) for n in range(7)]
-    state(10, 3, MONITOR_ASCII[1], hub_buttons, None)
+    tb_lines = [
+        f'          <button id="{500 + n}" action="{230 + n}" selectAction="{290 + n}"'
+        f' tooltipModel="{102 + n}" imageModel="{201 + n}"/>'
+        for n in range(7)
+    ]
+    hub_comps = [
+        button(509, 239, 20),
+        '          <image id="400" model="300">',
+        '            <properties>',
+        '              <property id="3" value="true"/>',
+        '              <property id="9" value="668"/>',
+        '              <property id="10" value="300"/>',
+        '              <property id="20" value="0"/>',
+        '              <property id="21" value="40"/>',
+        '            </properties>',
+        '          </image>',
+    ]
+    states.append(
+        '      <toolbarHmiState id="10" textModel="3" text="Drive Monitor">\n'
+        '        <toolbarComponents>\n' + "\n".join(tb_lines) + "\n        </toolbarComponents>\n"
+        '        <components>\n' + "\n".join(hub_comps) + "\n        </components>\n"
+        '      </toolbarHmiState>'
+    )
 
     for tab in range(8):
         target = 18 if tab == 0 else 10 + tab
@@ -273,8 +418,22 @@ def make_drive_xml() -> str:
         parent = 12 if tab == 7 else 10
         state(target, 100 + title_id, MONITOR_ASCII[title_id], comp_lines, parent)
 
+    actions.append('      <raAction id="239"/>')
     actions.append('      <raAction id="250"/>')
     actions.append('      <raAction id="251"/>')
+    for n in range(7):
+        actions.append(f'      <raAction id="{290 + n}"/>')
+    for n in range(7):
+        target = 18 if n == 0 else 10 + n
+        actions.append(
+            f'      <combinedAction id="{760 + n}">\n'
+            "        <actions>\n"
+            f'          <raAction id="{770 + n}"/>\n'
+            f'          <hmiAction id="{750 + n}" target="{target}"/>\n'
+            "        </actions>\n"
+            "      </combinedAction>"
+        )
+        events.append(f'      <actionEvent id="{780 + n}" action="{760 + n}"/>')
     for n, parent in enumerate((12, 16)):
         actions.append(f'      <hmiAction id="{240 + n}" target="{20 + n}"/>')
         actions.append(
@@ -298,6 +457,7 @@ def make_drive_xml() -> str:
 
     actions_xml = "\n".join(actions)
     models_xml = "\n".join(models)
+    events_xml = "\n".join(events)
     states_xml = "\n".join(states)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -310,6 +470,9 @@ def make_drive_xml() -> str:
         "    <models>\n"
         f"{models_xml}\n"
         "    </models>\n"
+        "    <events>\n"
+        f"{events_xml}\n"
+        "    </events>\n"
         "    <hmiStates>\n"
         f"{states_xml}\n"
         "    </hmiStates>\n"
@@ -478,6 +641,9 @@ def build_resources(out_root: Path):
         with zipfile.ZipFile(pdir / f"{name}_ALL_Images.zip", "w", zipfile.ZIP_DEFLATED) as zf:
             if has_image:
                 zf.writestr("1.png", placeholder_png)
+            if name == "NbtF11Drive":
+                for kind in range(7):
+                    zf.writestr(f"{101 + kind}.png", make_toolbar_icon_png(kind))
 
         print(f"Generated resources for {name} in {pdir}")
 
