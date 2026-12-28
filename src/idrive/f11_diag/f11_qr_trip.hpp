@@ -53,7 +53,7 @@ struct TripRecord {
     int has_finalized_field;
     int finalized;
     uint32_t bitmap;
-    uint32_t idle_maf_x10;
+    uint32_t idle_maf_x10, odometer_km;
     unsigned scanCount;
     uint8_t scan[80];
     int32_t ambient_x10;
@@ -349,6 +349,8 @@ static inline bool parseTripJson(const char* js, TripRecord* r) {
             }
         }
     }
+    if (readTopNum(js,"odometer_km",&x) && x>0 && x<4294967295.0 && x==(uint32_t)x)
+        r->odometer_km=(uint32_t)x;
     if (readTopNum(js,"idle_maf_kgh",&x) && x>=1 && x<=2000)
         r->idle_maf_x10=roundScaledU(x,10.0);
     if (readTopNum(js, "samples", &x) && x >= 0.0) r->samples = roundScaledU(x, 1.0);
@@ -547,7 +549,7 @@ static inline size_t encodeFrame(const TripRecord* trips, int count, uint32_t ba
     b.putU8('F');
     b.putU8('1');
     bool v2=false;
-    for (int i=0;i<count;++i) if (trips[i].idle_maf_x10 || trips[i].scanCount) v2=true;
+    for (int i=0;i<count;++i) if (trips[i].idle_maf_x10 || trips[i].scanCount || trips[i].odometer_km) v2=true;
     b.putU8(v2 ? 2 : 1);
     b.putU8(0); // frame_flags = 0 (uncompressed)
     b.putU32LE(batchId);
@@ -559,12 +561,14 @@ static inline size_t encodeFrame(const TripRecord* trips, int count, uint32_t ba
         encodeTrip(trips[i], b);
         if (v2) {
             b.putU32LE((trips[i].idle_maf_x10 ? (1u<<9) : 0u) |
-                       (trips[i].scanCount ? (1u<<15) : 0u));
+                       (trips[i].scanCount ? (1u<<15) : 0u) |
+                       (trips[i].odometer_km ? (1u<<19) : 0u));
             if (trips[i].idle_maf_x10) b.putUVarint(trips[i].idle_maf_x10);
             if (trips[i].scanCount) {
                 b.putUVarint(trips[i].scanCount);
                 for (unsigned j=0;j<5*trips[i].scanCount;++j) b.putU8(trips[i].scan[j]);
             }
+            if (trips[i].odometer_km) b.putUVarint(trips[i].odometer_km);
         }
     }
     if (b.overflow || b.len + 4 > cap) return 0;

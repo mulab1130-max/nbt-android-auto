@@ -18,7 +18,10 @@ int main() {
     }
     f11qr::TripRecord trips[2];
     assert(f11qr::parseTripJson("{\"tx_id\":\"nbt_boot_123_1\",\"samples\":10,\"idle_maf_kgh\":null}",trips));
-    assert(f11qr::parseTripJson("{\"tx_id\":\"nbt_boot_124_2\",\"samples\":20,\"scan_hex\":\"121234560F\",\"idle_maf_kgh\":56.59}",trips+1));
+    assert(f11qr::parseTripJson("{\"tx_id\":\"nbt_boot_124_2\",\"samples\":20,\"odometer_km\":180123,\"scan_hex\":\"121234560F\",\"idle_maf_kgh\":56.59}",trips+1));
+    f11qr::TripRecord absent;
+    assert(f11qr::parseTripJson("{\"tx_id\":\"a\",\"odometer_km\":0}",&absent) && !absent.odometer_km);
+    assert(trips[1].odometer_km==180123);
     uint8_t frame[400];
     assert(f11qr::encodeFrame(trips,1,123,0,1,frame,sizeof frame) && frame[2]==1);
     size_t n=f11qr::encodeFrame(trips,2,123,0,1,frame,sizeof frame);

@@ -30,7 +30,7 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
-    double maf, rail, egr_cmd;
+    double maf, rail, egr_cmd, odometer_km;
     int has_maf, has_rail, has_egr;
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
@@ -98,7 +98,7 @@ struct f11_trip_stats {
     char tx_id[48];
     long long last_maf_stamp;
     double idle_maf_sum;
-    unsigned idle_maf_n;
+    unsigned idle_maf_n, odometer_km;
     long long started_ms, last_ms;
     int samples;
     int has_start_clt, cold_start, warmup_to_75c_s;
@@ -160,6 +160,9 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
 
     if (!conn || !v) return;
     t->samples++;
+    if (v->odometer_km>t->odometer_km && v->odometer_km<4294967295.0 &&
+        v->odometer_km==(unsigned)v->odometer_km)
+        t->odometer_km=(unsigned)v->odometer_km;
     if (v->has_maf && v->extra_stamp > t->last_maf_stamp &&
         (v->mask & 33)==33 && v->rpm>=600 && v->rpm<=950 && v->clt>=75 &&
         v->maf>=1 && v->maf<=2000) {
@@ -343,11 +346,13 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
         size_t off=strlen(dtcs);
         snprintf(dtcs+off,sizeof dtcs-off,"%s%.2s-%.6s-%.2s",j?",":"",s,s+2,s+8);
     }
+    char odo[16]="null";
+    if (t->odometer_km) snprintf(odo,sizeof odo,"%u",t->odometer_km);
     char maf[24]="null";
     if (t->idle_maf_n) snprintf(maf,sizeof maf,"%.1f",t->idle_maf_sum/t->idle_maf_n);
     return snprintf(buf, cap,
         "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\",\"trip_finalized\":%d,"
-        "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":null,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
+        "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":%s,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
         "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
         "\"dpf_soot\":%s,\"dtc_codes\":\"%s\","
         "\"fuel_l\":%s,\"range_km\":%s,\"battery_soc_pct\":%s,"
@@ -358,7 +363,7 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
         "\"samples\":%d,\"trip_km\":%d,\"trip_min\":%d,\"avg_cons_l100\":%s,"
         "\"cold_start\":%d,\"avg_batt_v\":%s,\"max_boost_bar\":%s,\"max_egt_c\":%s,"
         "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
-        tx, scanned, finalized ? 1 : 0, maf, codes,
+        tx, scanned, finalized ? 1 : 0, maf, codes, odo,
         battv, lclt, leoil,
         liat, fuelp, bst, latf,
         soot, dtcs,
@@ -495,6 +500,8 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             if (!FIELD("drive_mask",mask) || mask<0 || mask>511) continue;
             s->mask=(int)mask;
             s->extra_stamp=atoll(line);
+            double km;
+            if (FIELD("odometer_km",km)) s->odometer_km=km;
             s->has_maf=FIELD("maf_kgh",s->maf);
             s->has_rail=FIELD("rail_bar",s->rail);
             s->has_egr=FIELD("egr_cmd_pct",s->egr_cmd);

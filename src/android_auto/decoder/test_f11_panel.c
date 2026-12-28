@@ -165,8 +165,10 @@ static void test_trip_summary_and_queue(void) {
 static void test_r4_maf(void) {
     struct f11_trip_stats t={0};
     struct f11_sample v={0};
+    v.odometer_km=180123;
     v.has_maf=1; v.maf=56.592; v.rpm=778; v.mask=33;
     for (int j=0;j<4;++j) {
+        if (j) v.odometer_km=0;
         v.clt=j ? 83 : 65;
         v.extra_stamp=j<2 ? j+1 : 2;
         f11_trip_update(&t,1000+j,&v,1,0,0,0,0,0,0,0,0,0,0,0,0);
@@ -174,6 +176,7 @@ static void test_r4_maf(void) {
     assert(t.idle_maf_n==1);
     char buf[4096];
     int n=f11_trip_format_json_ex(&t,1,buf,sizeof buf);
+    assert(strstr(buf,"\"odometer_km\":180123"));
     assert(n>0 && n<(int)sizeof buf && strstr(buf,"\"idle_maf_kgh\":56.6"));
 }
 
