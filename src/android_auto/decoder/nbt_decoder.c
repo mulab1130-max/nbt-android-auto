@@ -983,7 +983,8 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
         snprintf(a, sizeof a, "I/L --/%.0f", t->diffp_load_sum/t->diffp_load_cnt);
     else
         strcpy(a, "I/L --");
-    if (v.has_oil_level) snprintf(b, sizeof b, "OILV %.0fmm", v.oil_level_mm);
+    if (v.has_oil_level) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_mm);
+    else if (v.has_oil_level_avg) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_avg_mm);
     else strcpy(b, "OILV --");
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
@@ -1031,7 +1032,8 @@ static void f11_draw_page3(struct f11_sample v, int gear)
     panel_text_at(a,R,y0+2*PANEL_LINE,0);
     f11_right_cell(b,L,y0+2*PANEL_LINE);
 
-    strcpy(a, "INJ --");
+    if (v.has_inj_mg) snprintf(a, sizeof a, "INJ %.1f", v.inj_mg);
+    else strcpy(a, "INJ --");
     if (v.has_egr) snprintf(b, sizeof b, "EGR-C %.0f%%", v.egr_cmd);
     else strcpy(b, "EGR-C --");
     panel_text_at(a,R,y0+3*PANEL_LINE,0);
@@ -1039,13 +1041,15 @@ static void f11_draw_page3(struct f11_sample v, int gear)
 
     if ((v.mask&6)==6) snprintf(a, sizeof a, "BST %.2f", v.boost);
     else strcpy(a, "BST --");
-    strcpy(b, "TGT --");
+    if (v.has_boost_tgt) snprintf(b, sizeof b, "TGT %.2f", v.boost_tgt_bar);
+    else strcpy(b, "TGT --");
     panel_text_at(a,R,y0+4*PANEL_LINE,0);
     f11_right_cell(b,L,y0+4*PANEL_LINE);
 
     if (v.has_maf) snprintf(a, sizeof a, "MAF %.1f", v.maf);
     else strcpy(a, "MAF --");
-    strcpy(b, "TRB --");
+    if (v.has_turbo_vnt) snprintf(b, sizeof b, "TRB %.0f%%", v.turbo_vnt_pct);
+    else strcpy(b, "TRB --");
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
 
@@ -1097,7 +1101,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_oil_level_avg || v.has_inj_mg || v.has_boost_tgt || v.has_turbo_vnt || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1199,6 +1203,9 @@ static void f11_compose(const char *kombi, const char *cds)
             v.has_batt_temp=extra.has_batt_temp; v.batt_temp_c=extra.batt_temp_c;
             v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
             v.has_rail_tgt=extra.has_rail_tgt; v.rail_tgt_bar=extra.rail_tgt_bar;
+            v.has_inj_mg=extra.has_inj_mg; v.inj_mg=extra.inj_mg;
+            v.has_boost_tgt=extra.has_boost_tgt; v.boost_tgt_bar=extra.boost_tgt_bar;
+            v.has_turbo_vnt=extra.has_turbo_vnt; v.turbo_vnt_pct=extra.turbo_vnt_pct;
             for (int ci=0; ci<4; ++ci) { v.has_inj[ci]=extra.has_inj[ci]; v.inj_c[ci]=extra.inj_c[ci]; }
         }
         f11_draw_page3(v, gear);
@@ -1206,6 +1213,7 @@ static void f11_compose(const char *kombi, const char *cds)
         if (conn && !held && !paused && extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
             v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
             v.has_oil_level=extra.has_oil_level; v.oil_level_mm=extra.oil_level_mm;
+            v.has_oil_level_avg=extra.has_oil_level_avg; v.oil_level_avg_mm=extra.oil_level_avg_mm;
         }
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {

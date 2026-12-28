@@ -14,7 +14,8 @@ static const char fixture[] =
     "\"dpf_active\":0,\"dpf_req\":0,\"dpf_blocked\":0,\"dpf_since_km\":167.482,\"dpf_time_s\":45995,"
     "\"dpf_avg_km\":448,\"egt_pre_dpf\":304.2}\n"
     "10000 {\"connected\":1,\"drive_mask\":511,\"rpm\":1950,\"boost\":1.12,\"coolant\":89,\"intake\":25,\"accel\":4,\"maf_kgh\":56.592,"
-    "\"batt_v\":14.2,\"trans_oil\":78,\"engine_oil\":96,\"eng_trq\":285,\"egt_pre_dpf\":315}\n"
+    "\"batt_v\":14.2,\"trans_oil\":78,\"engine_oil\":96,\"eng_trq\":285,\"egt_pre_dpf\":315,"
+    "\"inj_mg\":5.22,\"boost_tgt_bar\":0.03,\"turbo_vnt_pct\":62.9,\"oil_level_mm\":58.6,\"oil_level_avg_mm\":59.2}\n"
     "10000 {\"connected\":1,\"xdrv_ok\":1,\"xdrv_f\":410,\"target_ok\":1,\"target_nm\":435}\n";
 
 static void test_regen(void) {
@@ -232,6 +233,11 @@ int main(void) {
     assert(f11_most_panel(f,11000,&v) && v.dpf && v.mask==511 && v.xdrv_ok);
     assert(v.diffp>17.99 && v.diffp<18.01 && v.since==167 && v.avg==448);
     assert(v.has_maf && v.maf==56.592 && v.extra_stamp==10000 && !v.has_rail);
+    assert(v.has_inj_mg && fabs(v.inj_mg-5.22)<0.01);
+    assert(v.has_boost_tgt && fabs(v.boost_tgt_bar-0.03)<0.01);
+    assert(v.has_turbo_vnt && fabs(v.turbo_vnt_pct-62.9)<0.1);
+    assert(v.has_oil_level && fabs(v.oil_level_mm-58.6)<0.1);
+    assert(v.has_oil_level_avg && fabs(v.oil_level_avg_mm-59.2)<0.1);
     assert(v.rpm==1950 && v.egt==315 && v.xdrv_f==410 && v.eng_trq==285);
     rewind(f);
     assert(f11_most_panel(f,17999,&v) && v.xdrv_ok && v.dpf && v.mask);

@@ -31,7 +31,9 @@ static inline const char *f11_gear(int code) {
 
 struct f11_sample {
     double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar, oil_level_mm;
+    double inj_mg, boost_tgt_bar, turbo_vnt_pct, oil_level_avg_mm;
     int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt, has_oil_level;
+    int has_inj_mg, has_boost_tgt, has_turbo_vnt, has_oil_level_avg;
     double inj_c[4];
     int has_inj[4];
     long long extra_stamp;
@@ -524,7 +526,7 @@ static inline int f11_num(const char *json,const char *key,double *v) {
 }
 
 static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
-    char line[900], *json;
+    char line[1200], *json;
     memset(s,0,sizeof *s);
     for (int i=0;i<3;++i) {
         if (!f11_read_row(f,now,i,line,sizeof line,&json)) return 0;
@@ -579,6 +581,24 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
                     if (FIELD("oil_level_mm",oilv) && oilv>0.0 && oilv<75.0) {
                         s->oil_level_mm=oilv;
                         s->has_oil_level=1;
+                    }
+                    double oila;
+                    if (FIELD("oil_level_avg_mm",oila) && oila>0.0 && oila<75.0) {
+                        s->oil_level_avg_mm=oila;
+                        s->has_oil_level_avg=1;
+                    }
+                    double injm, btgt, vnt;
+                    if (FIELD("inj_mg",injm) && injm>=0.0 && injm<=120.0) {
+                        s->inj_mg=injm;
+                        s->has_inj_mg=1;
+                    }
+                    if (FIELD("boost_tgt_bar",btgt) && btgt>=-0.5 && btgt<=3.5) {
+                        s->boost_tgt_bar=btgt;
+                        s->has_boost_tgt=1;
+                    }
+                    if (FIELD("turbo_vnt_pct",vnt) && vnt>=0.0 && vnt<=100.0) {
+                        s->turbo_vnt_pct=vnt;
+                        s->has_turbo_vnt=1;
                     }
                     double cv;
                     if (FIELD("inj_c1",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[0]=cv; s->has_inj[0]=1; }

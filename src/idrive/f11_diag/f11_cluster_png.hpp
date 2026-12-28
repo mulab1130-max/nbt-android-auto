@@ -1031,7 +1031,10 @@ struct MonitorData {
     Telemetry drive;
     DpfTelemetry dpf;
     double rail, maf, egr, minV, ambient, idleP, loadP, ibsV, altA, battTemp, fuelTemp, railTgt, inj[4];
+    double injMg, boostTgt, turboVnt, oilLive, oilAvg;
+    int egsP[5], egsT[5];
     bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk, altAOk, battTempOk, fuelTempOk, railTgtOk, injOk[4];
+    bool injMgOk, boostTgtOk, turboVntOk, oilLiveOk, oilAvgOk, egsPOk, egsTOk;
 };
 
 static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,size_t cap) {
@@ -1049,15 +1052,22 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
     const char* name[8];
     for (int j=0;j<8;++j) strcpy(val[j],"--");
     if (tab==3) {
-        const char* keys[]={"CYL 1 MG","CYL 2 MG","CYL 3 MG","CYL 4 MG","RAIL BAR","MAF KG/H","BOOST BAR","EGR CMD %"};
+        const char* keys[]={"CYL 1 MG","CYL 2 MG","CYL 3 MG","CYL 4 MG","RAIL BAR","INJ / MAF","BOOST BAR","VNT / EGR"};
         memcpy(name,keys,sizeof name);
         for (int ci=0; ci<4; ++ci)
             if (m.injOk[ci]) snprintf(val[ci],24,"%+.2f",m.inj[ci]);
         if (m.railOk && m.railTgtOk) snprintf(val[4],24,"%.0f/%.0f",m.rail,m.railTgt);
         else if (m.railOk) snprintf(val[4],24,"%.1f",m.rail);
-        if (m.mafOk) snprintf(val[5],24,"%.1f",m.maf);
-        if (v.connected && (v.mask&6)==6) snprintf(val[6],24,"%.2f",v.boost_bar);
-        if (m.egrOk) snprintf(val[7],24,"%.1f",m.egr);
+        else if (m.railTgtOk) snprintf(val[4],24,"--/%.0f",m.railTgt);
+        if (m.injMgOk && m.mafOk) snprintf(val[5],24,"%.1f/%.0f",m.injMg,m.maf);
+        else if (m.injMgOk) snprintf(val[5],24,"%.1f",m.injMg);
+        else if (m.mafOk) snprintf(val[5],24,"--/%.0f",m.maf);
+        if (v.connected && (v.mask&6)==6 && m.boostTgtOk) snprintf(val[6],24,"%.2f/%.2f",v.boost_bar,m.boostTgt);
+        else if (v.connected && (v.mask&6)==6) snprintf(val[6],24,"%.2f",v.boost_bar);
+        else if (m.boostTgtOk) snprintf(val[6],24,"--/%.2f",m.boostTgt);
+        if (m.turboVntOk && m.egrOk) snprintf(val[7],24,"%.0f/%.0f%%",m.turboVnt,m.egr);
+        else if (m.turboVntOk) snprintf(val[7],24,"%.0f%%",m.turboVnt);
+        else if (m.egrOk) snprintf(val[7],24,"--/%.0f%%",m.egr);
     } else if (tab==4) {
         if (v.connected && (v.mask&128)) snprintf(val[0],24,"%.0f C",v.trans_oil_c);
         cv.drawTextRight(W-16,12,val[0],3,C_VALUE);
@@ -1067,8 +1077,24 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
         for (int j=0;j<5;++j) {
             char label[2]={(char)('A'+j),0};
             cv.drawText(56,102+j*43,label,3,C_AMBER);
-            cv.drawText(244,102+j*43,"--",3,C_VALUE);
-            cv.drawText(457,102+j*43,"--",3,C_VALUE);
+            if (m.egsPOk) {
+                int pv=m.egsP[j], ap=pv<0 ? -pv : pv;
+                uint8_t pc=ap<=250 ? C_GREEN : ap<=350 ? C_AMBER : C_RED;
+                char pb[16];
+                snprintf(pb,sizeof pb,"%+d",pv);
+                cv.drawText(226,102+j*43,pb,3,pc);
+            } else {
+                cv.drawText(244,102+j*43,"--",3,C_VALUE);
+            }
+            if (m.egsTOk) {
+                int tv=m.egsT[j], at=tv<0 ? -tv : tv;
+                uint8_t tc=at<=25 ? C_GREEN : at<=35 ? C_AMBER : C_RED;
+                char tb[16];
+                snprintf(tb,sizeof tb,"%+d",tv);
+                cv.drawText(446,102+j*43,tb,3,tc);
+            } else {
+                cv.drawText(457,102+j*43,"--",3,C_VALUE);
+            }
         }
         return encodeCompressedRgb24Png(cv,H,out,cap);
     } else if (tab==5) {

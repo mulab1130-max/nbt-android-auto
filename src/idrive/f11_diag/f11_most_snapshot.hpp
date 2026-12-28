@@ -6,7 +6,7 @@
 // Local RAM format: three timestamped JSON lines, oldest sample time per
 // group. Never let a fresh VTG response extend DPF or powertrain validity.
 inline bool readMostRows(FILE* f, long long now, char* out, size_t cap, int mode) {
-    char line[900];
+    char line[1200];
     size_t used = 1;
     if (cap < 3) return false;
     out[0]='{';

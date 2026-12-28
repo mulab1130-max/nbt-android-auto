@@ -231,8 +231,8 @@ struct F11App {
     char lastPreviewDtc[96];
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
-    double extra[12];
-    bool extraValid[12];
+    double extra[27];
+    bool extraValid[27];
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -367,6 +367,20 @@ struct F11App {
             m.egrOk=extraValid[2]; m.egr=extra[2];
             m.railTgtOk=extraValid[7]; m.railTgt=extra[7];
             for (int ci=0; ci<4; ++ci) { m.injOk[ci]=extraValid[8+ci]; m.inj[ci]=extra[8+ci]; }
+            m.injMgOk=extraValid[12]; m.injMg=extra[12];
+            m.boostTgtOk=extraValid[13]; m.boostTgt=extra[13];
+            m.turboVntOk=extraValid[14]; m.turboVnt=extra[14];
+        }
+        if (activeTab==4 && now<extraUntil && viz.connected) {
+            bool allP=true, allT=true;
+            for (int ci=0; ci<5; ++ci) {
+                if (!extraValid[17+ci]) allP=false;
+                if (!extraValid[22+ci]) allT=false;
+                m.egsP[ci]=(int)extra[17+ci];
+                m.egsT[ci]=(int)extra[22+ci];
+            }
+            m.egsPOk=allP;
+            m.egsTOk=allT;
         }
         if (activeTab==5 && now<extraUntil && viz.connected) {
             m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
@@ -620,8 +634,9 @@ struct F11App {
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
 #if F11_PLUGIN_MODE == 3
-        double sample[12]={0,0,0,0,0,0,0,0,0,0,0,0};
-        bool valid[12]={
+        double sample[27];
+        memset(sample,0,sizeof sample);
+        bool valid[27]={
             jsonNum(buf,"rail_bar",&sample[0]),
             jsonNum(buf,"maf_kgh",&sample[1]),
             jsonNum(buf,"egr_cmd_pct",&sample[2]),
@@ -633,7 +648,22 @@ struct F11App {
             jsonNum(buf,"inj_c1",&sample[8]),
             jsonNum(buf,"inj_c2",&sample[9]),
             jsonNum(buf,"inj_c3",&sample[10]),
-            jsonNum(buf,"inj_c4",&sample[11])
+            jsonNum(buf,"inj_c4",&sample[11]),
+            jsonNum(buf,"inj_mg",&sample[12]),
+            jsonNum(buf,"boost_tgt_bar",&sample[13]),
+            jsonNum(buf,"turbo_vnt_pct",&sample[14]),
+            jsonNum(buf,"oil_level_mm",&sample[15]),
+            jsonNum(buf,"oil_level_avg_mm",&sample[16]),
+            jsonNum(buf,"ep0",&sample[17]),
+            jsonNum(buf,"ep1",&sample[18]),
+            jsonNum(buf,"ep2",&sample[19]),
+            jsonNum(buf,"ep3",&sample[20]),
+            jsonNum(buf,"ep4",&sample[21]),
+            jsonNum(buf,"et0",&sample[22]),
+            jsonNum(buf,"et1",&sample[23]),
+            jsonNum(buf,"et2",&sample[24]),
+            jsonNum(buf,"et3",&sample[25]),
+            jsonNum(buf,"et4",&sample[26])
         };
         if (valid[3] && (sample[3]<8.0 || sample[3]>18.0)) valid[3]=false;
         if (valid[4] && (sample[4]<0.0 || sample[4]>250.0)) valid[4]=false;
@@ -642,8 +672,17 @@ struct F11App {
         if (valid[7] && (sample[7]<0.0 || sample[7]>2500.0)) valid[7]=false;
         for (int ci=8; ci<12; ++ci)
             if (valid[ci] && (sample[ci]<-10.0 || sample[ci]>10.0)) valid[ci]=false;
+        if (valid[12] && (sample[12]<0.0 || sample[12]>120.0)) valid[12]=false;
+        if (valid[13] && (sample[13]<-0.5 || sample[13]>3.5)) valid[13]=false;
+        if (valid[14] && (sample[14]<0.0 || sample[14]>100.0)) valid[14]=false;
+        if (valid[15] && (sample[15]<=0.0 || sample[15]>=75.0)) valid[15]=false;
+        if (valid[16] && (sample[16]<=0.0 || sample[16]>=75.0)) valid[16]=false;
+        for (int ci=17; ci<22; ++ci)
+            if (valid[ci] && (sample[ci]<-1000.0 || sample[ci]>1000.0)) valid[ci]=false;
+        for (int ci=22; ci<27; ++ci)
+            if (valid[ci] && (sample[ci]<-200.0 || sample[ci]>200.0)) valid[ci]=false;
         bool anyValid = false;
-        for (int ci=0; ci<12; ++ci) if (valid[ci]) anyValid = true;
+        for (int ci=0; ci<27; ++ci) if (valid[ci]) anyValid = true;
         timespec tick;
         if (anyValid && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
             memcpy(extra,sample,sizeof sample);
