@@ -217,8 +217,8 @@ struct F11App {
     int tab;
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
-    double extra[3];
-    bool extraValid[3];
+    double extra[4];
+    bool extraValid[4];
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -344,6 +344,9 @@ struct F11App {
             m.railOk=extraValid[0]; m.rail=extra[0];
             m.mafOk=extraValid[1]; m.maf=extra[1];
             m.egrOk=extraValid[2]; m.egr=extra[2];
+        }
+        if (tab==5 && now<extraUntil && viz.connected) {
+            m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
         }
         if (tab==5 || tab==7) {
             fp=fopen("/fs/ram3/f11-trip-summary.json","r");
@@ -567,13 +570,14 @@ struct F11App {
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
 #if F11_PLUGIN_MODE == 3
-        double sample[3]={0,0,0};
-        bool valid[3]={jsonNum(buf,"rail_bar",&sample[0]),jsonNum(buf,"maf_kgh",&sample[1]),jsonNum(buf,"egr_cmd_pct",&sample[2])};
+        double sample[4]={0,0,0,0};
+        bool valid[4]={jsonNum(buf,"rail_bar",&sample[0]),jsonNum(buf,"maf_kgh",&sample[1]),jsonNum(buf,"egr_cmd_pct",&sample[2]),jsonNum(buf,"ibs_v",&sample[3])};
+        if (valid[3] && (sample[3]<8.0 || sample[3]>18.0)) valid[3]=false;
         timespec tick;
-        if ((valid[0] || valid[1] || valid[2]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
+        if ((valid[0] || valid[1] || valid[2] || valid[3]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
             memcpy(extra,sample,sizeof sample);
             memcpy(extraValid,valid,sizeof valid);
-            extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+9500;
+            extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+18000;
         }
 #endif
         viz.most = mostSnapshot;
@@ -911,11 +915,6 @@ void QrTimerTask::run() {
     app->plugin->post(this, kQrCycleMs);
 }
 
-bool onActQrOpen(void* obj, const bmw::Parcel&) {
-    enterQrView(static_cast<F11App*>(obj), "action");
-    return true;
-}
-
 bool onActQrPauseNext(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
     if (!app || app->stopping || !app->plugin || g_qrBatch.page_cnt <= 0) return true;
@@ -947,6 +946,7 @@ bool onQrFocus(void* obj, const bmw::Parcel& p) {
 }
 #endif
 
+#if F11_PLUGIN_MODE != 2
 void PollTask::run() {
     if (!app || app->stopping || !app->plugin) {
         active = false;
@@ -960,6 +960,11 @@ void PollTask::run() {
         active = false;
     }
 }
+#else
+void PollTask::run() {
+    active = false;
+}
+#endif
 
 void requestMostRetry(bool force) {
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
@@ -985,19 +990,13 @@ void requestMostRetry(bool force) {
 #endif
 }
 
+#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 4
 bool onMainFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
     bool gain = true;
     p.readBool(gain);
     app->focused = gain;
     if (gain) {
-#if F11_PLUGIN_MODE == 2
-        pthread_mutex_lock(&app->mx);
-        if (app->lines[0][0] == '\0') {
-            app->setLineLocked(0, "Press 'Scan Vehicle ECUs' to read fault codes.");
-        }
-        pthread_mutex_unlock(&app->mx);
-#endif
         app->refreshTelemetry();
 #if F11_PLUGIN_MODE == 1
         bool conn = false;
@@ -1005,7 +1004,7 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
         conn = app->dpfViz.connected != 0;
         pthread_mutex_unlock(&app->mx);
         if (!conn) requestMostRetry(false);
-#elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
+#elif F11_PLUGIN_MODE == 4
         bool conn = false;
         pthread_mutex_lock(&app->mx);
         conn = app->viz.connected != 0;
@@ -1020,20 +1019,11 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
     }
     return true;
 }
-
-bool onActRun1(void* obj, const bmw::Parcel&) {
-    F11App* app = static_cast<F11App*>(obj);
-#if F11_PLUGIN_MODE == 2
-    spawnCmd(app, 2, "Scanning Vehicle ECUs...");
-#else
-    (void)app;
 #endif
-    return true;
-}
 
+#if F11_PLUGIN_MODE == 1
 bool onActRun2(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
-#if F11_PLUGIN_MODE == 1
     requestMostRetry(true);
     pthread_mutex_lock(&app->mx);
     app->missCount = 0;
@@ -1041,29 +1031,25 @@ bool onActRun2(void* obj, const bmw::Parcel&) {
     pthread_mutex_unlock(&app->mx);
     app->refreshTelemetry();
     app->pushToHmi();
-#else
-    (void)app;
-#endif
     return true;
 }
 
 bool onConfirmYes(void* obj, const bmw::Parcel&) {
     F11App* app = static_cast<F11App*>(obj);
-#if F11_PLUGIN_MODE == 1
     spawnCmd(app, 1, "Requesting DPF regen (2E 5FB4)...");
-#elif F11_PLUGIN_MODE == 2
-    spawnCmd(app, 3, "Clearing DTCs (checking engine OFF)...");
-#else
-    (void)app;
-#endif
     return true;
 }
 
 bool onConfirmNo(void*, const bmw::Parcel&) {
     return true;
 }
+#endif
 
 #if F11_PLUGIN_MODE == 3
+bool onMonitorHubFocus(void* obj, const bmw::Parcel&) {
+    static_cast<F11App*>(obj)->focused = false;
+    return true;
+}
 template<int N>
 bool onMonitorFocus(void* obj,const bmw::Parcel& p) {
     F11App* app=static_cast<F11App*>(obj);
@@ -1105,17 +1091,31 @@ struct FavouriteWatch : bmw::Runnable {
     F11App* owner;
     void run() {
         if (!owner || owner->stopping || !owner->plugin) return;
-        if (f11fav::requested(F11_PLUGIN_MODE==3 ? 4 : 5,f11fav::now()))
+        if (f11fav::requested(F11_PLUGIN_MODE==3 ? 4 : 5,f11fav::now())) {
+            struct timespec ts;
+            long long ms = 0;
+            if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+                ms = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+            if (FILE* f = fopen("/fs/ram3/nbt-f11-fav.log", "a")) {
+                fprintf(f, "%lld trigger 790 mode=%d\n", ms, (int)F11_PLUGIN_MODE);
+                fclose(f);
+            }
             owner->plugin->triggerEvent(790);
+        }
         if (owner && !owner->stopping && owner->plugin)
             owner->plugin->post(this,150);
     }
 };
 static FavouriteWatch favWatch;
-static bool onFavourite(void*, const bmw::Parcel&) {
+static bool onFavourite(void* obj, const bmw::Parcel&) {
     // AA's checker cancels pending holds when the driver explicitly leaves.
     int fd=open("/fs/ram3/nbt-aa-leave",O_CREAT|O_WRONLY|O_TRUNC,0644);
     if (fd>=0) close(fd);
+#if F11_PLUGIN_MODE == 2
+    enterQrView(static_cast<F11App*>(obj), "fav");
+#else
+    (void)obj;
+#endif
     return true;
 }
 #endif
@@ -1150,11 +1150,14 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     }
 
 #if F11_PLUGIN_MODE == 3
+    bmw::ActionDelegate hubDel = { app, &onMonitorHubFocus };
+    app->plugin->addHandler(10, 1, hubDel);
     bmw::ActionDelegate tabs[]={
         {app,&onMonitorFocus<0>},{app,&onMonitorFocus<1>},{app,&onMonitorFocus<2>},{app,&onMonitorFocus<3>},
         {app,&onMonitorFocus<4>},{app,&onMonitorFocus<5>},{app,&onMonitorFocus<6>},{app,&onMonitorFocus<7>}
     };
-    for (int j=0;j<8;++j) app->plugin->addHandler(10+j,1,tabs[j]);
+    app->plugin->addHandler(18, 1, tabs[0]);
+    for (int j=1;j<8;++j) app->plugin->addHandler(10+j,1,tabs[j]);
     bmw::ActionDelegate commands[]={
         {app,&onMonitorAction<0>},{app,&onMonitorAction<1>},{app,&onMonitorAction<2>},{app,&onMonitorAction<3>}
     };
@@ -1162,25 +1165,19 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(270,commands[1]);
     app->plugin->addHandler(251,commands[2]);
     app->plugin->addHandler(271,commands[3]);
-#else
+#elif F11_PLUGIN_MODE != 2
     bmw::ActionDelegate focusDel = { app, &onMainFocus };
     app->plugin->addHandler(kStateMain, 1, focusDel);
 #endif
 
-#if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 2
+#if F11_PLUGIN_MODE == 1
     bmw::ActionDelegate yesDel = { app, &onConfirmYes };
     bmw::ActionDelegate noDel = { app, &onConfirmNo };
     app->plugin->addHandler(kActConfirmYes, yesDel);
     app->plugin->addHandler(kActConfirmNo, noDel);
-#endif
-#if F11_PLUGIN_MODE == 1
     bmw::ActionDelegate run2Del = { app, &onActRun2 };
     app->plugin->addHandler(kActRun2, run2Del);
 #elif F11_PLUGIN_MODE == 2
-    bmw::ActionDelegate run1Del = { app, &onActRun1 };
-    app->plugin->addHandler(kActRun1, run1Del);
-    bmw::ActionDelegate qrOpenDel = { app, &onActQrOpen };
-    app->plugin->addHandler(kActQrOpen, qrOpenDel);
     bmw::ActionDelegate qrPauseDel = { app, &onActQrPauseNext };
     app->plugin->addHandler(kActQrPauseNext, qrPauseDel);
     bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };

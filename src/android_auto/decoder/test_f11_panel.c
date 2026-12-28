@@ -177,11 +177,47 @@ static void test_r4_maf(void) {
     char buf[4096];
     int n=f11_trip_format_json_ex(&t,1,buf,sizeof buf);
     assert(strstr(buf,"\"odometer_km\":180123"));
+    assert(strstr(buf,"\"trip_fuel_l\":null"));
     assert(n>0 && n<(int)sizeof buf && strstr(buf,"\"idle_maf_kgh\":56.6"));
+}
+
+static void test_trip_fuel(void) {
+    /* 1. CDS 16-bit wraparound: 60000 -> 4464 = 10000 uL = 0.01 L */
+    struct f11_trip_stats t={0};
+    f11_trip_update_fuel(&t, 1000, 1, 60000, 1000, 0, 0.0, 0);
+    f11_trip_update_fuel(&t, 6000, 1, 4464, 1000, 0, 0.0, 0);
+    assert(t.trip_fuel_from_cds == 1);
+    assert(t.trip_fuel_l > 0.0099 && t.trip_fuel_l < 0.0101);
+    /* Fallback L/h must be ignored once CDS produced deltas (no double-counting). */
+    f11_trip_update_fuel(&t, 11000, 0, 0, 1000, 1, 10.0, 11000);
+    f11_trip_update_fuel(&t, 21000, 0, 0, 1000, 1, 10.0, 21000);
+    assert(t.trip_fuel_l > 0.0099 && t.trip_fuel_l < 0.0101);
+    /* Accumulate 24 more steps of 50000 uL (0.05 L) -> total 1.21 L */
+    long c = 4464;
+    long long ms = 22000;
+    for (int i = 0; i < 24; ++i) {
+        c = (c + 50000) & 0xffff;
+        ms += 5000;
+        f11_trip_update_fuel(&t, ms, 1, c, 1000, 0, 0.0, 0);
+    }
+    char buf[4096];
+    int n = f11_trip_format_json_ex(&t, 1, buf, sizeof buf);
+    assert(n > 0 && n < (int)sizeof buf && strstr(buf, "\"trip_fuel_l\":1.21"));
+
+    /* 2. Fallback fuel_lph integration: 3.6 L/h for 10s = 0.01 L, then 36 L/h for 10s = 0.10 L -> 0.11 L */
+    struct f11_trip_stats fb={0};
+    f11_trip_update_fuel(&fb, 1000, 0, 0, 1000, 1, 3.6, 1000);
+    f11_trip_update_fuel(&fb, 11000, 0, 0, 1000, 1, 3.6, 11000);
+    f11_trip_update_fuel(&fb, 21000, 0, 0, 1000, 1, 36.0, 21000);
+    assert(!fb.trip_fuel_from_cds);
+    n = f11_trip_format_json_ex(&fb, 1, buf, sizeof buf);
+    assert(n > 0 && n < (int)sizeof buf && strstr(buf, "\"trip_fuel_l\":0.11"));
+    puts("F11 trip_fuel_l CDS wraparound and fuel_lph fallback tests passed");
 }
 
 int main(void) {
     test_r4_maf();
+    test_trip_fuel();
     test_split();
     test_regen();
     test_trip_summary_and_queue();

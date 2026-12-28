@@ -2648,8 +2648,10 @@ void handleFavouriteKey(const nbt::most::View& m, long long now) {
                 printf("[Fav] 3 -> overlay page %d\n", curDiag ? 1 : curP2 ? 3 : 2);
             } else if (i == 3 || i == 4) {
                 // Physical key only. Never simulate a second BMW favourite press.
-                if (f11fav::clearToOpen()) f11fav::publish(f11fav::input,i+1,f11fav::now());
+                const bool clear = f11fav::clearToOpen();
+                const bool pub = clear && f11fav::publish(f11fav::input, i + 1, f11fav::now());
                 lastFavAct = now;
+                printf("[Fav] %d -> %s (clear=%d pub=%d)\n", i + 1, i == 3 ? "monitor" : "qr", clear ? 1 : 0, pub ? 1 : 0);
             } else if (i == 7) {
                 // Fav 8: force MOST2 reconnect + brief UI feedback marker
                 kl::touchFile("/fs/ram3/f11-most-retry", "fav\n");

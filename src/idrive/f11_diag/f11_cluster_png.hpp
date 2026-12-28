@@ -1030,8 +1030,8 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
 struct MonitorData {
     Telemetry drive;
     DpfTelemetry dpf;
-    double rail, maf, egr, minV, ambient, idleP, loadP;
-    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk;
+    double rail, maf, egr, minV, ambient, idleP, loadP, ibsV;
+    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk;
 };
 
 static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,size_t cap) {
@@ -1072,6 +1072,7 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
         const char* keys[]={"DDE V","IBS V","CURRENT A","ALT A","SOC %","BAT TEMP C","AMBIENT C","TRIP MIN V"};
         memcpy(name,keys,sizeof name);
         if (v.connected && (v.mask&64)) snprintf(val[0],24,"%.2f",v.batt_v);
+        if (m.ibsVOk) snprintf(val[1],24,"%.2f",m.ibsV);
         if (v.batt_soc>0 && v.batt_soc<=100) snprintf(val[4],24,"%.0f",v.batt_soc);
         if (m.ambientOk) snprintf(val[6],24,"%.1f",m.ambient);
         if (m.minOk) snprintf(val[7],24,"%.2f",m.minV);

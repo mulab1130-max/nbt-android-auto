@@ -132,75 +132,43 @@ def make_dpf_xml() -> str:
 
 def favourite_entry(xml: str, target: int) -> str:
     # HmiMain3D accepts dynamically triggered combinedAction, not a bare hmiAction.
-    action = (f'<combinedAction id="791"><actions><raAction id="792"/>'
-              f'<hmiAction id="793" target="{target}"/></actions></combinedAction>')
-    xml = xml.replace("<actions>", "<actions>" + action, 1)
-    return xml.replace("</models>", '</models><events><actionEvent id="790" action="791"/></events>', 1)
+    action = (
+        f'      <combinedAction id="791">\n'
+        f'        <actions>\n'
+        f'          <raAction id="792"/>\n'
+        f'          <hmiAction id="793" target="{target}"/>\n'
+        f'        </actions>\n'
+        f'      </combinedAction>\n'
+    )
+    marker = "    </actions>"
+    idx = xml.rfind(marker)
+    if idx < 0:
+        raise ValueError("favourite_entry: closing </actions> not found")
+    xml = xml[:idx] + action + xml[idx:]
+    events = (
+        "    </models>\n"
+        "    <events>\n"
+        '      <actionEvent id="790" action="791"/>\n'
+        "    </events>"
+    )
+    return xml.replace("    </models>", events, 1)
 
 
 def make_dtc_xml() -> str:
-    models_xml = "\n".join(f'      <raDataModel id="{301 + i}"/>' for i in range(12))
-    labels_xml = "\n".join(
-        f'          <label id="{401 + i}" model="{301 + i}" text="{"Press Scan to read live fault codes." if i == 0 else ""}"><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>'
-        for i in range(12)
-    )
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
+    return """<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="Trip Summary QR">
+  <pluginApp applicationType="VehicleInformation" applicationWeight="499" text="Trip Summary QR">
     <entryButton id="1" action="2" model="26"/>
     <actions>
       <hmiAction id="2" target="30"/>
-      <raAction id="201"/>
-      <hmiAction id="202" target="20"/>
-      <combinedAction id="204">
-        <actions>
-          <raAction id="206"/>
-          <hmiAction id="207" target="30"/>
-        </actions>
-      </combinedAction>
       <raAction id="208"/>
-      <combinedAction id="215">
-        <actions>
-          <raAction id="211"/>
-          <hmiAction id="213" target="10"/>
-        </actions>
-      </combinedAction>
-      <combinedAction id="216">
-        <actions>
-          <raAction id="212"/>
-          <hmiAction id="214" target="10"/>
-        </actions>
-      </combinedAction>
     </actions>
     <models>
-      <textIdModel id="3" textId="1" preinst="false"/>
-      <textIdModel id="11" textId="1" preinst="false"/>
-      <textIdModel id="21" textId="2" preinst="false"/>
-      <textIdModel id="22" textId="3" preinst="false"/>
-      <textIdModel id="23" textId="4" preinst="false"/>
-      <textIdModel id="24" textId="5" preinst="false"/>
-      <textIdModel id="25" textId="6" preinst="false"/>
       <textIdModel id="26" textId="7" preinst="false"/>
       <textIdModel id="27" textId="8" preinst="false"/>
-{models_xml}
       <raImageModel id="315"/>
     </models>
     <hmiStates>
-      <hmiState id="10" textModel="11" text="Fault Codes (DTC)">
-        <components>
-          <button id="430" action="201" model="21" text="Scan Vehicle ECUs"/>
-          <button id="431" action="202" model="22" text="Clear All DTCs (Engine OFF)"/>
-          <button id="432" action="204" model="26" text="Trip Summary QR"/>
-{labels_xml}
-        </components>
-      </hmiState>
-      <hmiState id="20" parentId="10" textModel="22" text="Clear All DTCs (Engine OFF)">
-        <components>
-          <label id="420" model="23" text="Engine must be OFF (Ignition ON). Clear all DTCs?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
-          <button id="421" action="215" model="24" text="Yes - Clear All DTCs"/>
-          <button id="422" action="216" model="25" text="Cancel"/>
-        </components>
-      </hmiState>
       <hmiState id="30" textModel="26" text="Trip Summary QR">
         <components>
           <button id="441" action="208" model="27" text="Pause / Next Page"/>
@@ -229,48 +197,125 @@ MONITOR_TEXT = {
     16: "예 (일괄 삭제)", 17: "다시 읽기", 18: "통계", 19: "DPF 모니터",
 }
 
+MONITOR_ASCII = {
+    1: "Drive Monitor", 2: "Drivetrain", 3: "xDrive", 4: "DPF", 5: "Injector / Turbo",
+    6: "Transmission 8HP", 7: "Battery IBS", 8: "Fault Codes", 9: "Request Forced DPF Regen",
+    10: "Request DPF regeneration (2E 5FB4)?", 11: "Yes - Request Regen", 12: "Cancel",
+    13: "Scan 9 ECUs", 14: "Clear DTCs (Engine OFF)", 15: "Engine must be OFF. Clear all DTCs?",
+    16: "Yes - Clear All DTCs", 17: "Refresh", 18: "Stats", 19: "DPF Monitor",
+}
+
 
 def make_drive_xml() -> str:
-    # Separate confirmation states prevent tab selection from issuing a command.
-    actions = ['<hmiAction id="2" target="10"/>']
-    models = ['<textIdModel id="3" textId="1" preinst="false"/>']
-    models += [f'<textIdModel id="{100+n}" textId="{n}" preinst="false"/>' for n in MONITOR_TEXT]
-    models += [f'<raDataModel id="{320+n}"/>' for n in range(12)]
+    # Option 1: root state 10 is a clean 7-button menu hub with no image;
+    # state 18 holds the unobstructed 668x340 Drivetrain gauges.
+    # Keep all XML text="..." attributes pure ASCII; localized Korean lives in *_ALL_Texts.zip.
+    actions = ['      <hmiAction id="2" target="10"/>']
+    models = ['      <textIdModel id="3" textId="1" preinst="false"/>']
+    models += [
+        f'      <textIdModel id="{100 + n}" textId="{n}" preinst="false"/>'
+        for n in sorted(MONITOR_ASCII)
+        if n != 1
+    ]
+    models += [f'      <raDataModel id="{320 + n}"/>' for n in range(12)]
     states = []
-    def button(idx, action, text):
-        return f'<button id="{idx}" action="{action}" model="{100+text}" text="{MONITOR_TEXT[text]}"/>'
-    def state(idx, title, contents, parent=10):
-        link = f' parentId="{parent}"' if idx != 10 else ''
-        states.append(f'<hmiState id="{idx}"{link} textModel="{100+title}" text="{MONITOR_TEXT[title]}"><components>{contents}</components></hmiState>')
+
+    def button(idx: int, action: int, text: int) -> str:
+        return (
+            f'          <button id="{idx}" action="{action}" model="{100 + text}"'
+            f' text="{MONITOR_ASCII[text]}"/>'
+        )
+
+    def state(idx: int, title_model: int, title_text: str, comp_lines: list[str], parent: int | None = 10) -> None:
+        link = f' parentId="{parent}"' if parent is not None else ""
+        comps = "\n".join(comp_lines)
+        states.append(
+            f'      <hmiState id="{idx}"{link} textModel="{title_model}" text="{title_text}">\n'
+            f'        <components>\n{comps}\n        </components>\n'
+            f'      </hmiState>'
+        )
+
+    hub_buttons = [button(500 + n, 230 + n, n + 2) for n in range(7)]
+    state(10, 3, MONITOR_ASCII[1], hub_buttons, None)
+
     for tab in range(8):
-        target = 10 + tab
-        actions.append(f'<hmiAction id="{230+tab}" target="{target}"/>')
-        body = ''
-        if tab == 0:
-            body = ''.join(button(500+n,230+n,n+2) for n in range(1,7))
+        target = 18 if tab == 0 else 10 + tab
+        actions.append(f'      <hmiAction id="{230 + tab}" target="{target}"/>')
+        comp_lines: list[str] = []
         if tab == 2:
-            body += button(510,240,9) + button(511,237,18) + button(512,250,17)
-        if tab == 7:
-            body += button(513,232,19)
+            comp_lines.append(button(510, 240, 9))
+            comp_lines.append(button(511, 237, 18))
+            comp_lines.append(button(512, 250, 17))
         if tab == 6:
-            body += button(514,251,13) + button(515,241,14)
-            body += ''.join(f'<label id="{600+n}" model="{320+n}" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>' for n in range(12))
+            comp_lines.append(button(514, 251, 13))
+            comp_lines.append(button(515, 241, 14))
+            comp_lines.extend(
+                f'          <label id="{600 + n}" model="{320 + n}" text="">'
+                '<properties><property id="1" value="true"/><property id="2" value="true"/>'
+                "</properties></label>"
+                for n in range(12)
+            )
         else:
-            models.append(f'<raImageModel id="{301+tab}"/>')
-            height = 240 if tab==2 else 340
-            body += f'<image id="{401+tab}" model="{301+tab}"><properties><property id="3" value="true"/><property id="9" value="668"/><property id="10" value="{height}"/><property id="20" value="0"/><property id="21" value="{340-height}"/></properties></image>'
-        state(target, 18 if tab==7 else tab+2, body)
-    actions += ['<raAction id="250"/>','<raAction id="251"/>']
-    for n, parent in enumerate((12,16)):
-        actions.append(f'<hmiAction id="{240+n}" target="{20+n}"/>')
-        actions.append(f'<combinedAction id="{260+n}"><actions><raAction id="{270+n}"/><hmiAction id="{280+n}" target="{parent}"/></actions></combinedAction>')
+            models.append(f'      <raImageModel id="{301 + tab}"/>')
+            height = 240 if tab == 2 else 340
+            comp_lines.extend([
+                f'          <image id="{401 + tab}" model="{301 + tab}">',
+                "            <properties>",
+                '              <property id="3" value="true"/>',
+                '              <property id="9" value="668"/>',
+                f'              <property id="10" value="{height}"/>',
+                '              <property id="20" value="0"/>',
+                f'              <property id="21" value="{340 - height}"/>',
+                "            </properties>",
+                "          </image>",
+            ])
+        title_id = 18 if tab == 7 else tab + 2
+        parent = 12 if tab == 7 else 10
+        state(target, 100 + title_id, MONITOR_ASCII[title_id], comp_lines, parent)
+
+    actions.append('      <raAction id="250"/>')
+    actions.append('      <raAction id="251"/>')
+    for n, parent in enumerate((12, 16)):
+        actions.append(f'      <hmiAction id="{240 + n}" target="{20 + n}"/>')
+        actions.append(
+            f'      <combinedAction id="{260 + n}">\n'
+            "        <actions>\n"
+            f'          <raAction id="{270 + n}"/>\n'
+            f'          <hmiAction id="{280 + n}" target="{parent}"/>\n'
+            "        </actions>\n"
+            "      </combinedAction>"
+        )
         prompt = 15 if n else 10
-        body = f'<label id="{620+n}" model="{100+prompt}" text="{MONITOR_TEXT[prompt]}"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>'
-        state(20+n,14 if n else 9,body+button(630+n,260+n,16 if n else 11)+button(640+n,220+parent,12),parent)
-    return ('<?xml version="1.0" encoding="UTF-8"?>\n<pluginApps>'
-            '<pluginApp applicationType="VehicleInformation" applicationWeight="201" text="Drive Monitor">'
-            '<entryButton id="1" action="2" model="3"/><actions>'+''.join(actions)+'</actions>'
-            '<models>'+''.join(models)+'</models><hmiStates>'+''.join(states)+'</hmiStates></pluginApp></pluginApps>')
+        comp_lines = [
+            f'          <label id="{620 + n}" model="{100 + prompt}" text="{MONITOR_ASCII[prompt]}">'
+            '<properties><property id="1" value="false"/><property id="2" value="false"/>'
+            "</properties></label>",
+            button(630 + n, 260 + n, 16 if n else 11),
+            button(640 + n, 220 + parent, 12),
+        ]
+        title_id = 14 if n else 9
+        state(20 + n, 100 + title_id, MONITOR_ASCII[title_id], comp_lines, parent)
+
+    actions_xml = "\n".join(actions)
+    models_xml = "\n".join(models)
+    states_xml = "\n".join(states)
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<pluginApps>\n"
+        '  <pluginApp applicationType="VehicleInformation" applicationWeight="500" text="Drive Monitor">\n'
+        '    <entryButton id="1" action="2" model="3"/>\n'
+        "    <actions>\n"
+        f"{actions_xml}\n"
+        "    </actions>\n"
+        "    <models>\n"
+        f"{models_xml}\n"
+        "    </models>\n"
+        "    <hmiStates>\n"
+        f"{states_xml}\n"
+        "    </hmiStates>\n"
+        "  </pluginApp>\n"
+        "</pluginApps>\n"
+    )
 
 def make_xdrive_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8"?>
@@ -357,6 +402,11 @@ SPECS = [
 
 
 def validate_unique_ids(plugin_name: str, xml_text: str):
+    if not all(ord(c) < 128 for c in xml_text):
+        raise ValueError(f"{plugin_name}: XML contains non-ASCII characters")
+    for lineno, line in enumerate(xml_text.splitlines(), 1):
+        if len(line.encode("utf-8")) > 512:
+            raise ValueError(f"{plugin_name}: line {lineno} exceeds 512 bytes ({len(line)})")
     root = ET.fromstring(xml_text)
     seen = {}
     for elem in root.iter():
@@ -368,6 +418,42 @@ def validate_unique_ids(plugin_name: str, xml_text: str):
         if eid in seen:
             raise ValueError(f"{plugin_name}: duplicate XML id={eid!r} ({seen[eid]} vs {elem.tag})")
         seen[eid] = elem.tag
+    app = root.find("pluginApp")
+    if app is None:
+        raise ValueError(f"{plugin_name}: missing <pluginApp>")
+    actions = app.find("actions")
+    if actions is None or len(actions) == 0:
+        raise ValueError(f"{plugin_name}: missing <actions>")
+    first_action = actions[0]
+    if first_action.tag != "hmiAction" or first_action.attrib.get("id") != "2":
+        raise ValueError(
+            f"{plugin_name}: first child of <actions> must be <hmiAction id=\"2\">, "
+            f"got <{first_action.tag} id={first_action.attrib.get('id')!r}>"
+        )
+    target = first_action.attrib.get("target")
+    states_el = app.find("hmiStates")
+    states = list(states_el) if states_el is not None else []
+    if not states:
+        raise ValueError(f"{plugin_name}: missing <hmiState> entries")
+    state_ids = {s.attrib.get("id") for s in states}
+    roots = [s for s in states if "parentId" not in s.attrib]
+    if len(roots) != 1:
+        raise ValueError(
+            f"{plugin_name}: expected exactly 1 root <hmiState>, got {[s.attrib.get('id') for s in roots]}"
+        )
+    if states[0] is not roots[0]:
+        raise ValueError(
+            f"{plugin_name}: root <hmiState id={roots[0].attrib.get('id')!r}> must be first"
+        )
+    if roots[0].attrib.get("id") != target:
+        raise ValueError(
+            f"{plugin_name}: root <hmiState id={roots[0].attrib.get('id')!r}> "
+            f"!= hmiAction id=\"2\" target={target!r}"
+        )
+    for s in states:
+        pid = s.attrib.get("parentId")
+        if pid is not None and pid not in state_ids:
+            raise ValueError(f"{plugin_name}: hmiState {s.attrib.get('id')} references missing parentId={pid!r}")
 
 
 def build_resources(out_root: Path):

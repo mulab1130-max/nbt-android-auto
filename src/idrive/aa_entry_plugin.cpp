@@ -1801,6 +1801,7 @@ void TargetPoll::run() {
     const long long favAt=now_ms();
     if (f11fav::route(favAt,g_pdcActive || g_gear==kGearReverse ||
                       g_pdcReturnUntil>favAt || favAt-g_pdcOffMs<1000 || g_cs.on)) {
+        plog("f11fav route", 1);
         e->showUntilMs=0;
         e->showRetryAtMs=0;
         g_driverLeftMs=favAt;

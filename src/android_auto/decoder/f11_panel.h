@@ -30,8 +30,8 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
-    double maf, rail, egr_cmd, odometer_km;
-    int has_maf, has_rail, has_egr;
+    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v;
+    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v;
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
@@ -99,6 +99,10 @@ struct f11_trip_stats {
     long long last_maf_stamp;
     double idle_maf_sum;
     unsigned idle_maf_n, odometer_km;
+    int has_prev_cons, trip_fuel_from_cds, has_prev_lph;
+    long prev_cons;
+    long long prev_cons_ms, prev_lph_ms, last_lph_stamp;
+    double trip_fuel_l;
     long long started_ms, last_ms;
     int samples;
     int has_start_clt, cold_start, warmup_to_75c_s;
@@ -255,6 +259,43 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
     }
 }
 
+static inline void f11_trip_update_fuel(struct f11_trip_stats *t, long long now,
+                                        int has_cds_cons, long cds_cons, long fuel_scale,
+                                        int has_fuel_lph, double fuel_lph, long long lph_stamp) {
+    if (fuel_scale < 100 || fuel_scale > 10000) fuel_scale = 1000;
+    if (has_cds_cons && cds_cons >= 0 && cds_cons <= 65535) {
+        if (!t->has_prev_cons) {
+            t->has_prev_cons = 1;
+            t->prev_cons = cds_cons;
+            t->prev_cons_ms = now;
+        } else if (now > t->prev_cons_ms) {
+            long long dt_ms = now - t->prev_cons_ms;
+            long delta = (cds_cons - t->prev_cons) & 0xffff;
+            t->prev_cons = cds_cons;
+            t->prev_cons_ms = now;
+            if (dt_ms > 0 && dt_ms <= 60000 && delta > 0) {
+                double dl = (double)delta * 1e-6 * ((double)fuel_scale / 1000.0);
+                if (dl > 0.0 && dl <= 0.065 &&
+                    (dt_ms < 500 || (dl * 3600000.0 / (double)dt_ms) <= 80.0)) {
+                    t->trip_fuel_l += dl;
+                    t->trip_fuel_from_cds = 1;
+                }
+            }
+        }
+    } else if (!t->trip_fuel_from_cds && has_fuel_lph &&
+               fuel_lph >= 0.0 && fuel_lph <= 80.0 && lph_stamp > t->last_lph_stamp) {
+        if (t->has_prev_lph && lph_stamp > t->prev_lph_ms) {
+            long long dt_ms = lph_stamp - t->prev_lph_ms;
+            if (dt_ms > 0 && dt_ms <= 30000) {
+                t->trip_fuel_l += fuel_lph * ((double)dt_ms / 3600000.0);
+            }
+        }
+        t->has_prev_lph = 1;
+        t->prev_lph_ms = lph_stamp;
+        t->last_lph_stamp = lph_stamp;
+    }
+}
+
 static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int finalized, char *buf, size_t cap) {
     char amb[24] = "null", fuel[24] = "null", fuelp[24] = "null", rng[24] = "null", soc[24] = "null";
     char avgc[24] = "null", minb[24] = "null", avgb[24] = "null", battv[24] = "null";
@@ -348,11 +389,14 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
     }
     char odo[16]="null";
     if (t->odometer_km) snprintf(odo,sizeof odo,"%u",t->odometer_km);
+    char tfuel[24]="null";
+    unsigned tfx = t->trip_fuel_l > 0.0 ? (unsigned)(t->trip_fuel_l * 100.0 + 0.5) : 0u;
+    if (tfx >= 1u && tfx <= 20000u) snprintf(tfuel, sizeof tfuel, "%.2f", (double)tfx / 100.0);
     char maf[24]="null";
     if (t->idle_maf_n) snprintf(maf,sizeof maf,"%.1f",t->idle_maf_sum/t->idle_maf_n);
     return snprintf(buf, cap,
         "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\",\"trip_finalized\":%d,"
-        "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":%s,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
+        "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":%s,\"trip_fuel_l\":%s,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
         "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
         "\"dpf_soot\":%s,\"dtc_codes\":\"%s\","
         "\"fuel_l\":%s,\"range_km\":%s,\"battery_soc_pct\":%s,"
@@ -363,7 +407,7 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
         "\"samples\":%d,\"trip_km\":%d,\"trip_min\":%d,\"avg_cons_l100\":%s,"
         "\"cold_start\":%d,\"avg_batt_v\":%s,\"max_boost_bar\":%s,\"max_egt_c\":%s,"
         "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
-        tx, scanned, finalized ? 1 : 0, maf, codes, odo,
+        tx, scanned, finalized ? 1 : 0, maf, codes, odo, tfuel,
         battv, lclt, leoil,
         liat, fuelp, bst, latf,
         soot, dtcs,
@@ -505,6 +549,14 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             s->has_maf=FIELD("maf_kgh",s->maf);
             s->has_rail=FIELD("rail_bar",s->rail);
             s->has_egr=FIELD("egr_cmd_pct",s->egr_cmd);
+            s->has_fuel_lph=FIELD("fuel_lph",s->fuel_lph);
+            {
+                double ibsv;
+                if (FIELD("ibs_v",ibsv) && ibsv>=8.0 && ibsv<=18.0) {
+                    s->ibs_v=ibsv;
+                    s->has_ibs_v=1;
+                }
+            }
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;
             if (!FIELD("boost",s->boost)) s->mask &= ~6;
             if (!FIELD("intake",s->iat)) s->mask &= ~8;

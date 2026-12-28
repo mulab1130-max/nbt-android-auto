@@ -816,7 +816,7 @@ static void f11_draw_gear_header(int gear, int x0, int x1, int ydiv, int show_do
         panel_dot(L - 36, ydiv + 1, 4, active_page == 1 ? 100 : 50);
         panel_dot(L - 20, ydiv + 1, 4, active_page == 2 ? 100 : 50);
         panel_dot(L - 4, ydiv + 1, 4, active_page == 3 ? 100 : 50);
-        if (x1 > L - 24 - 10) x1 = L - 24 - 10;
+        if (x1 > L - 46) x1 = L - 46;
     }
     for (int row = ydiv; row < ydiv + 2; ++row)
         for (int col = x0; col < x1; ++col)
@@ -974,8 +974,14 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
     panel_text_at(a,R,y0+4*PANEL_LINE,0);
     f11_right_cell(b,L,y0+4*PANEL_LINE);
 
-    if (t->diffp_idle_cnt && t->diffp_load_cnt) snprintf(a, sizeof a, "I/L %.0f/%.0f", t->diffp_idle_sum/t->diffp_idle_cnt,t->diffp_load_sum/t->diffp_load_cnt);
-    else strcpy(a, "I/L --");
+    if (t->diffp_idle_cnt && t->diffp_load_cnt)
+        snprintf(a, sizeof a, "I/L %.0f/%.0f", t->diffp_idle_sum/t->diffp_idle_cnt, t->diffp_load_sum/t->diffp_load_cnt);
+    else if (t->diffp_idle_cnt)
+        snprintf(a, sizeof a, "I/L %.0f/--", t->diffp_idle_sum/t->diffp_idle_cnt);
+    else if (t->diffp_load_cnt)
+        snprintf(a, sizeof a, "I/L --/%.0f", t->diffp_load_sum/t->diffp_load_cnt);
+    else
+        strcpy(a, "I/L --");
     strcpy(b, "OILV --");
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
@@ -1041,7 +1047,8 @@ static void f11_draw_page3(struct f11_sample v, int gear)
     panel_text_at(a,R,y0+6*PANEL_LINE,0);
     f11_right_cell(b,L,y0+6*PANEL_LINE);
 
-    strcpy(a, "IBSV --");
+    if (v.has_ibs_v) snprintf(a, sizeof a, "IBSV %.2fV", v.ibs_v);
+    else strcpy(a, "IBSV --");
     strcpy(b, "BTMP --");
     panel_text_at(a,R,y0+7*PANEL_LINE,0);
     f11_right_cell(b,L,y0+7*PANEL_LINE);
@@ -1081,7 +1088,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr)) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v)) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1142,6 +1149,14 @@ static void f11_compose(const char *kombi, const char *cds)
         f11_trip_update(&g_f11_trip, now, &v, !paused && !held && conn,
                         has_amb, amb, has_fuel, fuel, has_rng, rng,
                         has_soc, soc, has_avg, avg_c, trip_km, trip_m);
+        {
+            static long f11_fuel_scale = -1;
+            if (f11_fuel_scale < 0) f11_fuel_scale = read_number(RT_DIR "/decoder.fuelscale", 1000);
+            double cds_cons = 0;
+            const int has_cds_cons = cds && cds_value(cds, "engine.consumption", "consumption", &cds_cons);
+            f11_trip_update_fuel(&g_f11_trip, now, has_cds_cons, (long)cds_cons, f11_fuel_scale,
+                                 (!paused && !held && conn && v.has_fuel_lph), v.fuel_lph, v.extra_stamp);
+        }
         if (now - g_f11_trip.last_write_ms >= 10000 || g_f11_trip.last_write_ms == 0) {
             f11_trip_write_if_due(&g_f11_trip, now);
             g_f11_trip.last_write_ms = now;
@@ -1166,10 +1181,11 @@ static void f11_compose(const char *kombi, const char *cds)
     if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
     if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !held && !paused) {
-        if (extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<11000) {
+        if (extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
             v.has_rail=extra.has_rail; v.rail=extra.rail;
             v.has_maf=extra.has_maf; v.maf=extra.maf;
             v.has_egr=extra.has_egr; v.egr_cmd=extra.egr_cmd;
+            v.has_ibs_v=extra.has_ibs_v; v.ibs_v=extra.ibs_v;
         }
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {

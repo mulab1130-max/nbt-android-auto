@@ -643,11 +643,43 @@ class F11QrTripTests(unittest.TestCase):
 
     def test_r4_favourite_paths(self):
         import xml.etree.ElementTree as ET
-        for name, target, request in (("NbtF11Drive", "10", b"f11-fav-drive"),
-                                      ("NbtF11Dtc", "30", b"f11-fav-qr")):
+        for name, target, request, weight in (
+            ("NbtF11Drive", "10", b"f11-fav-drive", "500"),
+            ("NbtF11Dtc", "30", b"f11-fav-qr", "499"),
+        ):
             base = BUILD / "f11_plugins" / name
             self.assertEqual(ET.parse(base / (name + ".manifest")).findtext(".//autoStart"), "yes")
-            xml = ET.parse(base / (name + ".xml"))
+            xml_txt = (base / (name + ".xml")).read_text(encoding="utf-8")
+            self.assertTrue(all(ord(c) < 128 for c in xml_txt), f"{name}.xml must be pure ASCII")
+            self.assertGreater(len(xml_txt.splitlines()), 10, f"{name}.xml must be multi-line")
+            xml = ET.fromstring(xml_txt)
+            app = xml.find("pluginApp")
+            self.assertEqual(app.get("applicationWeight"), weight)
+            actions = list(app.find("actions"))
+            self.assertEqual(actions[0].tag, "hmiAction")
+            self.assertEqual(actions[0].get("id"), "2")
+            self.assertEqual(actions[0].get("target"), target)
+            states = list(app.find("hmiStates"))
+            roots = [s for s in states if s.get("parentId") is None]
+            self.assertEqual(len(roots), 1)
+            self.assertIs(states[0], roots[0])
+            self.assertEqual(roots[0].get("id"), target)
+            if name == "NbtF11Drive":
+                st10 = xml.find(".//hmiState[@id='10']")
+                self.assertEqual(len(st10.findall("./components/button")), 7)
+                self.assertEqual(len(st10.findall("./components/image")), 0)
+                st18 = xml.find(".//hmiState[@id='18']")
+                self.assertIsNotNone(st18)
+                self.assertEqual(st18.get("parentId"), "10")
+                self.assertEqual(len(st18.findall("./components/button")), 0)
+                img18 = st18.find("./components/image[@id='401'][@model='301']")
+                self.assertIsNotNone(img18)
+                st17 = xml.find(".//hmiState[@id='17']")
+                self.assertIsNotNone(st17)
+                self.assertEqual(st17.get("parentId"), "12")
+                self.assertEqual(len(st17.findall("./components/button")), 0)
+                img17 = st17.find("./components/image[@id='408'][@model='308']")
+                self.assertIsNotNone(img17)
             event = xml.find(".//actionEvent[@id='790']")
             action = xml.find(".//combinedAction[@id='%s']/actions" % event.get("action"))
             self.assertEqual(action.find("raAction").get("id"), "792")
@@ -671,12 +703,13 @@ class F11QrTripTests(unittest.TestCase):
         self.assertIn(b"F11QR v1 trip sync ready", blob)
         xml_txt = xml.read_text(encoding="utf-8")
         self.assertIn('hmiState id="30"', xml_txt)
+        self.assertNotIn('hmiState id="10"', xml_txt)
+        self.assertNotIn('hmiState id="20"', xml_txt)
         self.assertNotIn('hmiState id="40"', xml_txt)
+        self.assertIn('<hmiAction id="2" target="30"/>', xml_txt)
         self.assertIn('<button id="441" action="208"', xml_txt)
         self.assertNotIn('id="442"', xml_txt)
         self.assertIn('<image id="440" model="315">', xml_txt)
-        self.assertIn('action="204"', xml_txt)
-        self.assertIn('<raAction id="206"/>', xml_txt)
         self.assertIn('property id="9" value="668"', xml_txt)
         self.assertIn('property id="10" value="340"', xml_txt)
         self.assertNotIn(b"archive moved=", blob)
