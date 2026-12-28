@@ -813,8 +813,9 @@ static void f11_draw_gear_header(int gear, int x0, int x1, int ydiv, int show_do
         g_panel.draw[y*g_panel.w+centre+x]=pixel;
     }
     if (show_dots) {
-        panel_dot(L - 4 - 16, ydiv + 1, 4, active_page == 2 ? 50 : 100);
-        panel_dot(L - 4, ydiv + 1, 4, active_page == 2 ? 100 : 50);
+        panel_dot(L - 36, ydiv + 1, 4, active_page == 1 ? 100 : 50);
+        panel_dot(L - 20, ydiv + 1, 4, active_page == 2 ? 100 : 50);
+        panel_dot(L - 4, ydiv + 1, 4, active_page == 3 ? 100 : 50);
         if (x1 > L - 24 - 10) x1 = L - 24 - 10;
     }
     for (int row = ydiv; row < ydiv + 2; ++row)
@@ -939,76 +940,112 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
     char a[48], b[48];
     const int y0 = PANEL_PAD_Y + PANEL_LINE;
 
-    /* 1: Fuel remaining (CDS) | Range (CDS) */
-    if (t->has_fuel) snprintf(a, sizeof(a), "FUEL %.0fL", t->fuel_l);
+    if (t->has_fuel) snprintf(a, sizeof a, "FUEL %.0fL", t->fuel_l);
     else strcpy(a, "FUEL --");
-    if (t->has_range) snprintf(b, sizeof(b), "RNG %.0fkm", t->range_km);
+    strcpy(b, "FTMP --");
+    panel_text_at(a,R,y0+0*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+0*PANEL_LINE);
+
+    if (t->trip_km>0) snprintf(a, sizeof a, "TRIP %dkm", t->trip_km);
+    else strcpy(a, "TRIP --");
+    if (t->has_range) snprintf(b, sizeof b, "RNG %.0fkm", t->range_km);
     else strcpy(b, "RNG --");
-    panel_text_at(a, R, y0 + 0 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 0 * PANEL_LINE);
+    panel_text_at(a,R,y0+1*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+1*PANEL_LINE);
 
-    /* 2: Avg consumption (CDS) | Battery SOC (CDS) */
-    if (t->has_avg_cons) snprintf(a, sizeof(a), "AVG %.1f", t->avg_cons_l100);
+    if (t->has_avg_cons && t->avg_cons_l100>0) snprintf(a, sizeof a, "AVG %.1f", 100.0/t->avg_cons_l100);
     else strcpy(a, "AVG --");
-    if (t->has_soc) snprintf(b, sizeof(b), "SOC %.0f%%", t->battery_soc_pct);
+    if (t->has_soc) snprintf(b, sizeof b, "SOC %.0f%%", t->battery_soc_pct);
     else strcpy(b, "SOC --");
-    panel_text_at(a, R, y0 + 1 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 1 * PANEL_LINE);
+    panel_text_at(a,R,y0+2*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+2*PANEL_LINE);
 
-    /* 3: Ambient temp (CDS) | Min battery V (Trip) */
-    if (t->has_ambient) snprintf(a, sizeof(a), "EXT %.1f\xb0", t->ambient_c);
-    else strcpy(a, "EXT --");
-    if (t->batt_cnt > 0) snprintf(b, sizeof(b), "MIN %.1fV", t->min_batt_v);
-    else strcpy(b, "MIN --");
-    panel_text_at(a, R, y0 + 2 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 2 * PANEL_LINE);
-
-    /* 4: Intake air temp (MOST) | Post-IC temp (MOST) */
-    if (v.mask & 8) snprintf(a, sizeof(a), "IAT %.0f\xb0", v.iat);
+    if (v.mask&8) snprintf(a, sizeof a, "IAT %.0fC", v.iat);
     else strcpy(a, "IAT --");
-    if (v.has_post_ic) snprintf(b, sizeof(b), "PIC %.0f\xb0", v.post_ic);
+    if (v.has_post_ic) snprintf(b, sizeof b, "PIC %.0fC", v.post_ic);
     else strcpy(b, "PIC --");
-    panel_text_at(a, R, y0 + 3 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 3 * PANEL_LINE);
+    panel_text_at(a,R,y0+3*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+3*PANEL_LINE);
 
-    /* 5: Pedal % (MOST) | Max coolant (Trip) */
-    if (v.mask & 16) snprintf(a, sizeof(a), "PED %.0f%%", v.accel);
-    else strcpy(a, "PED --");
-    if (t->has_max_clt) snprintf(b, sizeof(b), "MAXC %.0f\xb0", t->max_clt_c);
+    if (t->has_ambient) snprintf(a, sizeof a, "EXT %.1fC", t->ambient_c);
+    else strcpy(a, "EXT --");
+    if (t->cold_start && t->warmup_to_75c_s>0) snprintf(b, sizeof b, "WUP %ds", t->warmup_to_75c_s);
+    else strcpy(b, "WUP --");
+    panel_text_at(a,R,y0+4*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+4*PANEL_LINE);
+
+    if (t->diffp_idle_cnt && t->diffp_load_cnt) snprintf(a, sizeof a, "I/L %.0f/%.0f", t->diffp_idle_sum/t->diffp_idle_cnt,t->diffp_load_sum/t->diffp_load_cnt);
+    else strcpy(a, "I/L --");
+    strcpy(b, "OILV --");
+    panel_text_at(a,R,y0+5*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+5*PANEL_LINE);
+
+    if (t->batt_cnt) snprintf(a, sizeof a, "MIN %.1fV", t->min_batt_v);
+    else strcpy(a, "MIN --");
+    if (t->has_max_clt) snprintf(b, sizeof b, "MAXC %.0fC", t->max_clt_c);
     else strcpy(b, "MAXC --");
-    panel_text_at(a, R, y0 + 4 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 4 * PANEL_LINE);
+    panel_text_at(a,R,y0+6*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+6*PANEL_LINE);
 
-    /* 6: Max engine oil (Trip) | Max ATF (Trip) */
-    if (t->has_max_eoil) snprintf(a, sizeof(a), "MAXO %.0f\xb0", t->max_eoil_c);
+    if (t->has_max_eoil) snprintf(a, sizeof a, "MAXO %.0fC", t->max_eoil_c);
     else strcpy(a, "MAXO --");
-    if (t->has_max_atf) snprintf(b, sizeof(b), "MAXA %.0f\xb0", t->max_atf_c);
+    if (t->has_max_atf) snprintf(b, sizeof b, "MAXA %.0fC", t->max_atf_c);
     else strcpy(b, "MAXA --");
-    panel_text_at(a, R, y0 + 5 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 5 * PANEL_LINE);
+    panel_text_at(a,R,y0+7*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+7*PANEL_LINE);
 
-    /* 7: Cold warm-up time to 75C | Trip km */
-    if (t->cold_start && t->warmup_to_75c_s > 0)
-        snprintf(a, sizeof(a), "WUP %dm%02ds", t->warmup_to_75c_s / 60, t->warmup_to_75c_s % 60);
-    else if (t->has_start_clt && !t->cold_start)
-        strcpy(a, "WUP WARM");
-    else
-        strcpy(a, "WUP --");
-    if (t->trip_km > 0) snprintf(b, sizeof(b), "TRIP %dkm", t->trip_km);
-    else strcpy(b, "TRIP --");
-    panel_text_at(a, R, y0 + 6 * PANEL_LINE, 0);
-    f11_right_cell(b, L, y0 + 6 * PANEL_LINE);
+}
 
-    /* 8: Conditional DPF diffP (idle / load hPa) | Regen interrupted status */
-    {
-        char di[16] = "--", dl[16] = "--";
-        if (t->diffp_idle_cnt > 0) snprintf(di, sizeof(di), "%.0f", t->diffp_idle_sum / t->diffp_idle_cnt);
-        if (t->diffp_load_cnt > 0) snprintf(dl, sizeof(dl), "%.0f", t->diffp_load_sum / t->diffp_load_cnt);
-        snprintf(a, sizeof(a), "I:%s L:%s", di, dl);
-    }
-    strcpy(b, !t->dpf_valid ? "REG --" : (t->dpf_regen_interrupted ? "REG INT" : "REG OK"));
-    panel_text_at(a, R, y0 + 7 * PANEL_LINE, 0);
-    panel_text_at(b, L, y0 + 7 * PANEL_LINE, 2);
+static void f11_draw_page3(struct f11_sample v, int gear)
+{
+    const int R=PANEL_PAD_X,L=g_panel.w-PANEL_PAD_X,y0=PANEL_PAD_Y+PANEL_LINE;
+    panel_text_at("DIAG",R,PANEL_PAD_Y,0);
+    f11_draw_gear_header(gear,R+panel_width("DIAG")+10,L,PANEL_PAD_Y+PANEL_FONT_ASCENT-7,1,3);
+    char a[48],b[48];
+    strcpy(a, "C1 --");
+    strcpy(b, "C2 --");
+    panel_text_at(a,R,y0+0*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+0*PANEL_LINE);
+
+    strcpy(a, "C3 --");
+    strcpy(b, "C4 --");
+    panel_text_at(a,R,y0+1*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+1*PANEL_LINE);
+
+    if (v.has_rail) snprintf(a, sizeof a, "RAIL %.0f", v.rail);
+    else strcpy(a, "RAIL --");
+    strcpy(b, "TGT --");
+    panel_text_at(a,R,y0+2*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+2*PANEL_LINE);
+
+    strcpy(a, "INJ --");
+    if (v.has_egr) snprintf(b, sizeof b, "EGR-C %.0f%%", v.egr_cmd);
+    else strcpy(b, "EGR-C --");
+    panel_text_at(a,R,y0+3*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+3*PANEL_LINE);
+
+    if ((v.mask&6)==6) snprintf(a, sizeof a, "BST %.2f", v.boost);
+    else strcpy(a, "BST --");
+    strcpy(b, "TGT --");
+    panel_text_at(a,R,y0+4*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+4*PANEL_LINE);
+
+    if (v.has_maf) snprintf(a, sizeof a, "MAF %.1f", v.maf);
+    else strcpy(a, "MAF --");
+    strcpy(b, "TRB --");
+    panel_text_at(a,R,y0+5*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+5*PANEL_LINE);
+
+    strcpy(a, "IBS --");
+    strcpy(b, "ALT --");
+    panel_text_at(a,R,y0+6*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+6*PANEL_LINE);
+
+    strcpy(a, "IBSV --");
+    strcpy(b, "BTMP --");
+    panel_text_at(a,R,y0+7*PANEL_LINE,0);
+    f11_right_cell(b,L,y0+7*PANEL_LINE);
+
 }
 
 static struct f11_trip_stats g_f11_trip;
@@ -1018,7 +1055,7 @@ static void f11_trip_write_if_due(struct f11_trip_stats *t, long long now)
     if (!t->started_ms) return;
     if (now - t->last_write_ms < 10000 && t->last_write_ms > 0) return;
     f11_trip_ensure_tx_id(t, now, (int)getpid());
-    char json[2048];
+    char json[4096];
     int n = f11_trip_format_json_ex(t, 0, json, sizeof(json));
     if (n <= 0 || n >= (int)sizeof(json)) return;
     FILE *fp = fopen(F11_TRIP_SUMMARY ".tmp", "w");
@@ -1033,7 +1070,7 @@ static void f11_compose(const char *kombi, const char *cds)
     struct f11_sample v;
     memset(&v,0,sizeof v);
     static struct f11_cycle cycle;
-    static struct f11_sample last_full;
+    static struct f11_sample extra, last_full;
     static long long last_full_ms;
     int conn=0, held=0;
     const int most2 = access(F11_MOST2_ON,F_OK)==0 && access(F11_MOST2_OFF,F_OK)!=0;
@@ -1044,6 +1081,8 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
+        if (conn && (v.has_rail || v.has_maf || v.has_egr)) extra=v;
+        if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
         char f11[1024];
@@ -1126,7 +1165,14 @@ static void f11_compose(const char *kombi, const char *cds)
     memset(g_panel.draw,PANEL_BG,sizeof g_panel.draw);
     if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
-    if (g_panel.page == 2) {
+    if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !held && !paused) {
+        if (extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<11000) {
+            v.has_rail=extra.has_rail; v.rail=extra.rail;
+            v.has_maf=extra.has_maf; v.maf=extra.maf;
+            v.has_egr=extra.has_egr; v.egr_cmd=extra.egr_cmd;
+        }
+        f11_draw_page3(v, gear);
+    } else if (g_panel.page == 2) {
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
         panel_text_at(paused ? "DIAG PAUSED" : (retry_ui || most2 ? "MOST2 RETRY..." : "BMW WAIT"),PANEL_PAD_X,PANEL_PAD_Y,0);

@@ -138,10 +138,10 @@ def make_dtc_xml() -> str:
     )
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="Fault Codes (DTC)">
-    <entryButton id="1" action="2" model="3"/>
+  <pluginApp applicationType="VehicleInformation" applicationWeight="202" text="Trip Summary QR">
+    <entryButton id="1" action="2" model="26"/>
     <actions>
-      <hmiAction id="2" target="10"/>
+      <hmiAction id="2" target="30"/>
       <raAction id="201"/>
       <hmiAction id="202" target="20"/>
       <combinedAction id="204">
@@ -193,7 +193,7 @@ def make_dtc_xml() -> str:
           <button id="422" action="216" model="25" text="Cancel"/>
         </components>
       </hmiState>
-      <hmiState id="30" parentId="10" textModel="26" text="Trip Summary QR">
+      <hmiState id="30" textModel="26" text="Trip Summary QR">
         <components>
           <button id="441" action="208" model="27" text="Pause / Next Page"/>
           <image id="440" model="315">
@@ -213,38 +213,56 @@ def make_dtc_xml() -> str:
 """
 
 
-def make_drive_xml() -> str:
-    return """<?xml version="1.0" encoding="UTF-8"?>
-<pluginApps>
-  <pluginApp applicationType="VehicleInformation" applicationWeight="203" text="Vehicle Display">
-    <entryButton id="1" action="2" model="3"/>
-    <actions>
-      <hmiAction id="2" target="10"/>
-    </actions>
-    <models>
-      <textIdModel id="3" textId="1" preinst="false"/>
-      <textIdModel id="11" textId="1" preinst="false"/>
-      <raImageModel id="301"/>
-    </models>
-    <hmiStates>
-      <hmiState id="10" textModel="11" text="Vehicle Display">
-        <components>
-          <image id="401" model="301">
-            <properties>
-              <property id="3" value="true"/>
-              <property id="9" value="668"/>
-              <property id="10" value="340"/>
-              <property id="20" value="0"/>
-              <property id="21" value="0"/>
-            </properties>
-          </image>
-        </components>
-      </hmiState>
-    </hmiStates>
-  </pluginApp>
-</pluginApps>
-"""
+MONITOR_TEXT = {
+    1: "주행모니터", 2: "구동계", 3: "xDrive", 4: "DPF", 5: "인젝터 / 터보",
+    6: "미션 8HP", 7: "배터리 IBS", 8: "고장코드", 9: "DPF 강제 재생 요청",
+    10: "DPF 강제 재생을 요청할까요? (2E 5FB4)", 11: "예 (강제 재생 요청)", 12: "취소",
+    13: "9개 ECU 스캔", 14: "고장코드 삭제 (시동 OFF)", 15: "시동 OFF 상태에서 일괄 삭제할까요?",
+    16: "예 (일괄 삭제)", 17: "다시 읽기", 18: "통계", 19: "DPF 모니터",
+}
 
+
+def make_drive_xml() -> str:
+    # Separate confirmation states prevent tab selection from issuing a command.
+    actions = ['<hmiAction id="2" target="10"/>']
+    models = ['<textIdModel id="3" textId="1" preinst="false"/>']
+    models += [f'<textIdModel id="{100+n}" textId="{n}" preinst="false"/>' for n in MONITOR_TEXT]
+    models += [f'<raDataModel id="{320+n}"/>' for n in range(12)]
+    states = []
+    def button(idx, action, text):
+        return f'<button id="{idx}" action="{action}" model="{100+text}" text="{MONITOR_TEXT[text]}"/>'
+    def state(idx, title, contents, parent=10):
+        link = f' parentId="{parent}"' if idx != 10 else ''
+        states.append(f'<hmiState id="{idx}"{link} textModel="{100+title}" text="{MONITOR_TEXT[title]}"><components>{contents}</components></hmiState>')
+    for tab in range(8):
+        target = 10 + tab
+        actions.append(f'<hmiAction id="{230+tab}" target="{target}"/>')
+        body = ''
+        if tab == 0:
+            body = ''.join(button(500+n,230+n,n+2) for n in range(1,7))
+        if tab == 2:
+            body += button(510,240,9) + button(511,237,18) + button(512,250,17)
+        if tab == 7:
+            body += button(513,232,19)
+        if tab == 6:
+            body += button(514,251,13) + button(515,241,14)
+            body += ''.join(f'<label id="{600+n}" model="{320+n}" text=""><properties><property id="1" value="true"/><property id="2" value="true"/></properties></label>' for n in range(12))
+        else:
+            models.append(f'<raImageModel id="{301+tab}"/>')
+            height = 240 if tab==2 else 340
+            body += f'<image id="{401+tab}" model="{301+tab}"><properties><property id="3" value="true"/><property id="9" value="668"/><property id="10" value="{height}"/><property id="20" value="0"/><property id="21" value="{340-height}"/></properties></image>'
+        state(target, 18 if tab==7 else tab+2, body)
+    actions += ['<raAction id="250"/>','<raAction id="251"/>']
+    for n, parent in enumerate((12,16)):
+        actions.append(f'<hmiAction id="{240+n}" target="{20+n}"/>')
+        actions.append(f'<combinedAction id="{260+n}"><actions><raAction id="{270+n}"/><hmiAction id="{280+n}" target="{parent}"/></actions></combinedAction>')
+        prompt = 15 if n else 10
+        body = f'<label id="{620+n}" model="{100+prompt}" text="{MONITOR_TEXT[prompt]}"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>'
+        state(20+n,14 if n else 9,body+button(630+n,260+n,16 if n else 11)+button(640+n,220+parent,12),parent)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<pluginApps>'
+            '<pluginApp applicationType="VehicleInformation" applicationWeight="201" text="Drive Monitor">'
+            '<entryButton id="1" action="2" model="3"/><actions>'+''.join(actions)+'</actions>'
+            '<models>'+''.join(models)+'</models><hmiStates>'+''.join(states)+'</hmiStates></pluginApp></pluginApps>')
 
 def make_xdrive_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8"?>
@@ -315,9 +333,7 @@ SPECS = [
         "NbtF11Drive",
         223,
         make_drive_xml(),
-        {
-            1: "구동계정보",
-        },
+        MONITOR_TEXT,
         True,
     ),
     (
@@ -351,6 +367,8 @@ def build_resources(out_root: Path):
     for name, etch_id, xml_text, texts, has_image in SPECS:
         validate_unique_ids(name, xml_text)
         manifest_text = make_manifest(name, etch_id)
+        if name in ("NbtF11Dpf", "NbtF11Xdrive"):
+            manifest_text = manifest_text.replace("<autoStart>yes", "<autoStart>no")
         ET.fromstring(manifest_text)
 
         pdir = out_root / name

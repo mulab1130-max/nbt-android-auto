@@ -977,7 +977,7 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     cv.drawRect(rx, ry, rw, rh, C_BORDER);
 
     cv.drawText(rx + 16, ry + 16, "TRIP QR SYNC", 2, C_AMBER_HI);
-    cv.drawTextRight(rx + rw - 16, ry + 18, "F11QR V1", 1, C_UNIT);
+    cv.drawTextRight(rx + rw - 16, ry + 18, "F11QR", 1, C_UNIT);
     cv.fillRect(rx + 14, ry + 38, rw - 28, 1, C_BORDER);
 
     char line[48];
@@ -1025,6 +1025,73 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     cv.drawTextRight(rx + rw - 16, ry + 292, "BACK = EXIT", 1, C_UNIT);
 
     return encodeCompressedRgb24Png(cv, H, outPng, outMax);
+}
+
+struct MonitorData {
+    Telemetry drive;
+    DpfTelemetry dpf;
+    double rail, maf, egr, minV, ambient, idleP, loadP;
+    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk;
+};
+
+static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,size_t cap) {
+    const Telemetry& v=m.drive;
+    const DpfTelemetry& d=m.dpf;
+    if (tab==0) return renderClusterPng(v,out,cap);
+    if (tab==1) return renderXdrivePng(v,out,cap);
+    if (tab==2) return renderDpfPng(d,out,cap);
+    static Canvas cv;
+    cv.clear(C_BG);
+    const char* title=tab==3 ? "INJECTION / TURBO" : tab==4 ? "8HP / TRANSMISSION" :
+                      tab==5 ? "BATTERY / IBS" : "DPF / STATISTICS";
+    cv.drawText(16,12,title,3,C_AMBER);
+    char val[8][24];
+    const char* name[8];
+    for (int j=0;j<8;++j) strcpy(val[j],"--");
+    if (tab==3) {
+        const char* keys[]={"CYL 1 MG","CYL 2 MG","CYL 3 MG","CYL 4 MG","RAIL BAR","MAF KG/H","BOOST BAR","EGR CMD %"};
+        memcpy(name,keys,sizeof name);
+        if (m.railOk) snprintf(val[4],24,"%.1f",m.rail);
+        if (m.mafOk) snprintf(val[5],24,"%.1f",m.maf);
+        if (v.connected && (v.mask&6)==6) snprintf(val[6],24,"%.2f",v.boost_bar);
+        if (m.egrOk) snprintf(val[7],24,"%.1f",m.egr);
+    } else if (tab==4) {
+        if (v.connected && (v.mask&128)) snprintf(val[0],24,"%.0f C",v.trans_oil_c);
+        cv.drawTextRight(W-16,12,val[0],3,C_VALUE);
+        cv.drawText(30,65,"CLUTCH",2,C_LABEL);
+        cv.drawText(210,65,"FILL MBAR",2,C_LABEL);
+        cv.drawText(430,65,"FAST MS",2,C_LABEL);
+        for (int j=0;j<5;++j) {
+            char label[2]={(char)('A'+j),0};
+            cv.drawText(56,102+j*43,label,3,C_AMBER);
+            cv.drawText(244,102+j*43,"--",3,C_VALUE);
+            cv.drawText(457,102+j*43,"--",3,C_VALUE);
+        }
+        return encodeCompressedRgb24Png(cv,H,out,cap);
+    } else if (tab==5) {
+        const char* keys[]={"DDE V","IBS V","CURRENT A","ALT A","SOC %","BAT TEMP C","AMBIENT C","TRIP MIN V"};
+        memcpy(name,keys,sizeof name);
+        if (v.connected && (v.mask&64)) snprintf(val[0],24,"%.2f",v.batt_v);
+        if (v.batt_soc>0 && v.batt_soc<=100) snprintf(val[4],24,"%.0f",v.batt_soc);
+        if (m.ambientOk) snprintf(val[6],24,"%.1f",m.ambient);
+        if (m.minOk) snprintf(val[7],24,"%.2f",m.minV);
+    } else {
+        const char* keys[]={"SOOT G","ASH G","IDLE HPA","LOAD HPA","SINCE KM","AVG KM","STATE","NEXT EST KM"};
+        memcpy(name,keys,sizeof name);
+        if (m.idleOk) snprintf(val[2],24,"%.1f",m.idleP);
+        if (m.loadOk) snprintf(val[3],24,"%.1f",m.loadP);
+        if (d.connected) {
+            snprintf(val[0],24,"%.1f",d.soot_g);
+            snprintf(val[1],24,"%.1f",d.ash_g);
+            snprintf(val[4],24,"%u",d.since_km);
+            snprintf(val[5],24,"%u",d.avg_km);
+            strcpy(val[6],d.regen_active ? "ACTIVE" : d.regen_blocked ? "BLOCK" : "IDLE");
+            if (d.avg_km>d.since_km) snprintf(val[7],24,"%u",d.avg_km-d.since_km);
+        }
+    }
+    for (int j=0;j<8;++j)
+        cv.drawCell(8+330*(j%2),49+72*(j/2),322,66,0,name[j],val[j],"",false,0,C_AMBER);
+    return encodeCompressedRgb24Png(cv,H,out,cap);
 }
 
 } // namespace f11viz

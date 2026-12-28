@@ -1,3 +1,4 @@
+param([string]$BuildRoot = "")
 # Rebuild only the AA artifacts changed relative to F11 CID RC3.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -5,7 +6,8 @@ $env:QNX_HOST = 'C:/QNX650/host/win32/x86'
 $env:QNX_TARGET = 'C:/QNX650/target/qnx6'
 if (!$env:QNX_CONFIGURATION) { $env:QNX_CONFIGURATION = 'C:\Program Files (x86)\QNX Software Systems' }
 $env:PATH = "$env:QNX_HOST/usr/bin;$env:PATH"
-$out = "$root/build/most2"
+if (!$BuildRoot) { $BuildRoot = "$root/build" }
+$out = "$BuildRoot/most2"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Push-Location "$root/src/android_auto/knob"
 try {
@@ -33,6 +35,6 @@ try {
         qcc.exe "-V4.4.2,gcc_ntox86_cpp-ne" -O2 -Wall -Wextra -shared -fPIC -fno-exceptions -fno-rtti "-Wl,-z,defs" "-DF11_PLUGIN_MODE=$mode" "$root/src/idrive/f11_diag/f11_idrive_plugin.cpp" @extraObj -o "$out/libNbtF11$name.so" "-L$root/local/hmi-libs" "-lAppFramework.A" "-lCoreFramework.A" -lsocket -lm
         if ($LASTEXITCODE) { throw "$name plugin build failed" }
     }
-    py "$root/src/idrive/f11_diag/make_f11_diag_resources.py" "$root/build/f11_plugins"
+    py "$root/src/idrive/f11_diag/make_f11_diag_resources.py" "$BuildRoot/f11_plugins"
     if ($LASTEXITCODE) { throw 'plugin resource generation failed' }
 } finally { Pop-Location }

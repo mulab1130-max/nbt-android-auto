@@ -22,7 +22,7 @@ namespace f11qr {
 enum {
     MAX_PENDING_SCAN   = 128,
     MAX_FINISHED_TRIPS = 60,
-    MAX_QR_PAGES       = 16,
+    MAX_QR_PAGES       = 60,
     MAX_TRIPS_PER_PAGE = 6,
     MAX_FRAME_BYTES    = 400,
     MAX_QR_TEXT_BYTES  = 640,
@@ -53,6 +53,9 @@ struct TripRecord {
     int has_finalized_field;
     int finalized;
     uint32_t bitmap;
+    uint32_t idle_maf_x10;
+    unsigned scanCount;
+    uint8_t scan[80];
     int32_t ambient_x10;
     uint32_t fuel_x10;
     uint32_t range_km;
@@ -335,6 +338,19 @@ static inline bool parseTripJson(const char* js, TripRecord* r) {
     }
 
     double x = 0.0;
+    char hex[162];
+    if (readTopStr(js,"scan_hex",hex,sizeof hex)) {
+        size_t n=strlen(hex);
+        if (n<=160 && n%10==0 && strspn(hex,"0123456789ABCDEF")==n) {
+            r->scanCount=(unsigned)n/10;
+            for (unsigned j=0;j<n/2;++j) {
+                char pair[]={hex[j*2],hex[j*2+1],0};
+                r->scan[j]=(uint8_t)strtoul(pair,NULL,16);
+            }
+        }
+    }
+    if (readTopNum(js,"idle_maf_kgh",&x) && x>=1 && x<=2000)
+        r->idle_maf_x10=roundScaledU(x,10.0);
     if (readTopNum(js, "samples", &x) && x >= 0.0) r->samples = roundScaledU(x, 1.0);
     if (readTopNum(js, "trip_km", &x) && x >= 0.0) r->trip_km = roundScaledU(x, 1.0);
     if (readTopNum(js, "trip_min", &x) && x >= 0.0) r->trip_min = roundScaledU(x, 1.0);
@@ -530,14 +546,27 @@ static inline size_t encodeFrame(const TripRecord* trips, int count, uint32_t ba
     ByteBuf b(out, cap);
     b.putU8('F');
     b.putU8('1');
-    b.putU8(1); // version 1
+    bool v2=false;
+    for (int i=0;i<count;++i) if (trips[i].idle_maf_x10 || trips[i].scanCount) v2=true;
+    b.putU8(v2 ? 2 : 1);
     b.putU8(0); // frame_flags = 0 (uncompressed)
     b.putU32LE(batchId);
     b.putU8((uint8_t)pageIdx);
     b.putU8((uint8_t)pageCnt);
     b.putU8((uint8_t)count);
     b.putU8(0); // reserved
-    for (int i = 0; i < count; ++i) encodeTrip(trips[i], b);
+    for (int i = 0; i < count; ++i) {
+        encodeTrip(trips[i], b);
+        if (v2) {
+            b.putU32LE((trips[i].idle_maf_x10 ? (1u<<9) : 0u) |
+                       (trips[i].scanCount ? (1u<<15) : 0u));
+            if (trips[i].idle_maf_x10) b.putUVarint(trips[i].idle_maf_x10);
+            if (trips[i].scanCount) {
+                b.putUVarint(trips[i].scanCount);
+                for (unsigned j=0;j<5*trips[i].scanCount;++j) b.putU8(trips[i].scan[j]);
+            }
+        }
+    }
     if (b.overflow || b.len + 4 > cap) return 0;
     uint32_t crc = crc32Ieee(out, b.len);
     b.putU32LE(crc);
@@ -716,7 +745,7 @@ static inline void buildBatchFromPaths(QrBatch* batch,
         size_t flen = encodeFrame(trips + pageStarts[p], pageCounts[p], batch->batch_id,
                                   p, pcnt, frameBuf, sizeof(frameBuf));
         if (flen == 0) continue;
-        strcpy(qrText, "F11:1:");
+        strcpy(qrText, frameBuf[2]==2 ? "F11:2:" : "F11:1:");
         size_t b45Len = base45Encode(frameBuf, flen, qrText + 6, sizeof(qrText) - 6);
         if (b45Len == 0) continue;
 

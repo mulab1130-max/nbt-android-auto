@@ -1,11 +1,19 @@
+#ifdef _WIN32
+#include <time.h>
+#define gmtime_r(epoch,out) (gmtime_s(out,epoch)==0 ? (out) : NULL)
+#endif
 #include "f11_panel.h"
 #include <assert.h>
+#ifdef _WIN32
+#include <direct.h>
+#define mkdir(path,mode) _mkdir(path)
+#endif
 
 static const char fixture[] =
     "10000 {\"connected\":1,\"dpf_soot\":17.690,\"dpf_ash\":4.750,\"dpf_diffp\":0.018000,"
     "\"dpf_active\":0,\"dpf_req\":0,\"dpf_blocked\":0,\"dpf_since_km\":167.482,\"dpf_time_s\":45995,"
     "\"dpf_avg_km\":448,\"egt_pre_dpf\":304.2}\n"
-    "10000 {\"connected\":1,\"drive_mask\":511,\"rpm\":1950,\"boost\":1.12,\"coolant\":89,"
+    "10000 {\"connected\":1,\"drive_mask\":511,\"rpm\":1950,\"boost\":1.12,\"coolant\":89,\"intake\":25,\"accel\":4,\"maf_kgh\":56.592,"
     "\"batt_v\":14.2,\"trans_oil\":78,\"engine_oil\":96,\"eng_trq\":285,\"egt_pre_dpf\":315}\n"
     "10000 {\"connected\":1,\"xdrv_ok\":1,\"xdrv_f\":410,\"target_ok\":1,\"target_nm\":435}\n";
 
@@ -154,7 +162,23 @@ static void test_trip_summary_and_queue(void) {
     puts("F11 28-column trip summary and pending queue prune tests passed");
 }
 
+static void test_r4_maf(void) {
+    struct f11_trip_stats t={0};
+    struct f11_sample v={0};
+    v.has_maf=1; v.maf=56.592; v.rpm=778; v.mask=33;
+    for (int j=0;j<4;++j) {
+        v.clt=j ? 83 : 65;
+        v.extra_stamp=j<2 ? j+1 : 2;
+        f11_trip_update(&t,1000+j,&v,1,0,0,0,0,0,0,0,0,0,0,0,0);
+    }
+    assert(t.idle_maf_n==1);
+    char buf[4096];
+    int n=f11_trip_format_json_ex(&t,1,buf,sizeof buf);
+    assert(n>0 && n<(int)sizeof buf && strstr(buf,"\"idle_maf_kgh\":56.6"));
+}
+
 int main(void) {
+    test_r4_maf();
     test_split();
     test_regen();
     test_trip_summary_and_queue();
@@ -168,6 +192,7 @@ int main(void) {
     rewind(f);
     assert(f11_most_panel(f,11000,&v) && v.dpf && v.mask==511 && v.xdrv_ok);
     assert(v.diffp>17.99 && v.diffp<18.01 && v.since==167 && v.avg==448);
+    assert(v.has_maf && v.maf==56.592 && v.extra_stamp==10000 && !v.has_rail);
     assert(v.rpm==1950 && v.egt==315 && v.xdrv_f==410 && v.eng_trq==285);
     rewind(f);
     assert(f11_most_panel(f,17999,&v) && v.xdrv_ok && v.dpf && v.mask);

@@ -212,12 +212,20 @@ static f11qr::QrBatch g_qrBatch;
 #endif
 
 struct F11App {
+#if F11_PLUGIN_MODE == 3
+    int tab;
+    f11viz::MonitorData lastMonitor;
+    long long extraUntil;
+    double extra[3];
+    bool extraValid[3];
+#endif
     bmw::PluginApp* plugin;
     PollTask poll;
     pthread_mutex_t mx;
     char lines[kNumLines][96];
     char shown[kNumLines][96];
     char statusLine[96];
+    char regenStatus[96];
 #if F11_PLUGIN_MODE == 1
     f11viz::DpfTelemetry dpfViz;
     f11viz::DpfTelemetry lastDpfViz;
@@ -248,12 +256,19 @@ struct F11App {
                qrFocused(false), qrPaused(false), qrPage(0), qrLastBuildMs(0),
 #endif
                mostSnapshot(false), missCount(0), focused(false), stopping(false), cmdBusy(false) {
+#if F11_PLUGIN_MODE == 3
+        tab=0;
+        extraUntil=0;
+        memset(&lastMonitor,0,sizeof lastMonitor);
+        memset(extraValid,0,sizeof extraValid);
+        memset(extra,0,sizeof extra);
+#endif
         pthread_mutex_init(&mx, NULL);
         for (int i = 0; i < kNumLines; ++i) {
             lines[i][0] = '\0';
             shown[i][0] = '\0';
         }
-        statusLine[0] = '\0';
+        regenStatus[0] = statusLine[0] = '\0';
 #if F11_PLUGIN_MODE == 1
         memset(&dpfViz, 0, sizeof(dpfViz));
         memset(&lastDpfViz, 0, sizeof(lastDpfViz));
@@ -271,15 +286,92 @@ struct F11App {
         pthread_mutex_destroy(&mx);
     }
 
+    void setRegenLocked(const char* text) {
+        snprintf(regenStatus,sizeof regenStatus,"%s",text);
+    }
     void setLineLocked(int idx, const char* text) {
         if (idx < 0 || idx >= kNumLines) return;
         strncpy(lines[idx], text ? text : "", sizeof(lines[idx]) - 1);
         lines[idx][sizeof(lines[idx]) - 1] = '\0';
     }
 
+#if F11_PLUGIN_MODE == 3
+    void pushMonitor() {
+        if (tab==6) {
+            char copy[kNumLines][96];
+            pthread_mutex_lock(&mx);
+            memcpy(copy,lines,sizeof copy);
+            pthread_mutex_unlock(&mx);
+            for (int j=0;j<kNumLines;++j)
+                if (strcmp(shown[j],copy[j])) {
+                    plugin->updateModel(320+j,copy[j]);
+                    strcpy(shown[j],copy[j]);
+                }
+            return;
+        }
+        f11viz::MonitorData m;
+        memset(&m,0,sizeof m);
+        m.drive=viz;
+        char buf[2048];
+        timespec ts;
+        if (clock_gettime(CLOCK_MONOTONIC,&ts)) return;
+        long long now=ts.tv_sec*1000LL+ts.tv_nsec/1000000;
+        FILE* fp=fopen("/fs/ram3/f11-most-live","r");
+        if (fp) {
+            if ((tab==2 || tab==7) && readMostRows(fp,now,buf,sizeof buf,1)) {
+                f11viz::DpfTelemetry& d=m.dpf;
+                double x;
+                d.connected=jsonNum(buf,"dpf_soot",&x);
+                if (d.connected) d.soot_g=x;
+                if (jsonNum(buf,"dpf_ash",&x)) d.ash_g=x;
+                if (jsonNum(buf,"dpf_diffp",&x)) d.diffp_bar=x;
+                if (jsonNum(buf,"dpf_active",&x)) d.regen_active=x>0;
+                if (jsonNum(buf,"dpf_req",&x)) d.regen_req=x>0;
+                if (jsonNum(buf,"dpf_blocked",&x)) d.regen_blocked=x>0;
+                if (jsonNum(buf,"dpf_avg_km",&x)) d.avg_km=x;
+                if (jsonNum(buf,"dpf_since_km",&x)) d.since_km=x;
+                if (jsonNum(buf,"dpf_time_s",&x)) d.time_s=x;
+                if (jsonNum(buf,"egt_pre_dpf",&x)) d.egt_c=x;
+                d.coolant_c=viz.coolant_c;
+                pthread_mutex_lock(&mx);
+                strncpy(d.status_msg,regenStatus,sizeof(d.status_msg)-1);
+                pthread_mutex_unlock(&mx);
+            }
+            fclose(fp);
+        }
+        if (tab==3 && now<extraUntil && viz.connected) {
+            m.railOk=extraValid[0]; m.rail=extra[0];
+            m.mafOk=extraValid[1]; m.maf=extra[1];
+            m.egrOk=extraValid[2]; m.egr=extra[2];
+        }
+        if (tab==5 || tab==7) {
+            fp=fopen("/fs/ram3/f11-trip-summary.json","r");
+            if (fp) {
+                size_t n=fread(buf,1,sizeof(buf)-1,fp);
+                fclose(fp);
+                buf[n]=0;
+                m.minOk=jsonNum(buf,"min_batt_v",&m.minV);
+                m.ambientOk=jsonNum(buf,"ambient_temp_c",&m.ambient);
+                m.idleOk=jsonNum(buf,"diffp_idle_hpa",&m.idleP);
+                m.loadOk=jsonNum(buf,"diffp_load_hpa",&m.loadP);
+            }
+        }
+        if (hasLastViz && !memcmp(&m,&lastMonitor,sizeof m)) return;
+        size_t n=f11viz::renderMonitor(tab,m,g_clusterPngBuf,sizeof g_clusterPngBuf);
+        if (n) {
+            bmw::Image img(g_clusterPngBuf,(unsigned)n);
+            plugin->updateModel(301+tab,img);
+            lastMonitor=m;
+            hasLastViz=true;
+        }
+    }
+#endif
+
     void pushToHmi() {
         if (!plugin || stopping) return;
-#if F11_PLUGIN_MODE == 1
+#if F11_PLUGIN_MODE == 3
+        pushMonitor();
+#elif F11_PLUGIN_MODE == 1
         f11viz::DpfTelemetry dcopy;
         bool same = false;
         pthread_mutex_lock(&mx);
@@ -346,7 +438,7 @@ struct F11App {
         if (f) {
             timespec ts;
             if (!clock_gettime(CLOCK_MONOTONIC,&ts) &&
-                readMostRows(f,ts.tv_sec*1000LL+ts.tv_nsec/1000000,buf,sizeof buf,F11_PLUGIN_MODE))
+                readMostRows(f,ts.tv_sec*1000LL+ts.tv_nsec/1000000,buf,sizeof buf,F11_PLUGIN_MODE==3 ? 4 : F11_PLUGIN_MODE))
                 n = (int)strlen(buf);
             fclose(f);
         }
@@ -473,6 +565,16 @@ struct F11App {
 
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
+#if F11_PLUGIN_MODE == 3
+        double sample[3]={0,0,0};
+        bool valid[3]={jsonNum(buf,"rail_bar",&sample[0]),jsonNum(buf,"maf_kgh",&sample[1]),jsonNum(buf,"egr_cmd_pct",&sample[2])};
+        timespec tick;
+        if ((valid[0] || valid[1] || valid[2]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
+            memcpy(extra,sample,sizeof sample);
+            memcpy(extraValid,valid,sizeof valid);
+            extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+9500;
+        }
+#endif
         viz.most = mostSnapshot;
         viz.mask = mostSnapshot ? (unsigned)mask : 511u;
         if (mostSnapshot) {
@@ -552,10 +654,12 @@ void* cmdWorker(void* p) {
         if (fd < 0) {
             pthread_mutex_lock(&app->mx);
             snprintf(app->statusLine, sizeof(app->statusLine), "Comm error: cannot signal MOST2 reader");
-            app->setLineLocked(6, app->statusLine);
+            app->setRegenLocked(app->statusLine);
             app->cmdBusy = false;
             pthread_mutex_unlock(&app->mx);
+#if F11_PLUGIN_MODE != 3
             app->pushToHmi();
+#endif
             return NULL;
         }
         close(fd);
@@ -584,10 +688,12 @@ void* cmdWorker(void* p) {
                      ok > 0.5 ? "OK" : "REJECTED",
                      reason[0] ? reason : (ok > 0.5 ? "2E 5FB4 sent" : "Failed"));
         }
-        app->setLineLocked(6, app->statusLine);
+        app->setRegenLocked(app->statusLine);
         app->cmdBusy = false;
         pthread_mutex_unlock(&app->mx);
+#if F11_PLUGIN_MODE != 3
         app->pushToHmi();
+#endif
         return NULL;
     }
     int n = 0;
@@ -626,7 +732,7 @@ void* cmdWorker(void* p) {
     pthread_mutex_lock(&app->mx);
     if (n <= 0) {
         snprintf(app->statusLine, sizeof(app->statusLine), "Comm error: nbt_diagd no reply (%d)", n);
-        if (op == 1) app->setLineLocked(6, app->statusLine);
+        if (op == 1) app->setRegenLocked(app->statusLine);
         else app->setLineLocked(0, app->statusLine);
     } else if (op == 1 || op == 3) {
         double ok = 0;
@@ -636,7 +742,7 @@ void* cmdWorker(void* p) {
         snprintf(app->statusLine, sizeof(app->statusLine), "%s: %s",
                  ok > 0.5 ? "OK" : "REJECTED",
                  reason[0] ? reason : (ok > 0.5 ? "Done" : "Failed"));
-        if (op == 1) app->setLineLocked(6, app->statusLine);
+        if (op == 1) app->setRegenLocked(app->statusLine);
         else app->setLineLocked(0, app->statusLine);
     } else if (op == 2) {
         double ok = 0, count = 0;
@@ -690,8 +796,11 @@ void spawnCmd(F11App* app, int op, const char* busyMsg) {
     app->cmdBusy = true;
     strncpy(app->statusLine, busyMsg, sizeof(app->statusLine) - 1);
     app->statusLine[sizeof(app->statusLine) - 1] = '\0';
-    if (op == 1) app->setLineLocked(6, busyMsg);
-    else app->setLineLocked(0, busyMsg);
+    if (op == 1) app->setRegenLocked(busyMsg);
+    else {
+        for (int idx=1;idx<kNumLines;++idx) app->setLineLocked(idx,"");
+        app->setLineLocked(0, busyMsg);
+    }
     pthread_mutex_unlock(&app->mx);
     app->pushToHmi();
 
@@ -953,6 +1062,42 @@ bool onConfirmNo(void*, const bmw::Parcel&) {
     return true;
 }
 
+#if F11_PLUGIN_MODE == 3
+template<int N>
+bool onMonitorFocus(void* obj,const bmw::Parcel& p) {
+    F11App* app=static_cast<F11App*>(obj);
+    bool gain=true;
+    p.readBool(gain);
+    if (!gain) {
+        if (app->tab==N) app->focused=false;
+        return true;
+    }
+    app->tab=N;
+    app->hasLastViz=false;
+    app->focused=true;
+    app->refreshTelemetry();
+    app->pushToHmi();
+    if (!app->poll.active && app->plugin) {
+        app->poll.active=true;
+        app->plugin->post(&app->poll,kPollMs);
+    }
+    return true;
+}
+template<int Op>
+bool onMonitorAction(void* obj,const bmw::Parcel&) {
+    F11App* app=static_cast<F11App*>(obj);
+    if (Op==0) {
+        app->hasLastViz=false;
+        app->refreshTelemetry();
+        app->pushToHmi();
+    } else {
+        spawnCmd(app,Op,Op==1 ? "Requesting DPF regen (2E 5FB4)..." :
+                        Op==2 ? "Scanning Vehicle ECUs..." : "Clearing DTCs (checking engine OFF)...");
+    }
+    return true;
+}
+#endif
+
 static F11App g_f11App;
 static bool g_f11Created = false;
 
@@ -982,8 +1127,23 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
         return NULL;
     }
 
+#if F11_PLUGIN_MODE == 3
+    bmw::ActionDelegate tabs[]={
+        {app,&onMonitorFocus<0>},{app,&onMonitorFocus<1>},{app,&onMonitorFocus<2>},{app,&onMonitorFocus<3>},
+        {app,&onMonitorFocus<4>},{app,&onMonitorFocus<5>},{app,&onMonitorFocus<6>},{app,&onMonitorFocus<7>}
+    };
+    for (int j=0;j<8;++j) app->plugin->addHandler(10+j,1,tabs[j]);
+    bmw::ActionDelegate commands[]={
+        {app,&onMonitorAction<0>},{app,&onMonitorAction<1>},{app,&onMonitorAction<2>},{app,&onMonitorAction<3>}
+    };
+    app->plugin->addHandler(250,commands[0]);
+    app->plugin->addHandler(270,commands[1]);
+    app->plugin->addHandler(251,commands[2]);
+    app->plugin->addHandler(271,commands[3]);
+#else
     bmw::ActionDelegate focusDel = { app, &onMainFocus };
     app->plugin->addHandler(kStateMain, 1, focusDel);
+#endif
 
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 2
     bmw::ActionDelegate yesDel = { app, &onConfirmYes };

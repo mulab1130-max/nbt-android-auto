@@ -2635,11 +2635,15 @@ void handleFavouriteKey(const nbt::most::View& m, long long now) {
                 lastFavAct = now;
                 printf("[Fav] 2 -> overlay %s\n", curOff ? "ON" : "OFF");
             } else if (i == 2) {
-                // Fav 3: toggle overlay Page 1 <-> Page 2
+                // Fav 3: Drive -> Info -> Diag -> Drive
                 const int curP2 = access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0;
-                kl::overlaySet(curP2 ? 0 : 1);
+                const char *diag = "/fs/ram3/f11-diag-page";
+                const int curDiag = access(diag,F_OK)==0;
+                kl::overlaySet(curDiag || curP2 ? 0 : 1);
+                if (curP2 && !curDiag) kl::touchFile(diag,0);
+                else unlink(diag);
                 lastFavAct = now;
-                printf("[Fav] 3 -> overlay page %d\n", curP2 ? 1 : 2);
+                printf("[Fav] 3 -> overlay page %d\n", curDiag ? 1 : curP2 ? 3 : 2);
             } else if (i == 7) {
                 // Fav 8: force MOST2 reconnect + brief UI feedback marker
                 kl::touchFile("/fs/ram3/f11-most-retry", "fav\n");

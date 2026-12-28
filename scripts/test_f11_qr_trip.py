@@ -3,6 +3,7 @@
 
 import argparse
 import calendar
+import os
 import datetime
 import json
 import re
@@ -14,6 +15,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BUILD = Path(os.environ.get("F11_BUILD_ROOT", ROOT / "build"))
 PROJECT_ROOT = ROOT.parent / "f11-project"
 DEFAULT_VECTORS = PROJECT_ROOT / "integration" / "f11qr_v1_vectors.json"
 
@@ -640,9 +642,9 @@ class F11QrTripTests(unittest.TestCase):
         self.assertEqual(saved, sample_vectors())
 
     def test_built_dtc_plugin_and_resources(self):
-        so = ROOT / "build" / "most2" / "libNbtF11Dtc.so"
-        xml = ROOT / "build" / "f11_plugins" / "NbtF11Dtc" / "NbtF11Dtc.xml"
-        img_zip = ROOT / "build" / "f11_plugins" / "NbtF11Dtc" / "NbtF11Dtc_ALL_Images.zip"
+        so = BUILD / "most2" / "libNbtF11Dtc.so"
+        xml = BUILD / "f11_plugins" / "NbtF11Dtc" / "NbtF11Dtc.xml"
+        img_zip = BUILD / "f11_plugins" / "NbtF11Dtc" / "NbtF11Dtc_ALL_Images.zip"
         if not so.is_file():
             self.skipTest("libNbtF11Dtc.so not built yet")
         blob = so.read_bytes()
@@ -662,7 +664,7 @@ class F11QrTripTests(unittest.TestCase):
         self.assertNotIn(b"archive moved=", blob)
         import xml.etree.ElementTree as ET
         for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):
-            pxml = ROOT / "build" / "f11_plugins" / pname / f"{pname}.xml"
+            pxml = BUILD / "f11_plugins" / pname / f"{pname}.xml"
             if not pxml.is_file():
                 continue
             seen = {}
@@ -678,8 +680,8 @@ class F11QrTripTests(unittest.TestCase):
             self.assertGreaterEqual(len(zf.namelist()), 1)
 
     def test_dpf_regen_5fb4_in_resources_and_plugin(self):
-        so = ROOT / "build" / "most2" / "libNbtF11Dpf.so"
-        xml = ROOT / "build" / "f11_plugins" / "NbtF11Dpf" / "NbtF11Dpf.xml"
+        so = BUILD / "most2" / "libNbtF11Dpf.so"
+        xml = BUILD / "f11_plugins" / "NbtF11Dpf" / "NbtF11Dpf.xml"
         if not so.is_file():
             self.skipTest("libNbtF11Dpf.so not built yet")
         blob = so.read_bytes()

@@ -30,6 +30,9 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
+    double maf, rail, egr_cmd;
+    int has_maf, has_rail, has_egr;
+    long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
     int mask,dpf,xdrv_ok,has_post_ic,regen,req,blocked,since,avg;
@@ -93,6 +96,9 @@ static inline void f11_duration(const struct f11_cycle *c,char *out,size_t size)
  * warmup_to_75c_s, conditional diffP (idle vs load), dpf_regen_interrupted. */
 struct f11_trip_stats {
     char tx_id[48];
+    long long last_maf_stamp;
+    double idle_maf_sum;
+    unsigned idle_maf_n;
     long long started_ms, last_ms;
     int samples;
     int has_start_clt, cold_start, warmup_to_75c_s;
@@ -154,6 +160,13 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
 
     if (!conn || !v) return;
     t->samples++;
+    if (v->has_maf && v->extra_stamp > t->last_maf_stamp &&
+        (v->mask & 33)==33 && v->rpm>=600 && v->rpm<=950 && v->clt>=75 &&
+        v->maf>=1 && v->maf<=2000) {
+        t->last_maf_stamp=v->extra_stamp;
+        t->idle_maf_sum+=v->maf;
+        ++t->idle_maf_n;
+    }
 
     if (v->mask & 8) {
         t->has_last_iat = 1;
@@ -316,11 +329,27 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
                  t->trip_km, t->trip_min, t->samples);
     }
 
+    char codes[161]="";
+    FILE *scan=fopen("/fs/ram3/f11-scan","r");
+    if (scan) {
+        long long stamp=0;
+        if (fscanf(scan,"%lld %160[0-9A-F]",&stamp,codes)!=2 || !t->started_ms ||
+            stamp<t->started_ms || stamp>t->last_ms || strlen(codes)%10) codes[0]=0;
+        fclose(scan);
+    }
+    char dtcs[209]="";
+    for (unsigned j=0;j<strlen(codes)/10;++j) {
+        const char *s=codes+10*j;
+        size_t off=strlen(dtcs);
+        snprintf(dtcs+off,sizeof dtcs-off,"%s%.2s-%.6s-%.2s",j?",":"",s,s+2,s+8);
+    }
+    char maf[24]="null";
+    if (t->idle_maf_n) snprintf(maf,sizeof maf,"%.1f",t->idle_maf_sum/t->idle_maf_n);
     return snprintf(buf, cap,
         "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\",\"trip_finalized\":%d,"
-        "\"odometer_km\":null,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
+        "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":null,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
         "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
-        "\"dpf_soot\":%s,\"dtc_codes\":\"\","
+        "\"dpf_soot\":%s,\"dtc_codes\":\"%s\","
         "\"fuel_l\":%s,\"range_km\":%s,\"battery_soc_pct\":%s,"
         "\"ambient_temp_c\":%s,\"start_clt_c\":%s,\"warmup_to_75c_s\":%s,"
         "\"min_batt_v\":%s,\"max_clt_c\":%s,\"max_eoil_c\":%s,\"max_atf_c\":%s,"
@@ -329,10 +358,10 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
         "\"samples\":%d,\"trip_km\":%d,\"trip_min\":%d,\"avg_cons_l100\":%s,"
         "\"cold_start\":%d,\"avg_batt_v\":%s,\"max_boost_bar\":%s,\"max_egt_c\":%s,"
         "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
-        tx, scanned, finalized ? 1 : 0,
+        tx, scanned, finalized ? 1 : 0, maf, codes,
         battv, lclt, leoil,
         liat, fuelp, bst, latf,
-        soot,
+        soot, dtcs,
         fuel, rng, soc,
         amb, sclt, wup,
         minb, mclt, meoil, matf,
@@ -399,7 +428,7 @@ static inline int f11_trip_persist_pending_ex(struct f11_trip_stats *t,
     /* Same-tx_id immutability guard: never downgrade an already-finalized trip. */
     if (t->finalized && !finalized) return 0;
     f11_trip_ensure_tx_id(t, now_ms, pid);
-    char json[2048];
+    char json[4096];
     int n = f11_trip_format_json_ex(t, finalized ? 1 : 0, json, sizeof(json));
     if (n <= 0 || n >= (int)sizeof(json)) return -2;
     char final_path[256], tmp_path[264];
@@ -465,6 +494,10 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             double mask;
             if (!FIELD("drive_mask",mask) || mask<0 || mask>511) continue;
             s->mask=(int)mask;
+            s->extra_stamp=atoll(line);
+            s->has_maf=FIELD("maf_kgh",s->maf);
+            s->has_rail=FIELD("rail_bar",s->rail);
+            s->has_egr=FIELD("egr_cmd_pct",s->egr_cmd);
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;
             if (!FIELD("boost",s->boost)) s->mask &= ~6;
             if (!FIELD("intake",s->iat)) s->mask &= ~8;
