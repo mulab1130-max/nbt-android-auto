@@ -32,6 +32,8 @@ static inline const char *f11_gear(int code) {
 struct f11_sample {
     double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar, oil_level_mm;
     int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt, has_oil_level;
+    double inj_c[4];
+    int has_inj[4];
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
@@ -578,6 +580,11 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
                         s->oil_level_mm=oilv;
                         s->has_oil_level=1;
                     }
+                    double cv;
+                    if (FIELD("inj_c1",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[0]=cv; s->has_inj[0]=1; }
+                    if (FIELD("inj_c2",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[1]=cv; s->has_inj[1]=1; }
+                    if (FIELD("inj_c3",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[2]=cv; s->has_inj[2]=1; }
+                    if (FIELD("inj_c4",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[3]=cv; s->has_inj[3]=1; }
                 }
             }
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;

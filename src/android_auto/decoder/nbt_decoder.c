@@ -1010,13 +1010,17 @@ static void f11_draw_page3(struct f11_sample v, int gear)
     panel_text_at("DIAG",R,PANEL_PAD_Y,0);
     f11_draw_gear_header(gear,R+panel_width("DIAG")+10,L,PANEL_PAD_Y+PANEL_FONT_ASCENT-7,1,3);
     char a[48],b[48];
-    strcpy(a, "C1 --");
-    strcpy(b, "C2 --");
+    if (v.has_inj[0]) snprintf(a, sizeof a, "C1 %+.2f", v.inj_c[0]);
+    else strcpy(a, "C1 --");
+    if (v.has_inj[1]) snprintf(b, sizeof b, "C2 %+.2f", v.inj_c[1]);
+    else strcpy(b, "C2 --");
     panel_text_at(a,R,y0+0*PANEL_LINE,0);
     f11_right_cell(b,L,y0+0*PANEL_LINE);
 
-    strcpy(a, "C3 --");
-    strcpy(b, "C4 --");
+    if (v.has_inj[2]) snprintf(a, sizeof a, "C3 %+.2f", v.inj_c[2]);
+    else strcpy(a, "C3 --");
+    if (v.has_inj[3]) snprintf(b, sizeof b, "C4 %+.2f", v.inj_c[3]);
+    else strcpy(b, "C4 --");
     panel_text_at(a,R,y0+1*PANEL_LINE,0);
     f11_right_cell(b,L,y0+1*PANEL_LINE);
 
@@ -1093,7 +1097,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level)) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1195,6 +1199,7 @@ static void f11_compose(const char *kombi, const char *cds)
             v.has_batt_temp=extra.has_batt_temp; v.batt_temp_c=extra.batt_temp_c;
             v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
             v.has_rail_tgt=extra.has_rail_tgt; v.rail_tgt_bar=extra.rail_tgt_bar;
+            for (int ci=0; ci<4; ++ci) { v.has_inj[ci]=extra.has_inj[ci]; v.inj_c[ci]=extra.inj_c[ci]; }
         }
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {

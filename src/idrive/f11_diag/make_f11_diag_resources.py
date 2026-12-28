@@ -315,7 +315,7 @@ MONITOR_TEXT = {
     10: "DPF 강제 재생을 요청할까요? (2E 5FB4)", 11: "예 (강제 재생 요청)", 12: "취소",
     13: "9개 ECU 스캔", 14: "고장코드 삭제 (시동 OFF)", 15: "시동 OFF 상태에서 일괄 삭제할까요?",
     16: "예 (일괄 삭제)", 17: "다시 읽기", 18: "통계", 19: "DPF 모니터",
-    20: "전체화면 보기 (우측 조그 / 클릭)",
+    20: "",
 }
 
 MONITOR_ASCII = {
@@ -324,7 +324,7 @@ MONITOR_ASCII = {
     10: "Request DPF regeneration (2E 5FB4)?", 11: "Yes - Request Regen", 12: "Cancel",
     13: "Scan 9 ECUs", 14: "Clear DTCs (Engine OFF)", 15: "Engine must be OFF. Clear all DTCs?",
     16: "Yes - Clear All DTCs", 17: "Refresh", 18: "Stats", 19: "DPF Monitor",
-    20: "Fullscreen View",
+    20: "",
 }
 
 
@@ -365,16 +365,26 @@ def make_drive_xml() -> str:
         for n in range(7)
     ]
     hub_comps = [
-        button(509, 239, 20),
         '          <image id="400" model="300">',
         '            <properties>',
         '              <property id="3" value="true"/>',
         '              <property id="9" value="668"/>',
-        '              <property id="10" value="300"/>',
+        '              <property id="10" value="340"/>',
         '              <property id="20" value="0"/>',
-        '              <property id="21" value="40"/>',
+        '              <property id="21" value="0"/>',
         '            </properties>',
         '          </image>',
+        '          <label id="509" model="120" text="">',
+        '            <properties>',
+        '              <property id="1" value="true"/>',
+        '              <property id="2" value="true"/>',
+        '              <property id="3" value="true"/>',
+        '              <property id="9" value="1"/>',
+        '              <property id="10" value="1"/>',
+        '              <property id="20" value="667"/>',
+        '              <property id="21" value="339"/>',
+        '            </properties>',
+        '          </label>',
     ]
     states.append(
         '      <toolbarHmiState id="10" textModel="3" text="Drive Monitor">\n'
@@ -418,7 +428,6 @@ def make_drive_xml() -> str:
         parent = 12 if tab == 7 else 10
         state(target, 100 + title_id, MONITOR_ASCII[title_id], comp_lines, parent)
 
-    actions.append('      <raAction id="239"/>')
     actions.append('      <raAction id="250"/>')
     actions.append('      <raAction id="251"/>')
     for n in range(7):

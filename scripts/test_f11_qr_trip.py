@@ -675,9 +675,12 @@ class F11QrTripTests(unittest.TestCase):
                     self.assertEqual(btn.get("tooltipModel"), str(102 + idx))
                     self.assertEqual(btn.get("imageModel"), str(201 + idx))
                     self.assertIsNotNone(xml.find(f".//actionEvent[@id='{780 + idx}'][@action='{760 + idx}']"))
-                self.assertEqual(len(st10.findall("./components/button[@id='509']")), 1)
+                self.assertEqual(len(st10.findall("./components/button")), 0)
+                self.assertEqual(len(st10.findall("./components/label[@id='509']")), 1)
                 img400 = st10.find("./components/image[@id='400'][@model='300']")
                 self.assertIsNotNone(img400)
+                self.assertEqual(img400.find("./properties/property[@id='10']").get("value"), "340")
+                self.assertEqual(img400.find("./properties/property[@id='21']").get("value"), "0")
                 with zipfile.ZipFile(base / "NbtF11Drive_ALL_Images.zip", "r") as zf:
                     names = set(zf.namelist())
                     for idx in range(7):
@@ -698,7 +701,10 @@ class F11QrTripTests(unittest.TestCase):
             action = xml.find(".//combinedAction[@id='%s']/actions" % event.get("action"))
             self.assertEqual(action.find("raAction").get("id"), "792")
             self.assertEqual(action.find("hmiAction").get("target"), target)
-            self.assertIsNotNone(xml.find(".//hmiState[@id='%s']" % target) or xml.find(".//toolbarHmiState[@id='%s']" % target))
+            found_target = xml.find(".//hmiState[@id='%s']" % target)
+            if found_target is None:
+                found_target = xml.find(".//toolbarHmiState[@id='%s']" % target)
+            self.assertIsNotNone(found_target)
             blob = (BUILD / "most2" / ("lib" + name + ".so")).read_bytes()
             self.assertIn(request, blob)
             self.assertIn(b"triggerEvent", blob)

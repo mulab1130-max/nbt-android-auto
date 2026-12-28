@@ -231,8 +231,8 @@ struct F11App {
     char lastPreviewDtc[96];
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
-    double extra[8];
-    bool extraValid[8];
+    double extra[12];
+    bool extraValid[12];
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -366,6 +366,7 @@ struct F11App {
             m.mafOk=extraValid[1]; m.maf=extra[1];
             m.egrOk=extraValid[2]; m.egr=extra[2];
             m.railTgtOk=extraValid[7]; m.railTgt=extra[7];
+            for (int ci=0; ci<4; ++ci) { m.injOk[ci]=extraValid[8+ci]; m.inj[ci]=extra[8+ci]; }
         }
         if (activeTab==5 && now<extraUntil && viz.connected) {
             m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
@@ -619,8 +620,8 @@ struct F11App {
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
 #if F11_PLUGIN_MODE == 3
-        double sample[8]={0,0,0,0,0,0,0,0};
-        bool valid[8]={
+        double sample[12]={0,0,0,0,0,0,0,0,0,0,0,0};
+        bool valid[12]={
             jsonNum(buf,"rail_bar",&sample[0]),
             jsonNum(buf,"maf_kgh",&sample[1]),
             jsonNum(buf,"egr_cmd_pct",&sample[2]),
@@ -628,15 +629,23 @@ struct F11App {
             jsonNum(buf,"alt_a",&sample[4]),
             jsonNum(buf,"batt_temp_c",&sample[5]),
             jsonNum(buf,"fuel_temp_c",&sample[6]),
-            jsonNum(buf,"rail_tgt_bar",&sample[7])
+            jsonNum(buf,"rail_tgt_bar",&sample[7]),
+            jsonNum(buf,"inj_c1",&sample[8]),
+            jsonNum(buf,"inj_c2",&sample[9]),
+            jsonNum(buf,"inj_c3",&sample[10]),
+            jsonNum(buf,"inj_c4",&sample[11])
         };
         if (valid[3] && (sample[3]<8.0 || sample[3]>18.0)) valid[3]=false;
         if (valid[4] && (sample[4]<0.0 || sample[4]>250.0)) valid[4]=false;
         if (valid[5] && (sample[5]<-40.0 || sample[5]>90.0)) valid[5]=false;
         if (valid[6] && (sample[6]<-40.0 || sample[6]>120.0)) valid[6]=false;
         if (valid[7] && (sample[7]<0.0 || sample[7]>2500.0)) valid[7]=false;
+        for (int ci=8; ci<12; ++ci)
+            if (valid[ci] && (sample[ci]<-10.0 || sample[ci]>10.0)) valid[ci]=false;
+        bool anyValid = false;
+        for (int ci=0; ci<12; ++ci) if (valid[ci]) anyValid = true;
         timespec tick;
-        if ((valid[0] || valid[1] || valid[2] || valid[3] || valid[4] || valid[5] || valid[6] || valid[7]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
+        if (anyValid && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
             memcpy(extra,sample,sizeof sample);
             memcpy(extraValid,valid,sizeof valid);
             extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+18000;
@@ -1171,13 +1180,6 @@ bool onPreviewBtnFocus(void* obj, const bmw::Parcel& p) {
     }
     return true;
 }
-bool onPreviewBtnClick(void* obj, const bmw::Parcel&) {
-    F11App* app = static_cast<F11App*>(obj);
-    if (!app || app->stopping || !app->plugin) return true;
-    app->toolbarFocused = false;
-    app->plugin->triggerEvent(780 + (unsigned)app->previewTab);
-    return true;
-}
 bool onMonitorNoop(void*, const bmw::Parcel&) {
     return true;
 }
@@ -1301,9 +1303,7 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
         app->plugin->addHandler(770+j, noopDel);
     }
     bmw::ActionDelegate prevFocusDel = { app, &onPreviewBtnFocus };
-    bmw::ActionDelegate prevClickDel = { app, &onPreviewBtnClick };
     app->plugin->addHandler(509, 1, prevFocusDel);
-    app->plugin->addHandler(239, prevClickDel);
     bmw::ActionDelegate tabs[]={
         {app,&onMonitorFocus<0>},{app,&onMonitorFocus<1>},{app,&onMonitorFocus<2>},{app,&onMonitorFocus<3>},
         {app,&onMonitorFocus<4>},{app,&onMonitorFocus<5>},{app,&onMonitorFocus<6>},{app,&onMonitorFocus<7>}
