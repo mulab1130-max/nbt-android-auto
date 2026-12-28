@@ -30,8 +30,8 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
-    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v;
-    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v;
+    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar;
+    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt;
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
@@ -522,7 +522,7 @@ static inline int f11_num(const char *json,const char *key,double *v) {
 }
 
 static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
-    char line[600], *json;
+    char line[900], *json;
     memset(s,0,sizeof *s);
     for (int i=0;i<3;++i) {
         if (!f11_read_row(f,now,i,line,sizeof line,&json)) return 0;
@@ -551,10 +551,26 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             s->has_egr=FIELD("egr_cmd_pct",s->egr_cmd);
             s->has_fuel_lph=FIELD("fuel_lph",s->fuel_lph);
             {
-                double ibsv;
+                double ibsv, alta, btmp, ftmp, rtgt;
                 if (FIELD("ibs_v",ibsv) && ibsv>=8.0 && ibsv<=18.0) {
                     s->ibs_v=ibsv;
                     s->has_ibs_v=1;
+                }
+                if (FIELD("alt_a",alta) && alta>=0.0 && alta<=250.0) {
+                    s->alt_a=alta;
+                    s->has_alt_a=1;
+                }
+                if (FIELD("batt_temp_c",btmp) && btmp>=-40.0 && btmp<=90.0) {
+                    s->batt_temp_c=btmp;
+                    s->has_batt_temp=1;
+                }
+                if (FIELD("fuel_temp_c",ftmp) && ftmp>=-40.0 && ftmp<=120.0) {
+                    s->fuel_temp_c=ftmp;
+                    s->has_fuel_temp=1;
+                }
+                if (FIELD("rail_tgt_bar",rtgt) && rtgt>=0.0 && rtgt<=2500.0) {
+                    s->rail_tgt_bar=rtgt;
+                    s->has_rail_tgt=1;
                 }
             }
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;

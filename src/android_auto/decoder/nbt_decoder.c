@@ -942,7 +942,8 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
 
     if (t->has_fuel) snprintf(a, sizeof a, "FUEL %.0fL", t->fuel_l);
     else strcpy(a, "FUEL --");
-    strcpy(b, "FTMP --");
+    if (v.has_fuel_temp) snprintf(b, sizeof b, "FTMP %.0fC", v.fuel_temp_c);
+    else strcpy(b, "FTMP --");
     panel_text_at(a,R,y0+0*PANEL_LINE,0);
     f11_right_cell(b,L,y0+0*PANEL_LINE);
 
@@ -1020,7 +1021,8 @@ static void f11_draw_page3(struct f11_sample v, int gear)
 
     if (v.has_rail) snprintf(a, sizeof a, "RAIL %.0f", v.rail);
     else strcpy(a, "RAIL --");
-    strcpy(b, "TGT --");
+    if (v.has_rail_tgt) snprintf(b, sizeof b, "TGT %.0f", v.rail_tgt_bar);
+    else strcpy(b, "TGT --");
     panel_text_at(a,R,y0+2*PANEL_LINE,0);
     f11_right_cell(b,L,y0+2*PANEL_LINE);
 
@@ -1043,13 +1045,15 @@ static void f11_draw_page3(struct f11_sample v, int gear)
     f11_right_cell(b,L,y0+5*PANEL_LINE);
 
     strcpy(a, "IBS --");
-    strcpy(b, "ALT --");
+    if (v.has_alt_a) snprintf(b, sizeof b, "ALT %.0fA", v.alt_a);
+    else strcpy(b, "ALT --");
     panel_text_at(a,R,y0+6*PANEL_LINE,0);
     f11_right_cell(b,L,y0+6*PANEL_LINE);
 
     if (v.has_ibs_v) snprintf(a, sizeof a, "IBSV %.2fV", v.ibs_v);
     else strcpy(a, "IBSV --");
-    strcpy(b, "BTMP --");
+    if (v.has_batt_temp) snprintf(b, sizeof b, "BTMP %.0fC", v.batt_temp_c);
+    else strcpy(b, "BTMP --");
     panel_text_at(a,R,y0+7*PANEL_LINE,0);
     f11_right_cell(b,L,y0+7*PANEL_LINE);
 
@@ -1088,7 +1092,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v)) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt)) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1186,9 +1190,16 @@ static void f11_compose(const char *kombi, const char *cds)
             v.has_maf=extra.has_maf; v.maf=extra.maf;
             v.has_egr=extra.has_egr; v.egr_cmd=extra.egr_cmd;
             v.has_ibs_v=extra.has_ibs_v; v.ibs_v=extra.ibs_v;
+            v.has_alt_a=extra.has_alt_a; v.alt_a=extra.alt_a;
+            v.has_batt_temp=extra.has_batt_temp; v.batt_temp_c=extra.batt_temp_c;
+            v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
+            v.has_rail_tgt=extra.has_rail_tgt; v.rail_tgt_bar=extra.rail_tgt_bar;
         }
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {
+        if (conn && !held && !paused && extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
+            v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
+        }
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
         panel_text_at(paused ? "DIAG PAUSED" : (retry_ui || most2 ? "MOST2 RETRY..." : "BMW WAIT"),PANEL_PAD_X,PANEL_PAD_Y,0);

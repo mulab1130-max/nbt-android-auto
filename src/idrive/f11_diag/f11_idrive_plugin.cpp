@@ -217,8 +217,8 @@ struct F11App {
     int tab;
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
-    double extra[4];
-    bool extraValid[4];
+    double extra[8];
+    bool extraValid[8];
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -344,9 +344,12 @@ struct F11App {
             m.railOk=extraValid[0]; m.rail=extra[0];
             m.mafOk=extraValid[1]; m.maf=extra[1];
             m.egrOk=extraValid[2]; m.egr=extra[2];
+            m.railTgtOk=extraValid[7]; m.railTgt=extra[7];
         }
         if (tab==5 && now<extraUntil && viz.connected) {
             m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
+            m.altAOk=extraValid[4]; m.altA=extra[4];
+            m.battTempOk=extraValid[5]; m.battTemp=extra[5];
         }
         if (tab==5 || tab==7) {
             fp=fopen("/fs/ram3/f11-trip-summary.json","r");
@@ -570,11 +573,24 @@ struct F11App {
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
 #if F11_PLUGIN_MODE == 3
-        double sample[4]={0,0,0,0};
-        bool valid[4]={jsonNum(buf,"rail_bar",&sample[0]),jsonNum(buf,"maf_kgh",&sample[1]),jsonNum(buf,"egr_cmd_pct",&sample[2]),jsonNum(buf,"ibs_v",&sample[3])};
+        double sample[8]={0,0,0,0,0,0,0,0};
+        bool valid[8]={
+            jsonNum(buf,"rail_bar",&sample[0]),
+            jsonNum(buf,"maf_kgh",&sample[1]),
+            jsonNum(buf,"egr_cmd_pct",&sample[2]),
+            jsonNum(buf,"ibs_v",&sample[3]),
+            jsonNum(buf,"alt_a",&sample[4]),
+            jsonNum(buf,"batt_temp_c",&sample[5]),
+            jsonNum(buf,"fuel_temp_c",&sample[6]),
+            jsonNum(buf,"rail_tgt_bar",&sample[7])
+        };
         if (valid[3] && (sample[3]<8.0 || sample[3]>18.0)) valid[3]=false;
+        if (valid[4] && (sample[4]<0.0 || sample[4]>250.0)) valid[4]=false;
+        if (valid[5] && (sample[5]<-40.0 || sample[5]>90.0)) valid[5]=false;
+        if (valid[6] && (sample[6]<-40.0 || sample[6]>120.0)) valid[6]=false;
+        if (valid[7] && (sample[7]<0.0 || sample[7]>2500.0)) valid[7]=false;
         timespec tick;
-        if ((valid[0] || valid[1] || valid[2] || valid[3]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
+        if ((valid[0] || valid[1] || valid[2] || valid[3] || valid[4] || valid[5] || valid[6] || valid[7]) && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
             memcpy(extra,sample,sizeof sample);
             memcpy(extraValid,valid,sizeof valid);
             extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+18000;

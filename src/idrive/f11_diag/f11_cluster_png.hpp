@@ -1030,8 +1030,8 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
 struct MonitorData {
     Telemetry drive;
     DpfTelemetry dpf;
-    double rail, maf, egr, minV, ambient, idleP, loadP, ibsV;
-    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk;
+    double rail, maf, egr, minV, ambient, idleP, loadP, ibsV, altA, battTemp, fuelTemp, railTgt;
+    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk, altAOk, battTempOk, fuelTempOk, railTgtOk;
 };
 
 static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,size_t cap) {
@@ -1051,7 +1051,8 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
     if (tab==3) {
         const char* keys[]={"CYL 1 MG","CYL 2 MG","CYL 3 MG","CYL 4 MG","RAIL BAR","MAF KG/H","BOOST BAR","EGR CMD %"};
         memcpy(name,keys,sizeof name);
-        if (m.railOk) snprintf(val[4],24,"%.1f",m.rail);
+        if (m.railOk && m.railTgtOk) snprintf(val[4],24,"%.0f/%.0f",m.rail,m.railTgt);
+        else if (m.railOk) snprintf(val[4],24,"%.1f",m.rail);
         if (m.mafOk) snprintf(val[5],24,"%.1f",m.maf);
         if (v.connected && (v.mask&6)==6) snprintf(val[6],24,"%.2f",v.boost_bar);
         if (m.egrOk) snprintf(val[7],24,"%.1f",m.egr);
@@ -1073,7 +1074,9 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
         memcpy(name,keys,sizeof name);
         if (v.connected && (v.mask&64)) snprintf(val[0],24,"%.2f",v.batt_v);
         if (m.ibsVOk) snprintf(val[1],24,"%.2f",m.ibsV);
+        if (m.altAOk) snprintf(val[3],24,"%.0f",m.altA);
         if (v.batt_soc>0 && v.batt_soc<=100) snprintf(val[4],24,"%.0f",v.batt_soc);
+        if (m.battTempOk) snprintf(val[5],24,"%.0f",m.battTemp);
         if (m.ambientOk) snprintf(val[6],24,"%.1f",m.ambient);
         if (m.minOk) snprintf(val[7],24,"%.2f",m.minV);
     } else {
