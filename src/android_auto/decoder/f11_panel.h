@@ -30,8 +30,8 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
-    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar;
-    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt;
+    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar, oil_level_mm;
+    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt, has_oil_level;
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
@@ -571,6 +571,13 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
                 if (FIELD("rail_tgt_bar",rtgt) && rtgt>=0.0 && rtgt<=2500.0) {
                     s->rail_tgt_bar=rtgt;
                     s->has_rail_tgt=1;
+                }
+                {
+                    double oilv;
+                    if (FIELD("oil_level_mm",oilv) && oilv>0.0 && oilv<75.0) {
+                        s->oil_level_mm=oilv;
+                        s->has_oil_level=1;
+                    }
                 }
             }
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;

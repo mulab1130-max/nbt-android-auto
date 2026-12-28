@@ -983,7 +983,8 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
         snprintf(a, sizeof a, "I/L --/%.0f", t->diffp_load_sum/t->diffp_load_cnt);
     else
         strcpy(a, "I/L --");
-    strcpy(b, "OILV --");
+    if (v.has_oil_level) snprintf(b, sizeof b, "OILV %.0fmm", v.oil_level_mm);
+    else strcpy(b, "OILV --");
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
 
@@ -1092,7 +1093,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt)) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level)) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1199,6 +1200,7 @@ static void f11_compose(const char *kombi, const char *cds)
     } else if (g_panel.page == 2) {
         if (conn && !held && !paused && extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
             v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
+            v.has_oil_level=extra.has_oil_level; v.oil_level_mm=extra.oil_level_mm;
         }
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
