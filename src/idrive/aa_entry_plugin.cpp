@@ -26,6 +26,7 @@
 // TextID(unsigned) = ID(id, 0x28) (libCoreFramework.A.so); focusEvent/parentId are known to this HmiMain3D.
 #include "nbt_image_abi.hpp"
 #include "pdc_state.hpp"
+#include "../f11_fav.hpp"
 #include "call_focus.hpp"
 #ifdef F11_CID
 #include "call_popup.hpp"
@@ -1794,6 +1795,16 @@ void TargetPoll::run() {
             plog("display / key state: iDrive's page over the picture the driver had -> show request",(int)(now-g_powerChangeMs));
         }
     }
+    }
+    // Honour the driver's explicit selection without the AA focus retry
+    // reclaiming a diagnostic screen. Only the destination handles focus.
+    const long long favAt=now_ms();
+    if (f11fav::route(favAt,g_pdcActive || g_gear==kGearReverse ||
+                      g_pdcReturnUntil>favAt || favAt-g_pdcOffMs<1000 || g_cs.on)) {
+        e->showUntilMs=0;
+        e->showRetryAtMs=0;
+        g_driverLeftMs=favAt;
+        unlink(kShowRequest);
     }
     char showWhy[8]={0};
     if(access(kShowRequest,F_OK)==0&&!showTooEarly()){

@@ -13,6 +13,7 @@
 #endif
 
 #include "../nbt_image_abi.hpp"
+#include "../../f11_fav.hpp"
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
 #include "f11_cluster_png.hpp"
 #include "f11_most_snapshot.hpp"
@@ -1098,6 +1099,27 @@ bool onMonitorAction(void* obj,const bmw::Parcel&) {
 }
 #endif
 
+#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
+// Poll independently of the telemetry timer, including while unfocused.
+struct FavouriteWatch : bmw::Runnable {
+    F11App* owner;
+    void run() {
+        if (!owner || owner->stopping || !owner->plugin) return;
+        if (f11fav::requested(F11_PLUGIN_MODE==3 ? 4 : 5,f11fav::now()))
+            owner->plugin->triggerEvent(790);
+        if (owner && !owner->stopping && owner->plugin)
+            owner->plugin->post(this,150);
+    }
+};
+static FavouriteWatch favWatch;
+static bool onFavourite(void*, const bmw::Parcel&) {
+    // AA's checker cancels pending holds when the driver explicitly leaves.
+    int fd=open("/fs/ram3/nbt-aa-leave",O_CREAT|O_WRONLY|O_TRUNC,0644);
+    if (fd>=0) close(fd);
+    return true;
+}
+#endif
+
 static F11App g_f11App;
 static bool g_f11Created = false;
 
@@ -1165,8 +1187,16 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
     app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif
 
+#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
+    bmw::ActionDelegate favDel={app,&onFavourite};
+    app->plugin->addHandler(792,favDel);
+#endif
     g_f11Created = true;
     app->plugin->start();
+#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
+    favWatch.owner=app;
+    app->plugin->post(&favWatch,150);
+#endif
     /* CRITICAL: AppFramework expects bmw::IPluginApp* (the bmw::PluginApp* itself), NOT wrapper F11App*! */
     return app->plugin;
 }
@@ -1175,6 +1205,9 @@ void pluginDestroy(void* p) {
     if (!g_f11Created) return;
     F11App* app = &g_f11App;
     app->stopping = true;
+#if F11_PLUGIN_MODE == 2 || F11_PLUGIN_MODE == 3
+    favWatch.owner=NULL;
+#endif
     app->focused = false;
 #if F11_PLUGIN_MODE == 2
     app->qrFocused = false;

@@ -130,6 +130,14 @@ def make_dpf_xml() -> str:
 """
 
 
+def favourite_entry(xml: str, target: int) -> str:
+    # HmiMain3D accepts dynamically triggered combinedAction, not a bare hmiAction.
+    action = (f'<combinedAction id="791"><actions><raAction id="792"/>'
+              f'<hmiAction id="793" target="{target}"/></actions></combinedAction>')
+    xml = xml.replace("<actions>", "<actions>" + action, 1)
+    return xml.replace("</models>", '</models><events><actionEvent id="790" action="791"/></events>', 1)
+
+
 def make_dtc_xml() -> str:
     models_xml = "\n".join(f'      <raDataModel id="{301 + i}"/>' for i in range(12))
     labels_xml = "\n".join(
@@ -316,7 +324,7 @@ SPECS = [
     (
         "NbtF11Dtc",
         222,
-        make_dtc_xml(),
+        favourite_entry(make_dtc_xml(), 30),
         {
             1: "고장코드 확인",
             2: "9개 ECU 고장코드 스캔",
@@ -332,7 +340,7 @@ SPECS = [
     (
         "NbtF11Drive",
         223,
-        make_drive_xml(),
+        favourite_entry(make_drive_xml(), 10),
         MONITOR_TEXT,
         True,
     ),

@@ -98,6 +98,7 @@
 //        nbt_knob [--seconds N] [--fifo PATH]   observe and forward (default FIFO /fs/ram3/nbt-aa-native/input.fifo)
 // Environment: NBT_MOST_ROLE / NBT_MOST_MAJOR / NBT_MOST_MINOR, NBT_DSI_LIB, NBT_KNOB_INST, NBT_KNOB_CCS_INST,
 //              NBT_KNOB_INVERT=1, NBT_KEY_<MENU|BACK|OPTIONS|COM|MEDIA|NAV|MAP>=keycode (0 = keep for iDrive)
+#include "../../f11_fav.hpp"
 #include "most/client.hpp"
 #include "kombi_list.hpp"
 #include "car/ccs_config.hpp"
@@ -2623,6 +2624,7 @@ void handleFavouriteKey(const nbt::most::View& m, long long now) {
     for (int i = 0; i < 8; ++i) {
         const uint8_t cur = m.data[i];
         if (prevFav[i] != 2 && cur == 2 && now - lastFavAct >= 350) {
+            if (i<=4 || i==7) f11fav::cancel();
             if (i == 0) {
                 // Fav 1: return to AA screen
                 kl::touchFile("/fs/ram3/nbt-aa-show", "fav");
@@ -2644,6 +2646,10 @@ void handleFavouriteKey(const nbt::most::View& m, long long now) {
                 else unlink(diag);
                 lastFavAct = now;
                 printf("[Fav] 3 -> overlay page %d\n", curDiag ? 1 : curP2 ? 3 : 2);
+            } else if (i == 3 || i == 4) {
+                // Physical key only. Never simulate a second BMW favourite press.
+                if (f11fav::clearToOpen()) f11fav::publish(f11fav::input,i+1,f11fav::now());
+                lastFavAct = now;
             } else if (i == 7) {
                 // Fav 8: force MOST2 reconnect + brief UI feedback marker
                 kl::touchFile("/fs/ram3/f11-most-retry", "fav\n");

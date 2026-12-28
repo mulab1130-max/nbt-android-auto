@@ -641,6 +641,24 @@ class F11QrTripTests(unittest.TestCase):
         saved = json.loads(DEFAULT_VECTORS.read_text(encoding="utf-8"))
         self.assertEqual(saved, sample_vectors())
 
+    def test_r4_favourite_paths(self):
+        import xml.etree.ElementTree as ET
+        for name, target, request in (("NbtF11Drive", "10", b"f11-fav-drive"),
+                                      ("NbtF11Dtc", "30", b"f11-fav-qr")):
+            base = BUILD / "f11_plugins" / name
+            self.assertEqual(ET.parse(base / (name + ".manifest")).findtext(".//autoStart"), "yes")
+            xml = ET.parse(base / (name + ".xml"))
+            event = xml.find(".//actionEvent[@id='790']")
+            action = xml.find(".//combinedAction[@id='%s']/actions" % event.get("action"))
+            self.assertEqual(action.find("raAction").get("id"), "792")
+            self.assertEqual(action.find("hmiAction").get("target"), target)
+            self.assertIsNotNone(xml.find(".//hmiState[@id='%s']" % target))
+            blob = (BUILD / "most2" / ("lib" + name + ".so")).read_bytes()
+            self.assertIn(request, blob)
+            self.assertIn(b"triggerEvent", blob)
+        for name in ("nbt_knob", "libNbtAndroidAutoMain.so"):
+            self.assertIn(b"f11-fav-key", (BUILD / "most2" / name).read_bytes())
+
     def test_built_dtc_plugin_and_resources(self):
         so = BUILD / "most2" / "libNbtF11Dtc.so"
         xml = BUILD / "f11_plugins" / "NbtF11Dtc" / "NbtF11Dtc.xml"
