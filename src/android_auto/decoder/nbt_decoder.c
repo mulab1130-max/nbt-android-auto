@@ -983,8 +983,8 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
         snprintf(a, sizeof a, "I/L --/%.0f", t->diffp_load_sum/t->diffp_load_cnt);
     else
         strcpy(a, "I/L --");
-    if (v.has_oil_level) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_mm);
-    else if (v.has_oil_level_avg) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_avg_mm);
+    if (v.has_oil_level_avg) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_avg_mm);
+    else if (v.has_oil_level) snprintf(b, sizeof b, "OILV %.1fmm", v.oil_level_mm);
     else strcpy(b, "OILV --");
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
