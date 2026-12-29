@@ -1053,7 +1053,8 @@ static void f11_draw_page3(struct f11_sample v, int gear)
     panel_text_at(a,R,y0+5*PANEL_LINE,0);
     f11_right_cell(b,L,y0+5*PANEL_LINE);
 
-    strcpy(a, "IBS --");
+    if (v.has_ibs_a) snprintf(a, sizeof a, "IBS %+.1fA", v.ibs_a);
+    else strcpy(a, "IBS --");
     if (v.has_alt_a) snprintf(b, sizeof b, "ALT %.0fA", v.alt_a);
     else strcpy(b, "ALT --");
     panel_text_at(a,R,y0+6*PANEL_LINE,0);
@@ -1101,7 +1102,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_oil_level_avg || v.has_inj_mg || v.has_boost_tgt || v.has_turbo_vnt || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
+        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_ibs_a || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_oil_level_avg || v.has_inj_mg || v.has_boost_tgt || v.has_turbo_vnt || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1199,6 +1200,7 @@ static void f11_compose(const char *kombi, const char *cds)
             v.has_maf=extra.has_maf; v.maf=extra.maf;
             v.has_egr=extra.has_egr; v.egr_cmd=extra.egr_cmd;
             v.has_ibs_v=extra.has_ibs_v; v.ibs_v=extra.ibs_v;
+            v.has_ibs_a=extra.has_ibs_a; v.ibs_a=extra.ibs_a;
             v.has_alt_a=extra.has_alt_a; v.alt_a=extra.alt_a;
             v.has_batt_temp=extra.has_batt_temp; v.batt_temp_c=extra.batt_temp_c;
             v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;

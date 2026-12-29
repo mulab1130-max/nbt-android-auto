@@ -231,8 +231,8 @@ struct F11App {
     char lastPreviewDtc[96];
     f11viz::MonitorData lastMonitor;
     long long extraUntil;
-    double extra[27];
-    bool extraValid[27];
+    double extra[28];
+    bool extraValid[28];
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -384,6 +384,7 @@ struct F11App {
         }
         if (activeTab==5 && now<extraUntil && viz.connected) {
             m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
+            m.ibsAOk=extraValid[27]; m.ibsA=extra[27];
             m.altAOk=extraValid[4]; m.altA=extra[4];
             m.battTempOk=extraValid[5]; m.battTemp=extra[5];
         }
@@ -634,9 +635,9 @@ struct F11App {
         double mask=0;
         jsonNum(buf,"drive_mask",&mask);
 #if F11_PLUGIN_MODE == 3
-        double sample[27];
+        double sample[28];
         memset(sample,0,sizeof sample);
-        bool valid[27]={
+        bool valid[28]={
             jsonNum(buf,"rail_bar",&sample[0]),
             jsonNum(buf,"maf_kgh",&sample[1]),
             jsonNum(buf,"egr_cmd_pct",&sample[2]),
@@ -663,7 +664,8 @@ struct F11App {
             jsonNum(buf,"et1",&sample[23]),
             jsonNum(buf,"et2",&sample[24]),
             jsonNum(buf,"et3",&sample[25]),
-            jsonNum(buf,"et4",&sample[26])
+            jsonNum(buf,"et4",&sample[26]),
+            jsonNum(buf,"ibs_a",&sample[27])
         };
         if (valid[3] && (sample[3]<8.0 || sample[3]>18.0)) valid[3]=false;
         if (valid[4] && (sample[4]<0.0 || sample[4]>250.0)) valid[4]=false;
@@ -681,8 +683,9 @@ struct F11App {
             if (valid[ci] && (sample[ci]<-1000.0 || sample[ci]>1000.0)) valid[ci]=false;
         for (int ci=22; ci<27; ++ci)
             if (valid[ci] && (sample[ci]<-200.0 || sample[ci]>200.0)) valid[ci]=false;
+        if (valid[27] && (sample[27]<-200.0 || sample[27]>200.0)) valid[27]=false;
         bool anyValid = false;
-        for (int ci=0; ci<27; ++ci) if (valid[ci]) anyValid = true;
+        for (int ci=0; ci<28; ++ci) if (valid[ci]) anyValid = true;
         timespec tick;
         if (anyValid && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
             memcpy(extra,sample,sizeof sample);

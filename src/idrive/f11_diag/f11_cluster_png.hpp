@@ -1030,10 +1030,10 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
 struct MonitorData {
     Telemetry drive;
     DpfTelemetry dpf;
-    double rail, maf, egr, minV, ambient, idleP, loadP, ibsV, altA, battTemp, fuelTemp, railTgt, inj[4];
+    double rail, maf, egr, minV, ambient, idleP, loadP, ibsV, ibsA, altA, battTemp, fuelTemp, railTgt, inj[4];
     double injMg, boostTgt, turboVnt, oilLive, oilAvg;
     int egsP[5], egsT[5];
-    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk, altAOk, battTempOk, fuelTempOk, railTgtOk, injOk[4];
+    bool railOk, mafOk, egrOk, minOk, ambientOk, idleOk, loadOk, ibsVOk, ibsAOk, altAOk, battTempOk, fuelTempOk, railTgtOk, injOk[4];
     bool injMgOk, boostTgtOk, turboVntOk, oilLiveOk, oilAvgOk, egsPOk, egsTOk;
 };
 
@@ -1102,6 +1102,7 @@ static inline size_t renderMonitor(int tab,const MonitorData& m,uint8_t* out,siz
         memcpy(name,keys,sizeof name);
         if (v.connected && (v.mask&64)) snprintf(val[0],24,"%.2f",v.batt_v);
         if (m.ibsVOk) snprintf(val[1],24,"%.2f",m.ibsV);
+        if (m.ibsAOk) snprintf(val[2],24,"%+.1f",m.ibsA);
         if (m.altAOk) snprintf(val[3],24,"%.0f",m.altA);
         if (v.batt_soc>0 && v.batt_soc<=100) snprintf(val[4],24,"%.0f",v.batt_soc);
         if (m.battTempOk) snprintf(val[5],24,"%.0f",m.battTemp);

@@ -30,9 +30,9 @@ static inline const char *f11_gear(int code) {
 }
 
 struct f11_sample {
-    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar, oil_level_mm;
+    double maf, rail, egr_cmd, odometer_km, fuel_lph, ibs_v, ibs_a, alt_a, batt_temp_c, fuel_temp_c, rail_tgt_bar, oil_level_mm;
     double inj_mg, boost_tgt_bar, turbo_vnt_pct, oil_level_avg_mm;
-    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt, has_oil_level;
+    int has_maf, has_rail, has_egr, has_fuel_lph, has_ibs_v, has_ibs_a, has_alt_a, has_batt_temp, has_fuel_temp, has_rail_tgt, has_oil_level;
     int has_inj_mg, has_boost_tgt, has_turbo_vnt, has_oil_level_avg;
     double inj_c[4];
     int has_inj[4];
@@ -555,10 +555,14 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
             s->has_egr=FIELD("egr_cmd_pct",s->egr_cmd);
             s->has_fuel_lph=FIELD("fuel_lph",s->fuel_lph);
             {
-                double ibsv, alta, btmp, ftmp, rtgt;
+                double ibsv, ibsa, alta, btmp, ftmp, rtgt;
                 if (FIELD("ibs_v",ibsv) && ibsv>=8.0 && ibsv<=18.0) {
                     s->ibs_v=ibsv;
                     s->has_ibs_v=1;
+                }
+                if (FIELD("ibs_a",ibsa) && ibsa>=-200.0 && ibsa<=200.0) {
+                    s->ibs_a=ibsa;
+                    s->has_ibs_a=1;
                 }
                 if (FIELD("alt_a",alta) && alta>=0.0 && alta<=250.0) {
                     s->alt_a=alta;
