@@ -1091,7 +1091,8 @@ static void f11_compose(const char *kombi, const char *cds)
     struct f11_sample v;
     memset(&v,0,sizeof v);
     static struct f11_cycle cycle;
-    static struct f11_sample extra, last_full;
+    static struct f11_extra_cache extra;
+    static struct f11_sample last_full;
     static long long last_full_ms;
     int conn=0, held=0;
     const int most2 = access(F11_MOST2_ON,F_OK)==0 && access(F11_MOST2_OFF,F_OK)!=0;
@@ -1102,7 +1103,7 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && (v.has_rail || v.has_maf || v.has_egr || v.has_ibs_v || v.has_ibs_a || v.has_alt_a || v.has_batt_temp || v.has_fuel_temp || v.has_rail_tgt || v.has_oil_level || v.has_oil_level_avg || v.has_inj_mg || v.has_boost_tgt || v.has_turbo_vnt || v.has_inj[0] || v.has_inj[1] || v.has_inj[2] || v.has_inj[3])) extra=v;
+        if (conn && !paused) f11_extra_merge(&extra, &v, now);
         if (!conn || paused) memset(&extra,0,sizeof extra);
         fclose(live);
     } else if (!most2) {
@@ -1195,28 +1196,10 @@ static void f11_compose(const char *kombi, const char *cds)
     if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
     if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !held && !paused) {
-        if (extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
-            v.has_rail=extra.has_rail; v.rail=extra.rail;
-            v.has_maf=extra.has_maf; v.maf=extra.maf;
-            v.has_egr=extra.has_egr; v.egr_cmd=extra.egr_cmd;
-            v.has_ibs_v=extra.has_ibs_v; v.ibs_v=extra.ibs_v;
-            v.has_ibs_a=extra.has_ibs_a; v.ibs_a=extra.ibs_a;
-            v.has_alt_a=extra.has_alt_a; v.alt_a=extra.alt_a;
-            v.has_batt_temp=extra.has_batt_temp; v.batt_temp_c=extra.batt_temp_c;
-            v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
-            v.has_rail_tgt=extra.has_rail_tgt; v.rail_tgt_bar=extra.rail_tgt_bar;
-            v.has_inj_mg=extra.has_inj_mg; v.inj_mg=extra.inj_mg;
-            v.has_boost_tgt=extra.has_boost_tgt; v.boost_tgt_bar=extra.boost_tgt_bar;
-            v.has_turbo_vnt=extra.has_turbo_vnt; v.turbo_vnt_pct=extra.turbo_vnt_pct;
-            for (int ci=0; ci<4; ++ci) { v.has_inj[ci]=extra.has_inj[ci]; v.inj_c[ci]=extra.inj_c[ci]; }
-        }
+        f11_extra_apply(&extra, &v, now, 18000);
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {
-        if (conn && !held && !paused && extra.extra_stamp>0 && now>=extra.extra_stamp && now-extra.extra_stamp<18000) {
-            v.has_fuel_temp=extra.has_fuel_temp; v.fuel_temp_c=extra.fuel_temp_c;
-            v.has_oil_level=extra.has_oil_level; v.oil_level_mm=extra.oil_level_mm;
-            v.has_oil_level_avg=extra.has_oil_level_avg; v.oil_level_avg_mm=extra.oil_level_avg_mm;
-        }
+        if (conn && !held && !paused) f11_extra_apply(&extra, &v, now, 18000);
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
         panel_text_at(paused ? "DIAG PAUSED" : (retry_ui || most2 ? "MOST2 RETRY..." : "BMW WAIT"),PANEL_PAD_X,PANEL_PAD_Y,0);

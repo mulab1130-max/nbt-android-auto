@@ -216,7 +216,77 @@ static void test_trip_fuel(void) {
     puts("F11 trip_fuel_l CDS wraparound and fuel_lph fallback tests passed");
 }
 
+static void test_extra_cache_merge(void) {
+    struct f11_extra_cache cache;
+    struct f11_sample full, partial, out;
+    memset(&cache, 0, sizeof cache);
+    memset(&full, 0, sizeof full);
+    full.has_rail = 1; full.rail = 333.0;
+    full.has_maf = 1; full.maf = 62.6;
+    full.has_egr = 1; full.egr_cmd = 16.0;
+    full.has_ibs_v = 1; full.ibs_v = 14.92;
+    full.has_ibs_a = 1; full.ibs_a = -37.4;
+    full.has_alt_a = 1; full.alt_a = 123.0;
+    full.has_batt_temp = 1; full.batt_temp_c = 6.0;
+    full.has_fuel_temp = 1; full.fuel_temp_c = 20.0;
+    full.has_rail_tgt = 1; full.rail_tgt_bar = 332.0;
+    full.has_oil_level = 1; full.oil_level_mm = 58.6;
+    full.has_oil_level_avg = 1; full.oil_level_avg_mm = 59.2;
+    full.has_inj_mg = 1; full.inj_mg = 13.6;
+    full.has_boost_tgt = 1; full.boost_tgt_bar = 0.03;
+    full.has_turbo_vnt = 1; full.turbo_vnt_pct = 89.0;
+    full.has_inj[0] = 1; full.inj_c[0] = 0.06;
+    full.has_inj[1] = 1; full.inj_c[1] = 0.08;
+    full.has_inj[2] = 1; full.inj_c[2] = 0.09;
+    full.has_inj[3] = 1; full.inj_c[3] = -0.24;
+    f11_extra_merge(&cache, &full, 10000);
+
+    /* Partial mid-cycle snapshot containing only rail and maf (Photo 2 scenario). */
+    memset(&partial, 0, sizeof partial);
+    partial.has_rail = 1; partial.rail = 324.0;
+    partial.has_maf = 1; partial.maf = 22.9;
+    f11_extra_merge(&cache, &partial, 11000);
+
+    memset(&out, 0, sizeof out);
+    f11_extra_apply(&cache, &out, 11200, 18000);
+    assert(out.has_rail && fabs(out.rail - 324.0) < 0.01);
+    assert(out.has_maf && fabs(out.maf - 22.9) < 0.01);
+    assert(out.has_egr && fabs(out.egr_cmd - 16.0) < 0.01);
+    assert(out.has_ibs_v && fabs(out.ibs_v - 14.92) < 0.01);
+    assert(out.has_ibs_a && fabs(out.ibs_a + 37.4) < 0.01);
+    assert(out.has_alt_a && fabs(out.alt_a - 123.0) < 0.01);
+    assert(out.has_batt_temp && fabs(out.batt_temp_c - 6.0) < 0.01);
+    assert(out.has_fuel_temp && fabs(out.fuel_temp_c - 20.0) < 0.01);
+    assert(out.has_rail_tgt && fabs(out.rail_tgt_bar - 332.0) < 0.01);
+    assert(out.has_oil_level && fabs(out.oil_level_mm - 58.6) < 0.01);
+    assert(out.has_oil_level_avg && fabs(out.oil_level_avg_mm - 59.2) < 0.01);
+    assert(out.has_inj_mg && fabs(out.inj_mg - 13.6) < 0.01);
+    assert(out.has_boost_tgt && fabs(out.boost_tgt_bar - 0.03) < 0.01);
+    assert(out.has_turbo_vnt && fabs(out.turbo_vnt_pct - 89.0) < 0.01);
+    assert(out.has_inj[0] && fabs(out.inj_c[0] - 0.06) < 0.001);
+    assert(out.has_inj[1] && fabs(out.inj_c[1] - 0.08) < 0.001);
+    assert(out.has_inj[2] && fabs(out.inj_c[2] - 0.09) < 0.001);
+    assert(out.has_inj[3] && fabs(out.inj_c[3] + 0.24) < 0.001);
+
+    /* At t=28500, fields from t=10000 expire while rail/maf from t=11000 remain fresh. */
+    memset(&out, 0, sizeof out);
+    f11_extra_apply(&cache, &out, 28500, 18000);
+    assert(out.has_rail && out.has_maf);
+    assert(!out.has_egr && !out.has_ibs_v && !out.has_ibs_a && !out.has_alt_a);
+    assert(!out.has_batt_temp && !out.has_fuel_temp && !out.has_rail_tgt);
+    assert(!out.has_oil_level && !out.has_oil_level_avg && !out.has_inj_mg);
+    assert(!out.has_boost_tgt && !out.has_turbo_vnt);
+    assert(!out.has_inj[0] && !out.has_inj[1] && !out.has_inj[2] && !out.has_inj[3]);
+
+    /* At t=29500, all fields expire. */
+    memset(&out, 0, sizeof out);
+    f11_extra_apply(&cache, &out, 29500, 18000);
+    assert(!out.has_rail && !out.has_maf);
+    puts("F11 extra cache per-field merge and TTL expiry tests passed");
+}
+
 int main(void) {
+    test_extra_cache_merge();
     test_r4_maf();
     test_trip_fuel();
     test_split();

@@ -629,4 +629,60 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
     }
     return s->mask || s->xdrv_ok || s->dpf;
 }
+
+struct f11_extra_cache {
+    struct f11_sample data;
+    long long ts_rail, ts_maf, ts_egr;
+    long long ts_ibs_v, ts_ibs_a, ts_alt_a, ts_batt_temp, ts_fuel_temp;
+    long long ts_rail_tgt, ts_oil_level, ts_oil_level_avg;
+    long long ts_inj_mg, ts_boost_tgt, ts_turbo_vnt;
+    long long ts_inj[4];
+};
+
+static inline void f11_extra_merge(struct f11_extra_cache *c,
+                                   const struct f11_sample *v, long long now) {
+    if (!c || !v || now <= 0) return;
+    if (v->has_rail) { c->data.rail = v->rail; c->ts_rail = now; }
+    if (v->has_maf) { c->data.maf = v->maf; c->ts_maf = now; }
+    if (v->has_egr) { c->data.egr_cmd = v->egr_cmd; c->ts_egr = now; }
+    if (v->has_ibs_v) { c->data.ibs_v = v->ibs_v; c->ts_ibs_v = now; }
+    if (v->has_ibs_a) { c->data.ibs_a = v->ibs_a; c->ts_ibs_a = now; }
+    if (v->has_alt_a) { c->data.alt_a = v->alt_a; c->ts_alt_a = now; }
+    if (v->has_batt_temp) { c->data.batt_temp_c = v->batt_temp_c; c->ts_batt_temp = now; }
+    if (v->has_fuel_temp) { c->data.fuel_temp_c = v->fuel_temp_c; c->ts_fuel_temp = now; }
+    if (v->has_rail_tgt) { c->data.rail_tgt_bar = v->rail_tgt_bar; c->ts_rail_tgt = now; }
+    if (v->has_oil_level) { c->data.oil_level_mm = v->oil_level_mm; c->ts_oil_level = now; }
+    if (v->has_oil_level_avg) { c->data.oil_level_avg_mm = v->oil_level_avg_mm; c->ts_oil_level_avg = now; }
+    if (v->has_inj_mg) { c->data.inj_mg = v->inj_mg; c->ts_inj_mg = now; }
+    if (v->has_boost_tgt) { c->data.boost_tgt_bar = v->boost_tgt_bar; c->ts_boost_tgt = now; }
+    if (v->has_turbo_vnt) { c->data.turbo_vnt_pct = v->turbo_vnt_pct; c->ts_turbo_vnt = now; }
+    for (int ci = 0; ci < 4; ++ci) {
+        if (v->has_inj[ci]) { c->data.inj_c[ci] = v->inj_c[ci]; c->ts_inj[ci] = now; }
+    }
+}
+
+static inline void f11_extra_apply(const struct f11_extra_cache *c,
+                                   struct f11_sample *v, long long now, long long ttl_ms) {
+    if (!c || !v || now <= 0 || ttl_ms <= 0) return;
+#define F11_APPLY_FIELD(ts, has_f, val_f) \
+    if ((ts) > 0 && now >= (ts) && now - (ts) < ttl_ms) { v->has_f = 1; v->val_f = c->data.val_f; }
+    F11_APPLY_FIELD(c->ts_rail, has_rail, rail)
+    F11_APPLY_FIELD(c->ts_maf, has_maf, maf)
+    F11_APPLY_FIELD(c->ts_egr, has_egr, egr_cmd)
+    F11_APPLY_FIELD(c->ts_ibs_v, has_ibs_v, ibs_v)
+    F11_APPLY_FIELD(c->ts_ibs_a, has_ibs_a, ibs_a)
+    F11_APPLY_FIELD(c->ts_alt_a, has_alt_a, alt_a)
+    F11_APPLY_FIELD(c->ts_batt_temp, has_batt_temp, batt_temp_c)
+    F11_APPLY_FIELD(c->ts_fuel_temp, has_fuel_temp, fuel_temp_c)
+    F11_APPLY_FIELD(c->ts_rail_tgt, has_rail_tgt, rail_tgt_bar)
+    F11_APPLY_FIELD(c->ts_oil_level, has_oil_level, oil_level_mm)
+    F11_APPLY_FIELD(c->ts_oil_level_avg, has_oil_level_avg, oil_level_avg_mm)
+    F11_APPLY_FIELD(c->ts_inj_mg, has_inj_mg, inj_mg)
+    F11_APPLY_FIELD(c->ts_boost_tgt, has_boost_tgt, boost_tgt_bar)
+    F11_APPLY_FIELD(c->ts_turbo_vnt, has_turbo_vnt, turbo_vnt_pct)
+    for (int ci = 0; ci < 4; ++ci) {
+        F11_APPLY_FIELD(c->ts_inj[ci], has_inj[ci], inj_c[ci])
+    }
+#undef F11_APPLY_FIELD
+}
 #endif

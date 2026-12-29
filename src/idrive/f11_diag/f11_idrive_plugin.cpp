@@ -230,9 +230,10 @@ struct F11App {
     long long lastChildLeaveMs;
     char lastPreviewDtc[96];
     f11viz::MonitorData lastMonitor;
-    long long extraUntil;
+    long long extraUntil[28];
     double extra[28];
     bool extraValid[28];
+    bool extraFresh(int i, long long now) const { return extraValid[i] && now < extraUntil[i]; }
 #endif
     bmw::PluginApp* plugin;
     PollTask poll;
@@ -279,7 +280,7 @@ struct F11App {
         toolbarFocused=false;
         lastChildLeaveMs=0;
         lastPreviewDtc[0]='\0';
-        extraUntil=0;
+        memset(extraUntil,0,sizeof extraUntil);
         memset(&lastMonitor,0,sizeof lastMonitor);
         memset(extraValid,0,sizeof extraValid);
         memset(extra,0,sizeof extra);
@@ -361,32 +362,32 @@ struct F11App {
             }
             fclose(fp);
         }
-        if (activeTab==3 && now<extraUntil && viz.connected) {
-            m.railOk=extraValid[0]; m.rail=extra[0];
-            m.mafOk=extraValid[1]; m.maf=extra[1];
-            m.egrOk=extraValid[2]; m.egr=extra[2];
-            m.railTgtOk=extraValid[7]; m.railTgt=extra[7];
-            for (int ci=0; ci<4; ++ci) { m.injOk[ci]=extraValid[8+ci]; m.inj[ci]=extra[8+ci]; }
-            m.injMgOk=extraValid[12]; m.injMg=extra[12];
-            m.boostTgtOk=extraValid[13]; m.boostTgt=extra[13];
-            m.turboVntOk=extraValid[14]; m.turboVnt=extra[14];
+        if (activeTab==3 && viz.connected) {
+            m.railOk=extraFresh(0,now); m.rail=extra[0];
+            m.mafOk=extraFresh(1,now); m.maf=extra[1];
+            m.egrOk=extraFresh(2,now); m.egr=extra[2];
+            m.railTgtOk=extraFresh(7,now); m.railTgt=extra[7];
+            for (int ci=0; ci<4; ++ci) { m.injOk[ci]=extraFresh(8+ci,now); m.inj[ci]=extra[8+ci]; }
+            m.injMgOk=extraFresh(12,now); m.injMg=extra[12];
+            m.boostTgtOk=extraFresh(13,now); m.boostTgt=extra[13];
+            m.turboVntOk=extraFresh(14,now); m.turboVnt=extra[14];
         }
-        if (activeTab==4 && now<extraUntil && viz.connected) {
+        if (activeTab==4 && viz.connected) {
             bool allP=true, allT=true;
             for (int ci=0; ci<5; ++ci) {
-                if (!extraValid[17+ci]) allP=false;
-                if (!extraValid[22+ci]) allT=false;
+                if (!extraFresh(17+ci,now)) allP=false;
+                if (!extraFresh(22+ci,now)) allT=false;
                 m.egsP[ci]=(int)extra[17+ci];
                 m.egsT[ci]=(int)extra[22+ci];
             }
             m.egsPOk=allP;
             m.egsTOk=allT;
         }
-        if (activeTab==5 && now<extraUntil && viz.connected) {
-            m.ibsVOk=extraValid[3]; m.ibsV=extra[3];
-            m.ibsAOk=extraValid[27]; m.ibsA=extra[27];
-            m.altAOk=extraValid[4]; m.altA=extra[4];
-            m.battTempOk=extraValid[5]; m.battTemp=extra[5];
+        if (activeTab==5 && viz.connected) {
+            m.ibsVOk=extraFresh(3,now); m.ibsV=extra[3];
+            m.ibsAOk=extraFresh(27,now); m.ibsA=extra[27];
+            m.altAOk=extraFresh(4,now); m.altA=extra[4];
+            m.battTempOk=extraFresh(5,now); m.battTemp=extra[5];
         }
         if (activeTab==5 || activeTab==7) {
             fp=fopen("/fs/ram3/f11-trip-summary.json","r");
@@ -535,6 +536,10 @@ struct F11App {
                 vizDirty = true;
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
                 memset(&viz, 0, sizeof(viz));
+#if F11_PLUGIN_MODE == 3
+                memset(extraValid, 0, sizeof(extraValid));
+                memset(extraUntil, 0, sizeof(extraUntil));
+#endif
                 FILE* tf = fopen("/fs/ram3/nbt-aa-trip", "r");
                 if (tf) {
                     char tbuf[2048];
@@ -688,9 +693,14 @@ struct F11App {
         for (int ci=0; ci<28; ++ci) if (valid[ci]) anyValid = true;
         timespec tick;
         if (anyValid && !clock_gettime(CLOCK_MONOTONIC,&tick)) {
-            memcpy(extra,sample,sizeof sample);
-            memcpy(extraValid,valid,sizeof valid);
-            extraUntil=tick.tv_sec*1000LL+tick.tv_nsec/1000000+18000;
+            long long expMs=tick.tv_sec*1000LL+tick.tv_nsec/1000000+18000;
+            for (int ci=0; ci<28; ++ci) {
+                if (valid[ci]) {
+                    extra[ci]=sample[ci];
+                    extraValid[ci]=true;
+                    extraUntil[ci]=expMs;
+                }
+            }
         }
 #endif
         viz.most = mostSnapshot;
