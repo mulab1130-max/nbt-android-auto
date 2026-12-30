@@ -25,14 +25,24 @@ static void test_alert_triggers() {
     in.tjaActive = false;
     assert(eng.update(in, cfg, 6000) == f11alert::kAlertTjaOff);
 
-    // 3. Overspeed fires immediately on rising edge, respects cooldown
+    // 3. Overspeed fires immediately on rising edge, repeats every 3s while active without re-showing banner, stops on clear
     in.camOverLimit = true; in.speedLimitKmh = 80;
     assert(eng.update(in, cfg, 7000) == f11alert::kAlertOverspeed);
+    assert(eng.bannerActive(7000));
+    assert(eng.update(in, cfg, 9000) == f11alert::kAlertNone);      // < 3s while still over limit
+    assert(eng.update(in, cfg, 10000) == f11alert::kAlertOverspeed); // +3s repeat tick
+    assert(!eng.bannerActive(10000));                                // repeat does not cover live !!경고!! HUD
     in.camOverLimit = false;
-    assert(eng.update(in, cfg, 8000) == f11alert::kAlertNone);
+    assert(eng.update(in, cfg, 10500) == f11alert::kAlertNone);      // stops immediately when cleared
     in.camOverLimit = true;
-    assert(eng.update(in, cfg, 9000) == f11alert::kAlertNone); // cooldown 12s
+    assert(eng.update(in, cfg, 11000) == f11alert::kAlertNone);      // < 2s bounce suppressed (since 10000)
     in.camOverLimit = false;
+    assert(eng.update(in, cfg, 11500) == f11alert::kAlertNone);
+    in.camOverLimit = true;
+    assert(eng.update(in, cfg, 12500) == f11alert::kAlertOverspeed); // >= 2s rising-edge re-trigger allowed
+    assert(eng.bannerActive(12500));
+    in.camOverLimit = false;
+    assert(eng.update(in, cfg, 16000) == f11alert::kAlertNone);      // stays silent once cleared
 
     // 4. Cold overload suppressed during 20s grace, fires after 20s
     in.coldLevel = f11hud::kColdOverload;
@@ -107,15 +117,35 @@ static void test_icons_and_audio() {
         }
         std::vector<int16_t> pcm;
         size_t frames = f11audio::synthChimeStereo((int)allIds[i], 70, pcm);
-        assert(frames > 10000 && frames < 60000 && pcm.size() == frames * 2);
+        assert(frames > 10000 && frames < 70000 && pcm.size() == frames * 2);
         int peak = 0;
         for (size_t k = 0; k < pcm.size(); ++k) {
             int a = abs((int)pcm[k]);
             if (a > peak) peak = a;
         }
-        assert(peak > 1500 && peak <= 15000);
+        assert(peak > 1500 && peak <= 22000);
+        // True stereo check for bmw_oem tones (L/R micro-detune + early reflection)
+        if (allIds[i] == f11alert::kAlertTjaOn || allIds[i] == f11alert::kAlertTjaOff ||
+            allIds[i] == f11alert::kAlertOverspeed) {
+            bool stereoDiff = false;
+            for (size_t f = 0; f < frames; ++f) {
+                if (pcm[f * 2] != pcm[f * 2 + 1]) { stereoDiff = true; break; }
+            }
+            assert(stereoDiff);
+        }
         // Volume 0 produces silence / 0 frames
         assert(f11audio::synthChimeStereo((int)allIds[i], 0, pcm) == 0);
+    }
+    // True stereo check for preview tone as well
+    {
+        std::vector<int16_t> pv;
+        size_t pframes = f11audio::synthChimeStereo(f11alert::kAlertPreview, 70, pv);
+        assert(pframes > 10000 && pframes < 70000);
+        bool stereoDiff = false;
+        for (size_t f = 0; f < pframes; ++f) {
+            if (pv[f * 2] != pv[f * 2 + 1]) { stereoDiff = true; break; }
+        }
+        assert(stereoDiff);
     }
     // Volume scaling check (50% peak < 100% peak)
     std::vector<int16_t> p50, p100;

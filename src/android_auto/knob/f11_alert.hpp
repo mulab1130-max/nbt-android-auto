@@ -203,7 +203,7 @@ struct AlertEngine {
                 break;
             case kAlertOverspeed:
                 b.topText = "\xEA\xB3\xBC\xEC\x86\x8D \xEC\xA3\xBC\xEC\x9D\x98!"; // 과속 주의!
-                b.isWarning = true; dur = 4000LL;
+                b.isWarning = true; dur = 2500LL;
                 break;
             case kAlertDpfStart:
                 b.topText = "DPF \xEC\x9E\xAC\xEC\x83\x9D \xEC\x8B\x9C\xEC\x9E\x91"; // DPF 재생 시작
@@ -250,6 +250,7 @@ struct AlertEngine {
 
         const bool pastGrace = (nowMs - startedMs >= 20000LL);
         AlertId fired = kAlertNone;
+        bool suppressBanner = false;
         char dTag[16] = "";
         char uTag[16] = "";
 
@@ -269,14 +270,17 @@ struct AlertEngine {
             }
         }
 
-        // 2) Overspeed (live speedcam over_limit rising edge, no 20s delay)
-        if (in.camOverLimit && !prevCamOver) {
-            if (fired == kAlertNone && cfg.enabled(kAlertOverspeed) && nowMs - camOverLastMs >= 12000LL) {
+        // 2) Overspeed (live speedcam over_limit: immediate fire, repeats every 3s while active without covering HUD)
+        if (in.camOverLimit) {
+            const bool isRepeat = prevCamOver;
+            const long long minGapMs = isRepeat ? 3000LL : 2000LL;
+            if (fired == kAlertNone && cfg.enabled(kAlertOverspeed) && nowMs - camOverLastMs >= minGapMs) {
                 camOverLastMs = nowMs;
                 fired = kAlertOverspeed;
                 if (in.speedLimitKmh > 0) snprintf(dTag, sizeof(dTag), "%d", in.speedLimitKmh);
                 else strcpy(dTag, "LIM");
                 strcpy(uTag, "!");
+                if (isRepeat) suppressBanner = true;
             }
         }
         prevCamOver = in.camOverLimit;
@@ -423,7 +427,7 @@ struct AlertEngine {
         }
         prevPark = in.inParkGear;
 
-        if (fired != kAlertNone) {
+        if (fired != kAlertNone && !suppressBanner) {
             banner = makeBanner(fired, nowMs, dTag, uTag);
         }
         return fired;

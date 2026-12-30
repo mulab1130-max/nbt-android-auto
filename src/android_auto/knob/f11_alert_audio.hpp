@@ -1,8 +1,11 @@
 #ifndef F11_ALERT_AUDIO_HPP
 #define F11_ALERT_AUDIO_HPP
 
-// BMW F11 NEXT6 R5 — Soft harmonic chime PCM synthesizer (48 kHz, 16-bit stereo).
-// Pure header (C++98/C++0x compatible) so host unit tests verify motifs, clipping, and volume scaling.
+// BMW F11 NEXT6 R5 — Dual-engine alert synthesizer (48 kHz, 16-bit true stereo).
+//   - kStyleGongClassic: warm BMW Gong (Warmup/Advisory luxury 3-chord, Warning heavy F4-F4, DPF modern L).
+//   - kStyleBmwOem:      FM metallic strike + L/R micro-detune + stereo cabin early reflections
+//                        (TJA D4->D5 ON / OFF-5 A4->D4 OFF, Overspeed SP-2 D5->F#5, Preview E4->G4).
+// Pure header (C++98/C++0x compatible, -fno-exceptions -fno-rtti).
 
 #include "f11_alert.hpp"
 #include <math.h>
@@ -13,66 +16,93 @@ namespace f11audio {
 
 enum { SAMPLE_RATE = 48000 };
 
+enum Style {
+    kStyleGongClassic = 0,
+    kStyleBmwOem      = 1
+};
+
 struct Note {
     double freqHz;
     int startMs;
     int durMs;
     double gain;
+    double dec;
 };
 
-inline void motifFor(int toneId, std::vector<Note>& notes) {
-    notes.clear();
+inline Note makeNote(double freqHz, int startMs, int durMs, double gain, double dec) {
     Note n;
+    n.freqHz = freqHz;
+    n.startMs = startMs;
+    n.durMs = durMs;
+    n.gain = gain;
+    n.dec = dec;
+    return n;
+}
+
+inline Style motifFor(int toneId, std::vector<Note>& notes) {
+    notes.clear();
     switch (toneId) {
-        case f11alert::kAlertWarmupDone:     // Warm rising 2-note chime (C5 -> G5)
-        case f11alert::kAlertDpfStart:
-            n.freqHz = 523.25; n.startMs = 0;   n.durMs = 170; n.gain = 0.85; notes.push_back(n);
-            n.freqHz = 783.99; n.startMs = 150; n.durMs = 280; n.gain = 1.00; notes.push_back(n);
-            break;
-        case f11alert::kAlertTjaOn:          // Crisp ascending (E5 -> A5)
-            n.freqHz = 659.25; n.startMs = 0;   n.durMs = 140; n.gain = 0.85; notes.push_back(n);
-            n.freqHz = 880.00; n.startMs = 120; n.durMs = 220; n.gain = 1.00; notes.push_back(n);
-            break;
-        case f11alert::kAlertTjaOff:         // Gentle descending (A5 -> E5)
-            n.freqHz = 880.00; n.startMs = 0;   n.durMs = 140; n.gain = 0.80; notes.push_back(n);
-            n.freqHz = 659.25; n.startMs = 120; n.durMs = 240; n.gain = 0.90; notes.push_back(n);
-            break;
-        case f11alert::kAlertDpfEnd:         // Warm resolving descending (G5 -> C5)
-            n.freqHz = 783.99; n.startMs = 0;   n.durMs = 160; n.gain = 0.85; notes.push_back(n);
-            n.freqHz = 523.25; n.startMs = 145; n.durMs = 300; n.gain = 1.00; notes.push_back(n);
-            break;
-        case f11alert::kAlertColdOverload:   // Urgent warning double-chime (A5 - A5)
+        case f11alert::kAlertWarmupDone:     // Luxury 3-chord strum (C4-E4-G4, classic BMW Gong)
+        case f11alert::kAlertTurboCooldown:
+        case f11alert::kAlertDpfSoon:
+            notes.push_back(makeNote(261.63, 0,   580, 0.62, 3.8));
+            notes.push_back(makeNote(329.63, 22,  560, 0.55, 4.0));
+            notes.push_back(makeNote(392.00, 44,  540, 0.55, 4.2));
+            return kStyleGongClassic;
+
+        case f11alert::kAlertColdOverload:   // Heavy double-tap warning (F4 - F4, classic BMW Gong)
         case f11alert::kAlertLowVolt:
         case f11alert::kAlertOvertemp:
         case f11alert::kAlertDpfPark:
-            n.freqHz = 880.00; n.startMs = 0;   n.durMs = 180; n.gain = 1.00; notes.push_back(n);
-            n.freqHz = 880.00; n.startMs = 220; n.durMs = 260; n.gain = 1.00; notes.push_back(n);
-            break;
-        case f11alert::kAlertOverspeed:      // Quick attention alert (G5 -> C6)
-            n.freqHz = 783.99; n.startMs = 0;   n.durMs = 120; n.gain = 0.95; notes.push_back(n);
-            n.freqHz = 1046.5; n.startMs = 130; n.durMs = 180; n.gain = 1.00; notes.push_back(n);
-            break;
-        case f11alert::kAlertTurboCooldown:  // Gentle single advisory chime (F5)
-        case f11alert::kAlertDpfSoon:
-            n.freqHz = 698.46; n.startMs = 0;   n.durMs = 320; n.gain = 0.85; notes.push_back(n);
-            break;
-        case f11alert::kAlertPreview:        // Settings volume preview (E5 -> G5)
-            n.freqHz = 659.25; n.startMs = 0;   n.durMs = 130; n.gain = 0.80; notes.push_back(n);
-            n.freqHz = 783.99; n.startMs = 110; n.durMs = 210; n.gain = 0.90; notes.push_back(n);
-            break;
+            notes.push_back(makeNote(349.23, 0,   320, 1.00, 4.5));
+            notes.push_back(makeNote(349.23, 250, 480, 1.00, 4.5));
+            return kStyleGongClassic;
+
+        case f11alert::kAlertDpfStart:       // BMW modern resolving chord L ON (F+C -> G+C)
+            notes.push_back(makeNote(349.23, 0,   180, 0.56, 6.0));
+            notes.push_back(makeNote(523.25, 0,   620, 0.52, 3.8));
+            notes.push_back(makeNote(392.00, 150, 480, 0.64, 4.2));
+            return kStyleGongClassic;
+
+        case f11alert::kAlertDpfEnd:         // BMW modern resolving chord L OFF (G+D -> E)
+            notes.push_back(makeNote(392.00, 0,   180, 0.52, 6.8));
+            notes.push_back(makeNote(587.33, 0,   160, 0.44, 7.5));
+            notes.push_back(makeNote(329.63, 140, 400, 0.72, 4.8));
+            return kStyleGongClassic;
+
+        case f11alert::kAlertTjaOn:          // Acoustic D4 -> D5 octave spread (bmw_oem stereo)
+            notes.push_back(makeNote(293.66, 0,   340, 0.84, 5.2));
+            notes.push_back(makeNote(587.33, 55,  320, 0.62, 5.6));
+            return kStyleBmwOem;
+
+        case f11alert::kAlertTjaOff:         // OFF-5 smooth 5th drop A4 -> D4 (bmw_oem stereo)
+            notes.push_back(makeNote(440.00, 0,   220, 0.80, 6.2));
+            notes.push_back(makeNote(293.66, 105, 350, 0.92, 5.2));
+            return kStyleBmwOem;
+
+        case f11alert::kAlertOverspeed:      // SP-2 BMW OEM 2-stage D5 -> F#5 (bmw_oem stereo)
+            notes.push_back(makeNote(587.33, 0,   190, 0.94, 6.5));
+            notes.push_back(makeNote(739.99, 145, 310, 1.00, 5.0));
+            return kStyleBmwOem;
+
+        case f11alert::kAlertPreview:        // Settings volume preview E4 -> G4 (bmw_oem stereo)
+            notes.push_back(makeNote(329.63, 0,   210, 0.86, 6.0));
+            notes.push_back(makeNote(392.00, 115, 320, 0.96, 4.8));
+            return kStyleBmwOem;
+
         default:
-            break;
+            return kStyleGongClassic;
     }
 }
 
-// Synthesize interleaved stereo int16 PCM (L, R, L, R...) with 15 ms cosine attack/release.
+// Synthesize interleaved stereo int16 PCM (L, R, L, R...).
 // Returns number of stereo frames generated (0 when volPct <= 0 or unknown toneId).
 inline size_t synthChimeStereo(int toneId, int volPct, std::vector<int16_t>& outPcm) {
     outPcm.clear();
     if (volPct <= 0) return 0;
     if (volPct > 100) volPct = 100;
     std::vector<Note> notes;
-    motifFor(toneId, notes);
+    const Style style = motifFor(toneId, notes);
     if (notes.empty()) return 0;
 
     int endMs = 0;
@@ -80,39 +110,85 @@ inline size_t synthChimeStereo(int toneId, int volPct, std::vector<int16_t>& out
         int e = notes[i].startMs + notes[i].durMs;
         if (e > endMs) endMs = e;
     }
-    const int leadMs = 80;
-    const int tailMs = 180;
+    const int leadMs = 60;
+    const int tailMs = 200;
     const size_t totalFrames = (size_t)(((long long)(leadMs + endMs + tailMs) * SAMPLE_RATE) / 1000LL);
-    outPcm.assign(totalFrames * 2u, 0);
+    std::vector<double> rawL(totalFrames, 0.0);
+    std::vector<double> rawR(totalFrames, 0.0);
 
-    const double master = 13500.0 * ((double)volPct / 100.0);
+    const double master = (style == kStyleBmwOem ? 16500.0 : 14500.0) * ((double)volPct / 100.0);
+    const double pi  = 3.141592653589793;
     const double pi2 = 6.283185307179586;
-    const double atkSec = 0.015;
-    const double relSec = 0.060;
 
     for (size_t ni = 0; ni < notes.size(); ++ni) {
         const Note& nt = notes[ni];
         const size_t f0 = (size_t)(((long long)(leadMs + nt.startMs) * SAMPLE_RATE) / 1000LL);
         const size_t fn = (size_t)(((long long)nt.durMs * SAMPLE_RATE) / 1000LL);
         const double durSec = (double)nt.durMs / 1000.0;
+
         for (size_t k = 0; k < fn && f0 + k < totalFrames; ++k) {
             const double t = (double)k / (double)SAMPLE_RATE;
+            double sigL = 0.0;
+            double sigR = 0.0;
             double env = 1.0;
-            if (t < atkSec) env = 0.5 * (1.0 - cos(3.141592653589793 * t / atkSec));
-            else if (t > durSec - relSec) {
-                double rem = durSec - t;
-                if (rem < 0.0) rem = 0.0;
-                env = 0.5 * (1.0 - cos(3.141592653589793 * rem / relSec));
+
+            if (style == kStyleBmwOem) {
+                const double atk = (t < 0.002) ? (t / 0.002) : 1.0;
+                double rel = 1.0;
+                if (t > durSec - 0.025) {
+                    rel = (durSec - t) / 0.025;
+                    if (rel < 0.0) rel = 0.0;
+                }
+                env = atk * (0.42 * exp(-t * 11.0) + 0.58 * exp(-t * nt.dec)) * rel;
+                const double wL = pi2 * nt.freqHz * 1.0007 * t;
+                const double wR = pi2 * nt.freqHz * 0.9993 * t;
+                const double fmL = 1.15 * exp(-t * 28.0) * sin(2.0 * wL) +
+                                   0.35 * exp(-t * 45.0) * sin(3.01 * wL);
+                const double fmR = 1.15 * exp(-t * 28.0) * sin(2.0 * wR) +
+                                   0.35 * exp(-t * 45.0) * sin(3.01 * wR);
+                sigL = (sin(wL + fmL) + 0.18 * exp(-t * 14.0) * sin(2.0 * wL) +
+                        0.05 * exp(-t * 32.0) * sin(4.02 * wL)) / 1.25;
+                sigR = (sin(wR + fmR) + 0.18 * exp(-t * 14.0) * sin(2.0 * wR) +
+                        0.05 * exp(-t * 32.0) * sin(4.02 * wR)) / 1.25;
+            } else {
+                const double atk = (t < 0.008) ? 0.5 * (1.0 - cos(pi * t / 0.008)) : 1.0;
+                double rel = 1.0;
+                if (t > durSec - 0.030) {
+                    rel = (durSec - t) / 0.030;
+                    if (rel < 0.0) rel = 0.0;
+                }
+                env = atk * exp(-t * nt.dec) * rel;
+                const double w = pi2 * nt.freqHz * t;
+                const double m = (sin(w) + 0.35 * sin(2.0 * w) * exp(-t * 6.0) +
+                                  0.14 * sin(3.0 * w) * exp(-t * 10.0) +
+                                  0.06 * sin(0.5 * w)) / 1.4;
+                sigL = m;
+                sigR = m;
             }
-            const double w = pi2 * nt.freqHz * t;
-            const double sig = (sin(w) + 0.28 * sin(2.0 * w) + 0.08 * sin(3.0 * w)) / 1.36;
-            double sample = (double)outPcm[(f0 + k) * 2u] + sig * env * nt.gain * master;
-            if (sample > 32767.0) sample = 32767.0;
-            if (sample < -32768.0) sample = -32768.0;
-            int16_t s = (int16_t)sample;
-            outPcm[(f0 + k) * 2u] = s;
-            outPcm[(f0 + k) * 2u + 1u] = s;
+
+            rawL[f0 + k] += sigL * env * nt.gain * master;
+            rawR[f0 + k] += sigR * env * nt.gain * master;
         }
+    }
+
+    outPcm.assign(totalFrames * 2u, 0);
+    const size_t d1 = 912;   // 19 ms @ 48 kHz
+    const size_t d2 = 1584;  // 33 ms @ 48 kHz
+    const bool useEr = (style == kStyleBmwOem);
+
+    for (size_t i = 0; i < totalFrames; ++i) {
+        double l = rawL[i];
+        double r = rawR[i];
+        if (useEr) {
+            if (i >= d1) { l += rawR[i - d1] * 0.11; r += rawL[i - d1] * 0.11; }
+            if (i >= d2) { l += rawL[i - d2] * 0.06; r += rawR[i - d2] * 0.06; }
+        }
+        if (l > 32767.0) l = 32767.0;
+        else if (l < -32768.0) l = -32768.0;
+        if (r > 32767.0) r = 32767.0;
+        else if (r < -32768.0) r = -32768.0;
+        outPcm[i * 2u]      = (int16_t)l;
+        outPcm[i * 2u + 1u] = (int16_t)r;
     }
     return totalFrames;
 }
