@@ -284,7 +284,11 @@ int main() {
         checkInt("cold_overload_clear", (int)tr.update(cs, 3500, true), (int)f11hud::kColdWarming);
         cs.rpm = 250.0; cs.boostBar = 1.0;
         checkInt("cold_eng_off_guard", (int)tr.update(cs, 5000, true), (int)f11hud::kColdWarming);
-        cs.coolantC = 65; cs.oilC = 70.0; cs.rpm = 1200.0; cs.boostBar = 0.1;
+        cs.coolantC = 74; cs.oilC = 70.0; cs.rpm = 1200.0; cs.boostBar = 0.1;
+        checkInt("cold_wait_clt_75", (int)tr.update(cs, 5500, true), (int)f11hud::kColdWarming);
+        cs.coolantC = 75; cs.oilC = 69.0;
+        checkInt("cold_wait_oil_70", (int)tr.update(cs, 5800, true), (int)f11hud::kColdWarming);
+        cs.coolantC = 75; cs.oilC = 70.0;
         checkInt("cold_warm_ready_start", (int)tr.update(cs, 6000, true), (int)f11hud::kColdWarmReady);
         checkInt("cold_warm_ready_mid", (int)tr.update(cs, 8999, true), (int)f11hud::kColdWarmReady);
         checkInt("cold_warm_ready_end", (int)tr.update(cs, 9000, true), (int)f11hud::kColdNone);

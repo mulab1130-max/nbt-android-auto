@@ -95,6 +95,21 @@ inline Style motifFor(int toneId, std::vector<Note>& notes) {
     }
 }
 
+inline double softclip(double x, double ceil, double knee) {
+    const double t = knee * ceil;
+    const double r = ceil - t;
+    const double a = x < 0.0 ? -x : x;
+    if (a <= t) return x;
+    const double u = (a - t) / r;
+    double y;
+    if (u >= 3.0) y = ceil;
+    else {
+        const double u2 = u * u;
+        y = t + r * (u * (27.0 + u2) / (27.0 + 9.0 * u2));
+    }
+    return x < 0.0 ? -y : y;
+}
+
 // Synthesize interleaved stereo int16 PCM (L, R, L, R...).
 // Returns number of stereo frames generated (0 when volPct <= 0 or unknown toneId).
 inline size_t synthChimeStereo(int toneId, int volPct, std::vector<int16_t>& outPcm) {
@@ -116,7 +131,7 @@ inline size_t synthChimeStereo(int toneId, int volPct, std::vector<int16_t>& out
     std::vector<double> rawL(totalFrames, 0.0);
     std::vector<double> rawR(totalFrames, 0.0);
 
-    const double master = (style == kStyleBmwOem ? 16500.0 : 14500.0) * ((double)volPct / 100.0);
+    const double master = (style == kStyleBmwOem ? 30500.0 : 27500.0) * ((double)volPct / 100.0);
     const double pi  = 3.141592653589793;
     const double pi2 = 6.283185307179586;
 
@@ -183,6 +198,8 @@ inline size_t synthChimeStereo(int toneId, int volPct, std::vector<int16_t>& out
             if (i >= d1) { l += rawR[i - d1] * 0.11; r += rawL[i - d1] * 0.11; }
             if (i >= d2) { l += rawL[i - d2] * 0.06; r += rawR[i - d2] * 0.06; }
         }
+        l = softclip(l, 31500.0, 0.82);
+        r = softclip(r, 31500.0, 0.82);
         if (l > 32767.0) l = 32767.0;
         else if (l < -32768.0) l = -32768.0;
         if (r > 32767.0) r = 32767.0;

@@ -26,6 +26,15 @@ try {
     $work = Split-Path $lib
     qcc.exe "-V4.4.2,gcc_ntox86" -O2 -Wall -Wextra "-Wc,-std=gnu99" "-I$lib/include" "-I$work/ffmpeg" "$root/src/android_auto/decoder/nbt_decoder.c" "$lib/libavcodec.a" "$lib/libavutil.a" -lm -o "$out/nbt_decoder"
     if ($LASTEXITCODE) { throw 'AA decoder build failed' }
+    if ((Test-Path "$work/libnbt_aa_core.a") -and (Test-Path "$work/oneplus_aoa.o") -and (Test-Path "$work/core/aa_cryptor.o")) {
+        Push-Location "$root/src/android_auto"
+        try {
+            qcc.exe "-V4.4.2,gcc_ntox86_cpp" -lang-c++ -O1 -Wall -D_QNX_SOURCE "-Wc,-std=gnu++0x" "-I$work/mbedtls-3.6.7/include" "-I$work/reference/src" "-I$work/reference/include" aa_video_capture.cpp aa_media_out.cpp aa_mic.cpp tls_usb_probe.cpp "$work/oneplus_aoa.o" "$work/core/aa_cryptor.o" "$work/libnbt_aa_core.a" "$work/mbedtls-3.6.7/library/libmbedtls.a" "$work/mbedtls-3.6.7/library/libmbedx509.a" "$work/mbedtls-3.6.7/library/libmbedcrypto.a" -lsocket -lm -lusbdi -o "$out/oneplus_native"
+            if ($LASTEXITCODE) { throw 'oneplus_native build failed' }
+        } finally { Pop-Location }
+    } else {
+        throw 'Missing prebuilt oneplus_native archives in latest qnx-build work dir'
+    }
     qcc.exe "-V4.4.2,gcc_ntox86" -O2 -Wall -Wextra -fPIC "-Wc,-std=gnu99" -c "$root/src/idrive/f11_diag/qrcodegen.c" -o "$out/qrcodegen.o"
     if ($LASTEXITCODE) { throw 'qrcodegen build failed' }
     foreach ($entry in @(@(1,'Dpf'),@(2,'Dtc'),@(3,'Drive'),@(4,'Xdrive'))) {

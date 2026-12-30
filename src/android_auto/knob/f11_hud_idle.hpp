@@ -740,7 +740,7 @@ struct ColdTracker {
                 warmReadyUntilMs = -1;
             }
         } else {
-            if ((!s.hasCoolant || s.coolantC >= 65) && (!s.hasOil || s.oilC >= 70.0)) {
+            if ((!s.hasCoolant || s.coolantC >= 75) && (!s.hasOil || s.oilC >= 70.0)) {
                 isCold = false;
                 isOverload = false;
                 overloadSinceMs = -1;

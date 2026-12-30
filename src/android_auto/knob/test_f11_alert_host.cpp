@@ -53,9 +53,14 @@ static void test_alert_triggers() {
     assert(eng.update(in, cfg, 22000) == f11alert::kAlertColdOverload);
     in.coldLevel = f11hud::kColdNone;
 
-    // 5. Warmup complete (cold <65 -> >=75)
+    // 5. Warmup complete fires ONCE on unified ColdTracker::kColdWarmReady rising edge (CLT>=75 && OIL>=70)
     in.cold.coolantC = 76;
+    in.coldLevel = f11hud::kColdWarming;
+    assert(eng.update(in, cfg, 28000) == f11alert::kAlertNone); // oil still warming
+    in.coldLevel = f11hud::kColdWarmReady;
     assert(eng.update(in, cfg, 30000) == f11alert::kAlertWarmupDone);
+    assert(eng.update(in, cfg, 31000) == f11alert::kAlertNone); // no repeat while still kColdWarmReady
+    in.coldLevel = f11hud::kColdNone;
 
     // 6. Low voltage sustained >= 3s while running
     in.extra.battV = 11.8;
@@ -123,7 +128,7 @@ static void test_icons_and_audio() {
             int a = abs((int)pcm[k]);
             if (a > peak) peak = a;
         }
-        assert(peak > 1500 && peak <= 22000);
+        assert(peak > 3000 && peak <= 31600);
         // True stereo check for bmw_oem tones (L/R micro-detune + early reflection)
         if (allIds[i] == f11alert::kAlertTjaOn || allIds[i] == f11alert::kAlertTjaOff ||
             allIds[i] == f11alert::kAlertOverspeed) {
@@ -147,14 +152,16 @@ static void test_icons_and_audio() {
         }
         assert(stereoDiff);
     }
-    // Volume scaling check (50% peak < 100% peak)
-    std::vector<int16_t> p50, p100;
-    f11audio::synthChimeStereo(f11alert::kAlertPreview, 50, p50);
+    // Volume scaling check (30% vs 60% linear below soft-clip knee, and 100% > 60% <= 31600)
+    std::vector<int16_t> p30, p60, p100;
+    f11audio::synthChimeStereo(f11alert::kAlertPreview, 30, p30);
+    f11audio::synthChimeStereo(f11alert::kAlertPreview, 60, p60);
     f11audio::synthChimeStereo(f11alert::kAlertPreview, 100, p100);
-    int m50 = 0, m100 = 0;
-    for (size_t k = 0; k < p50.size(); ++k) if (abs((int)p50[k]) > m50) m50 = abs((int)p50[k]);
+    int m30 = 0, m60 = 0, m100 = 0;
+    for (size_t k = 0; k < p30.size(); ++k) if (abs((int)p30[k]) > m30) m30 = abs((int)p30[k]);
+    for (size_t k = 0; k < p60.size(); ++k) if (abs((int)p60[k]) > m60) m60 = abs((int)p60[k]);
     for (size_t k = 0; k < p100.size(); ++k) if (abs((int)p100[k]) > m100) m100 = abs((int)p100[k]);
-    assert(m50 > 0 && m100 > m50 && abs(m100 - m50 * 2) < 10);
+    assert(m30 > 0 && m60 > m30 && abs(m60 - m30 * 2) < 15 && m100 > m60 && m100 <= 31600);
     puts("PASS 12 large HUD icon bounds + chime PCM synthesis & volume scaling");
 }
 

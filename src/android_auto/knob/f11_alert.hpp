@@ -127,8 +127,7 @@ struct AlertInputs {
 
 struct AlertEngine {
     long long startedMs;
-    bool warmupArmed;      // armed once CLT < 65C is observed
-    bool warmupDoneFired;
+    bool prevWarmReady;    // mirrors ColdTracker::kColdWarmReady (CLT>=75 && OIL>=70)
     bool prevColdOverload;
     long long coldOverloadLastMs;
     long long lowVoltSinceMs;
@@ -156,8 +155,7 @@ struct AlertEngine {
 
     void reset(long long nowMs) {
         startedMs = nowMs;
-        warmupArmed = false;
-        warmupDoneFired = false;
+        prevWarmReady = false;
         prevColdOverload = false;
         coldOverloadLastMs = -1000000LL;
         lowVoltSinceMs = -1;
@@ -191,7 +189,7 @@ struct AlertEngine {
         long long dur = 4000LL;
         switch (id) {
             case kAlertWarmupDone:
-                b.topText = "\xEC\x98\x88\xEC\x97\xB4 \xEC\x99\x84\xEB\xA3\x8C 75C"; // 예열 완료 75C
+                b.topText = "\xEC\x98\x88\xEC\x97\xB4 \xEC\x99\x84\xEB\xA3\x8C"; // 예열 완료
                 break;
             case kAlertColdOverload:
                 b.topText = "!!\xEB\x83\x89\xEA\xB0\x84 \xEB\xB6\x80\xED\x95\x98 \xEC\xA3\xBC\xEC\x9D\x98!!"; // !!냉간 부하 주의!!
@@ -285,20 +283,16 @@ struct AlertEngine {
         }
         prevCamOver = in.camOverLimit;
 
-        // 3) Warmup done (CLT < 65C observed, then reaches >= 75C)
-        if (in.cold.valid && in.cold.hasCoolant) {
-            if (in.cold.coolantC < 65) {
-                warmupArmed = true;
-                warmupDoneFired = false;
-            } else if (warmupArmed && !warmupDoneFired && in.cold.coolantC >= 75) {
-                warmupDoneFired = true;
-                if (fired == kAlertNone && pastGrace && cfg.enabled(kAlertWarmupDone)) {
-                    fired = kAlertWarmupDone;
-                    snprintf(dTag, sizeof(dTag), "%d", in.cold.coolantC);
-                    strcpy(uTag, "C");
-                }
+        // 3) Warmup done (unified with ColdTracker: rising edge of kColdWarmReady, CLT>=75 && OIL>=70)
+        const bool isWarmReady = (in.coldLevel == f11hud::kColdWarmReady);
+        if (isWarmReady && !prevWarmReady) {
+            if (fired == kAlertNone && pastGrace && cfg.enabled(kAlertWarmupDone)) {
+                fired = kAlertWarmupDone;
+                snprintf(dTag, sizeof(dTag), "%d", in.cold.hasCoolant ? in.cold.coolantC : 75);
+                strcpy(uTag, "C");
             }
         }
+        prevWarmReady = isWarmReady;
 
         // 4) Cold overload rising edge
         const bool isColdOv = (in.coldLevel == f11hud::kColdOverload);
@@ -478,10 +472,10 @@ inline void appendThermo(std::vector<f11hud::Poly>& out, int cx, f11hud::IdleCol
 }
 
 inline void appendWarningTriangle(std::vector<f11hud::Poly>& out, f11hud::IdleColorRole role) {
-    // Bold triangle outline: apex (86,30), bottom-left (46,104), bottom-right (126,104)
-    out.push_back(f11hud::withRole(f11hud::makeQuad4(f11hud::Pt(86, 30), f11hud::Pt(92, 34), f11hud::Pt(54, 104), f11hud::Pt(46, 104)), role));
-    out.push_back(f11hud::withRole(f11hud::makeQuad4(f11hud::Pt(86, 30), f11hud::Pt(80, 34), f11hud::Pt(118, 104), f11hud::Pt(126, 104)), role));
-    out.push_back(f11hud::withRole(f11hud::makeQuad(46, 97, 126, 104), role));
+    // Clean non-crossing mitered triangle: outer apex (86,26), bottom-left (42,104), bottom-right (130,104)
+    out.push_back(f11hud::withRole(f11hud::makeQuad4(f11hud::Pt(86, 26), f11hud::Pt(86, 41), f11hud::Pt(55, 97), f11hud::Pt(42, 104)), role));
+    out.push_back(f11hud::withRole(f11hud::makeQuad4(f11hud::Pt(86, 26), f11hud::Pt(130, 104), f11hud::Pt(117, 97), f11hud::Pt(86, 41)), role));
+    out.push_back(f11hud::withRole(f11hud::makeQuad4(f11hud::Pt(42, 104), f11hud::Pt(55, 97), f11hud::Pt(117, 97), f11hud::Pt(130, 104)), role));
 }
 
 inline void appendDpfBox(std::vector<f11hud::Poly>& out, f11hud::IdleColorRole role) {
@@ -505,14 +499,19 @@ inline std::vector<f11hud::Poly> alertIconPolys(AlertId id) {
             break;
         case kAlertColdOverload:
             appendWarningTriangle(out, warn);
-            appendExcl(out, 86, 52, 91, 4, warn);
+            out.push_back(f11hud::withRole(f11hud::makeQuad(83, 57, 89, 78), warn)); // stem (>=5px inner margin)
+            out.push_back(f11hud::withRole(f11hud::makeQuad(83, 84, 89, 91), warn)); // dot
             break;
         case kAlertOvertemp:
-            appendThermo(out, 68, warn);
-            // Heat waves right of thermometer
-            out.push_back(f11hud::withRole(f11hud::makeQuad(94, 38, 100, 74), warn));
-            out.push_back(f11hud::withRole(f11hud::makeQuad(108, 44, 114, 80), warn));
-            appendExcl(out, 112, 82, 104, 3, warn);
+            // Thermometer at cx=64 + bold '!' at cx=106
+            out.push_back(f11hud::withRole(f11hud::makeQuad(58, 32, 70, 76), warn));   // stem
+            out.push_back(f11hud::withRole(f11hud::makeQuad(50, 76, 78, 96), warn));   // bulb wide
+            out.push_back(f11hud::withRole(f11hud::makeQuad(54, 70, 74, 102), warn));  // bulb tall
+            out.push_back(f11hud::withRole(f11hud::makeQuad(72, 40, 82, 45), warn));   // tick 1
+            out.push_back(f11hud::withRole(f11hud::makeQuad(72, 52, 82, 57), warn));   // tick 2
+            out.push_back(f11hud::withRole(f11hud::makeQuad(72, 64, 82, 69), warn));   // tick 3
+            out.push_back(f11hud::withRole(f11hud::makeQuad(102, 38, 110, 74), warn)); // bold '!' stem
+            out.push_back(f11hud::withRole(f11hud::makeQuad(102, 82, 110, 92), warn)); // bold '!' dot
             break;
         case kAlertLowVolt:
             // Large car battery outline + terminals + bold '!'

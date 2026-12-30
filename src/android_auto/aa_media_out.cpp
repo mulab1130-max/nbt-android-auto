@@ -10,8 +10,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <vector>
 
 #include "../carplay/hq_resample.h"
+#include "knob/f11_alert_audio.hpp"
 
 namespace nbt {
 namespace mediaout {
@@ -148,6 +150,15 @@ open_t a_open; handle_t a_notify; close_t a_close; getbuf_t a_getbuf; write_t a_
 double g_duck = 1.0;               // media level: 1 normal, kDuck while a prompt / system sound plays
 const double kDuck = 0.25;         // about -12 dB
 const double kDuckStep = 1.0 / 2400;   // 50 ms ramp
+const char* const kAlertFile = "/fs/ram3/nbt-f11-alert";
+std::vector<int16_t> g_alertPcm;   // interleaved 48 kHz stereo F11 alert buffer (under g_mx)
+size_t g_alertPos = 0;             // current sample index (stereo pairs = g_alertPos / 2)
+double g_alertDuck = 1.0;          // 1.0 normal, 0.30 while F11 alert plays
+const double kAlertDuck = 0.30;
+const double kAlertDuckDown = 1.0 / 1200.0;  // ~25 ms ramp down
+const double kAlertDuckUp = 1.0 / 12000.0;   // ~250 ms ramp up
+volatile bool g_mixAlertOnMain = false;
+int carSource();
 
 ConsumedFn g_consumed = 0;
 void* g_consumedUser = 0;
@@ -320,6 +331,7 @@ void* gainPoll(void*) {
     int last = 4096;
     bool wasLive = false;
     int flashTicks = 0;
+    long lastAlertSeq = -1;
     while (!g_stop) {
         char b[16] = {0};
         bool have = false, got = false;
@@ -342,6 +354,39 @@ void* gainPoll(void*) {
             if (g != last) { printf("AA_MEDIA_OUT audio gain: x%.2f (%s)\n", g / 4096.0, got ? b : "0 dB"); last = g; }
             g_gainQ12 = g;
         }
+        if (FILE* af = fopen(kAlertFile, "r")) {
+            char aline[64] = {0};
+            if (fgets(aline, sizeof(aline), af)) {
+                long seq = 0; int tone = 0, vol = 0;
+                if (sscanf(aline, "%ld %d %d", &seq, &tone, &vol) == 3) {
+                    if (lastAlertSeq < 0) {
+                        lastAlertSeq = seq;
+                    } else if (seq != lastAlertSeq) {
+                        lastAlertSeq = seq;
+                        if (tone > 0 && vol > 0) {
+                            const int src = carSource();
+                            const bool onMain = g_mixAlertOnMain && (src == -1 || src == (int)g_aaSource);
+                            const bool onPrompt = (src != -1 && src != (int)g_aaSource) && access(kPromptReq, F_OK) == 0;
+                            if (onMain || onPrompt) {
+                                std::vector<int16_t> tmp;
+                                const size_t frames = f11audio::synthChimeStereo(tone, vol > 100 ? 100 : vol, tmp);
+                                if (frames > 0) {
+                                    pthread_mutex_lock(&g_mx);
+                                    g_alertPcm.swap(tmp);
+                                    g_alertPos = 0;
+                                    pthread_mutex_unlock(&g_mx);
+                                    printf("AA_MEDIA_OUT F11 alert mixed: tone=%d vol=%d frames=%u (%s)\n",
+                                           tone, vol, (unsigned)frames, onMain ? "main" : "prompt");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            fclose(af);
+        } else if (lastAlertSeq < 0) {
+            lastAlertSeq = 0;
+        }
         --flashTicks;
         usleep(50000);
     }
@@ -350,12 +395,14 @@ void* gainPoll(void*) {
 
 double g_mFade = 0.0, g_mLastL = 0.0, g_mLastR = 0.0, g_mTailL = 0.0, g_mTailR = 0.0;
 
-// main output: media, plus guidance / system unless they go elsewhere
+// main output: media, plus guidance / system unless they go elsewhere, plus ducked F11 alert chime
 void mixMain(int16_t* o, size_t frames) {
     const int gain = g_gainQ12;
+    const bool playAlert = g_mixAlertOnMain;
     pthread_mutex_lock(&g_mx);
     for (size_t i = 0; i < frames; ++i) {
         int ml = 0, mr = 0, gl = 0, gr = 0, sl = 0, sr = 0;
+        int al = 0, ar = 0;
         const bool m = !(g_voiceMedia && g_elsewhere) && g_s[S_MEDIA].take(ml, mr);   // else on the prompt output
         bool g = false, s = false;
         if (!g_elsewhere) { g = g_s[S_GUIDE].take(gl, gr); s = g_s[S_SYSTEM].take(sl, sr); }
@@ -364,6 +411,21 @@ void mixMain(int16_t* o, size_t frames) {
         else if (!prompt && g_duck < 1.0) {
             g_duck += kDuckStep / 10;   // slower back up (0.5 s)
             if (g_duck > 1.0) g_duck = 1.0;   // exactly 1 (2026-12-13), whatever the rounding of the steps
+        }
+        bool alertOn = false;
+        if (playAlert && g_alertPos + 1 < g_alertPcm.size()) {
+            al = (int)g_alertPcm[g_alertPos];
+            ar = (int)g_alertPcm[g_alertPos + 1];
+            g_alertPos += 2;
+            alertOn = true;
+            if (g_alertPos + 1 >= g_alertPcm.size()) { g_alertPcm.clear(); g_alertPos = 0; }
+        }
+        if (alertOn && g_alertDuck > kAlertDuck) {
+            g_alertDuck -= kAlertDuckDown;
+            if (g_alertDuck < kAlertDuck) g_alertDuck = kAlertDuck;
+        } else if (!alertOn && g_alertDuck < 1.0) {
+            g_alertDuck += kAlertDuckUp;
+            if (g_alertDuck > 1.0) g_alertDuck = 1.0;
         }
         if (m) {
             if (g_s[S_MEDIA].cutFlag) {
@@ -387,15 +449,23 @@ void mixMain(int16_t* o, size_t frames) {
             g_mTailL = g_mLastL;
             g_mTailR = g_mLastR;
         }
+        const double effMediaDuck = (g_duck < g_alertDuck) ? g_duck : g_alertDuck;
+        const double guideDuck = 0.55 + 0.45 * g_alertDuck;
         int l, r;
-        if (m && g_mFade == 1.0 && g_duck == 1.0) {
-            l = ml + gl + sl;   // what the line below gives then (x 1.0 + tail x 0.0), without two float to int
+        if (m && g_mFade == 1.0 && effMediaDuck == 1.0 && g_alertDuck == 1.0) {
+            l = ml + gl + sl;
             r = mr + gr + sr;
         } else {
-            l = (int)(g_mLastL * g_duck) + gl + sl;
-            r = (int)(g_mLastR * g_duck) + gr + sr;
+            l = (int)(g_mLastL * effMediaDuck) + (int)((gl + sl) * guideDuck);
+            r = (int)(g_mLastR * effMediaDuck) + (int)((gr + sr) * guideDuck);
         }
         g_mainLim.process(l, r, gain);
+        if (alertOn) {
+            double fl = GainLimiter::softclip((double)l + (double)al, 32000.0, 0.88);
+            double fr = GainLimiter::softclip((double)r + (double)ar, 32000.0, 0.88);
+            l = (int)(fl >= 0.0 ? fl + 0.5 : fl - 0.5);
+            r = (int)(fr >= 0.0 ? fr + 0.5 : fr - 0.5);
+        }
         clamp(l); clamp(r);
         o[2 * i] = (int16_t)l; o[2 * i + 1] = (int16_t)r;
     }
@@ -409,12 +479,36 @@ void mixPrompt(int16_t* o, size_t frames) {
     const int gain = g_gainQ12;
     for (size_t i = 0; i < frames; ++i) {
         int gl = 0, gr = 0, sl = 0, sr = 0, ml = 0, mr = 0;
+        int al = 0, ar = 0;
+        bool alertOn = false;
         if (go) {
             g_s[S_GUIDE].take(gl, gr); g_s[S_SYSTEM].take(sl, sr);
             if (g_voiceMedia) g_s[S_MEDIA].take(ml, mr);
+            if (g_alertPos + 1 < g_alertPcm.size()) {
+                al = (int)g_alertPcm[g_alertPos];
+                ar = (int)g_alertPcm[g_alertPos + 1];
+                g_alertPos += 2;
+                alertOn = true;
+                if (g_alertPos + 1 >= g_alertPcm.size()) { g_alertPcm.clear(); g_alertPos = 0; }
+            }
+            if (alertOn && g_alertDuck > kAlertDuck) {
+                g_alertDuck -= kAlertDuckDown;
+                if (g_alertDuck < kAlertDuck) g_alertDuck = kAlertDuck;
+            } else if (!alertOn && g_alertDuck < 1.0) {
+                g_alertDuck += kAlertDuckUp;
+                if (g_alertDuck > 1.0) g_alertDuck = 1.0;
+            }
         }
-        int l = gl + sl + ml, r = gr + sr + mr;
+        const double guideDuck = 0.55 + 0.45 * g_alertDuck;
+        int l = (int)((gl + sl + ml) * guideDuck);
+        int r = (int)((gr + sr + mr) * guideDuck);
         g_promptLim.process(l, r, gain);
+        if (alertOn) {
+            double fl = GainLimiter::softclip((double)l + (double)al, 32000.0, 0.88);
+            double fr = GainLimiter::softclip((double)r + (double)ar, 32000.0, 0.88);
+            l = (int)(fl >= 0.0 ? fl + 0.5 : fl - 0.5);
+            r = (int)(fr >= 0.0 ? fr + 0.5 : fr - 0.5);
+        }
         clamp(l); clamp(r);
         o[2 * i] = (int16_t)l; o[2 * i + 1] = (int16_t)r;
     }
@@ -637,6 +731,7 @@ void* mainWriter(void*) {
                 printf("AA_MEDIA_OUT main: closed (another car source active)\n");
             }
         }
+        g_mixAlertOnMain = (g_main.h != 0);
         if (g_main.h) {
             if (pump(g_main, fill)) ++writes;
         } else {

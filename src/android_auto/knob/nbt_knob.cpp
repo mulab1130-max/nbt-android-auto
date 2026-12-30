@@ -783,6 +783,11 @@ void f11AlertIfNeeded(nbt::most::Client& most) {
         printf("[Alert] tone=%d vol=%d skipped (busy call/prompt)\n", tone, vol);
         return;
     }
+    // When Android Auto owns the main audio source, let oneplus_native mix and duck smoothly (no 0xB8 hard mute).
+    if (sessionRunning() && flagHas(kOutOpen) && g_lastSource == (int)g_auxSource) {
+        printf("[Alert] tone=%d vol=%d delegated to AA mixer (duck+mix)\n", tone, vol);
+        return;
+    }
     g_alertTone = tone;
     g_alertVol = vol > 100 ? 100 : vol;
     g_alertDone = false;
