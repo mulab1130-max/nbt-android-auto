@@ -31,6 +31,9 @@ enum {
     QR_BUF_MAX         = qrcodegen_BUFFER_LEN_FOR_VERSION(14)
 };
 
+static const uint32_t EXT_VALID_MASK    = 0x003FFFFFu; // bits 0..21 (bit 21 = signed ZF 8HP clutch adapt)
+static const uint32_t EXT_RESERVED_MASK = 0xFFC00000u; // bits 22..31 MUST stay 0
+
 static const char* const kPendingDir   = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/trips/pending";
 static const char* const kActiveFile   = "/fs/ram3/f11-trip-summary.json";
 static const char* const kMostLiveFile = "/fs/ram3/f11-most-live";
@@ -53,9 +56,30 @@ struct TripRecord {
     int has_finalized_field;
     int finalized;
     uint32_t bitmap;
-    uint32_t idle_maf_x10, odometer_km, trip_fuel_x100;
-    unsigned scanCount;
+    uint32_t ext_mask;
+    // Ext bit 0..21 fields (ext_mask bit=1 marks valid presence; missing/out-of-range keeps bit=0)
+    int32_t inj_x100[4];            // bits 0..3: -20..20 mg (svarint)
+    uint32_t inj_max_dev_x100;      // bit 4: 0..40 mg (uvarint)
+    uint32_t oil_level_x10;         // bit 5: 0..200 mm (uvarint)
+    int32_t max_fuel_temp_c;        // bit 6: -60..150 C (svarint)
+    uint32_t rail_max_dev_bar;      // bit 7: 0..2500 bar (uvarint)
+    uint32_t boost_max_dev_x100;    // bit 8: 0..5.00 bar (uvarint)
+    uint32_t idle_maf_x10;          // bit 9: 0..2000 kg/h (uvarint)
+    uint32_t ibs_v_x100;            // bit 10: 0..25.00 V (uvarint)
+    int32_t ibs_current_x10;        // bit 11: -1000..1000 A (svarint)
+    int32_t batt_temp_c;            // bit 12: -60..120 C (svarint)
+    uint32_t alt_max_a;             // bit 13: 0..400 A (uvarint)
+    uint32_t egr_x10;               // bit 14: 0..100.0 % (uvarint)
+    unsigned scanCount;             // bit 15: DTC block (1..16 x 5B)
     uint8_t scan[80];
+    uint32_t clutch_fill_mbar[5];   // bit 16: unsigned 0..20000 mbar A..E (uvarint)
+    uint32_t clutch_fast_ms[5];     // bit 16: unsigned 0..5000 ms A..E (uvarint)
+    uint32_t vtg_oil_age;           // bit 17: 0..1e9 (uvarint)
+    uint32_t vtg_wear;              // bit 18: 0..1e9 (uvarint)
+    uint32_t odometer_km;           // bit 19: 1..2000000 km (uvarint)
+    uint32_t trip_fuel_x100;        // bit 20: 0.01..200.00 L (uvarint)
+    int32_t clutch_adapt_mbar[5];   // bit 21: signed -1000..1000 mbar A..E (svarint)
+    int32_t clutch_adapt_ms[5];     // bit 21: signed -200..200 ms A..E (svarint)
     int32_t ambient_x10;
     uint32_t fuel_x10;
     uint32_t range_km;
@@ -102,6 +126,7 @@ struct QrBatch {
     int skipped_unfinalized;
     int skipped_legacy;
     int parse_errors;
+    int pruned_count;
     char latest_line[48];
     QrPage pages[MAX_QR_PAGES];
 };
@@ -299,7 +324,7 @@ static inline bool readTopNum(const char* js, const char* key, double* out) {
     char* end = NULL;
     double x = strtod(v, &end);
     if (end == v) return false;
-    if (!(x >= -10000000.0 && x <= 10000000.0)) return false;
+    if (!(x >= -10000000000.0 && x <= 10000000000.0)) return false;
     *out = x;
     return true;
 }
@@ -326,6 +351,44 @@ static inline void readTopFinalized(const char* js, int* hasField, int* isFinali
     }
 }
 
+static inline int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static inline bool parseHexByte(const char* p, uint8_t* out) {
+    int hi = hexNibble(p[0]);
+    int lo = hexNibble(p[1]);
+    if (hi < 0 || lo < 0) return false;
+    *out = (uint8_t)((hi << 4) | lo);
+    return true;
+}
+
+static inline unsigned parseDtcCodesFallback(const char* str, uint8_t* out) {
+    if (!str || !str[0]) return 0;
+    unsigned cnt = 0;
+    const char* p = str;
+    while (*p && cnt < 16) {
+        while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+        if (!*p) break;
+        // Format: ECU-XXXXXX-YY (12 chars)
+        if (strlen(p) < 12 || p[2] != '-' || p[9] != '-') return 0;
+        uint8_t b[5];
+        if (!parseHexByte(p + 0, &b[0]) ||
+            !parseHexByte(p + 3, &b[1]) ||
+            !parseHexByte(p + 5, &b[2]) ||
+            !parseHexByte(p + 7, &b[3]) ||
+            !parseHexByte(p + 10, &b[4])) return 0;
+        memcpy(out + cnt * 5u, b, 5u);
+        ++cnt;
+        p += 12;
+        if (*p && *p != ',' && *p != ' ' && *p != '\t') return 0;
+    }
+    return cnt;
+}
+
 static inline bool parseTripJson(const char* js, TripRecord* r) {
     memset(r, 0, sizeof(*r));
     if (!readTopStr(js, "tx_id", r->tx_id, sizeof(r->tx_id)) || r->tx_id[0] == '\0') return false;
@@ -338,25 +401,166 @@ static inline bool parseTripJson(const char* js, TripRecord* r) {
     }
 
     double x = 0.0;
-    char hex[162];
-    if (readTopStr(js,"scan_hex",hex,sizeof hex)) {
-        size_t n=strlen(hex);
-        if (n<=160 && n%10==0 && strspn(hex,"0123456789ABCDEF")==n) {
-            r->scanCount=(unsigned)n/10;
-            for (unsigned j=0;j<n/2;++j) {
-                char pair[]={hex[j*2],hex[j*2+1],0};
-                r->scan[j]=(uint8_t)strtoul(pair,NULL,16);
+    // Ext bits 0..3: inj_c1_mg..inj_c4_mg (-20..20 mg, scale 100, svarint)
+    static const char* const kInjKeys[4] = {"inj_c1_mg", "inj_c2_mg", "inj_c3_mg", "inj_c4_mg"};
+    for (int ci = 0; ci < 4; ++ci) {
+        if (readTopNum(js, kInjKeys[ci], &x) && x >= -20.0 && x <= 20.0) {
+            int32_t raw = roundScaledI(x, 100.0);
+            if (raw >= -2000 && raw <= 2000) {
+                r->inj_x100[ci] = raw;
+                r->ext_mask |= (1u << (unsigned)ci);
             }
         }
     }
-    if (readTopNum(js,"odometer_km",&x) && x>0 && x<4294967295.0 && x==(uint32_t)x)
-        r->odometer_km=(uint32_t)x;
-    if (readTopNum(js,"trip_fuel_l",&x) && x>=0.005 && x<=200.004) {
-        uint32_t fx=roundScaledU(x,100.0);
-        if (fx>=1 && fx<=20000) r->trip_fuel_x100=fx;
+    // Ext bit 4: inj_max_dev_mg (0..40 mg, scale 100, uvarint)
+    if (readTopNum(js, "inj_max_dev_mg", &x) && x >= 0.0 && x <= 40.0) {
+        uint32_t raw = roundScaledU(x, 100.0);
+        if (raw <= 4000u) { r->inj_max_dev_x100 = raw; r->ext_mask |= (1u << 4); }
     }
-    if (readTopNum(js,"idle_maf_kgh",&x) && x>=1 && x<=2000)
-        r->idle_maf_x10=roundScaledU(x,10.0);
+    // Ext bit 5: oil_level_mm (0..200 mm, scale 10, uvarint)
+    if (readTopNum(js, "oil_level_mm", &x) && x >= 0.0 && x <= 200.0) {
+        uint32_t raw = roundScaledU(x, 10.0);
+        if (raw <= 2000u) { r->oil_level_x10 = raw; r->ext_mask |= (1u << 5); }
+    }
+    // Ext bit 6: max_fuel_temp_c (-60..150 C, scale 1, svarint)
+    if (readTopNum(js, "max_fuel_temp_c", &x) && x >= -60.0 && x <= 150.0) {
+        int32_t raw = roundScaledI(x, 1.0);
+        if (raw >= -60 && raw <= 150) { r->max_fuel_temp_c = raw; r->ext_mask |= (1u << 6); }
+    }
+    // Ext bit 7: rail_max_dev_bar (0..2500 bar, scale 1, uvarint)
+    if (readTopNum(js, "rail_max_dev_bar", &x) && x >= 0.0 && x <= 2500.0) {
+        uint32_t raw = roundScaledU(x, 1.0);
+        if (raw <= 2500u) { r->rail_max_dev_bar = raw; r->ext_mask |= (1u << 7); }
+    }
+    // Ext bit 8: boost_max_dev_bar (0..5.00 bar, scale 100, uvarint)
+    if (readTopNum(js, "boost_max_dev_bar", &x) && x >= 0.0 && x <= 5.0) {
+        uint32_t raw = roundScaledU(x, 100.0);
+        if (raw <= 500u) { r->boost_max_dev_x100 = raw; r->ext_mask |= (1u << 8); }
+    }
+    // Ext bit 9: idle_maf_kgh (0..2000 kg/h, scale 10, uvarint) — R4 wire compatible
+    if (readTopNum(js, "idle_maf_kgh", &x) && x >= 0.0 && x <= 2000.0) {
+        uint32_t raw = roundScaledU(x, 10.0);
+        if (raw <= 20000u) { r->idle_maf_x10 = raw; r->ext_mask |= (1u << 9); }
+    }
+    // Ext bit 10: ibs_v (0..25.00 V, scale 100, uvarint)
+    if (readTopNum(js, "ibs_v", &x) && x >= 0.0 && x <= 25.0) {
+        uint32_t raw = roundScaledU(x, 100.0);
+        if (raw <= 2500u) { r->ibs_v_x100 = raw; r->ext_mask |= (1u << 10); }
+    }
+    // Ext bit 11: ibs_current_a (-1000..1000 A, scale 10, svarint)
+    if (readTopNum(js, "ibs_current_a", &x) && x >= -1000.0 && x <= 1000.0) {
+        int32_t raw = roundScaledI(x, 10.0);
+        if (raw >= -10000 && raw <= 10000) { r->ibs_current_x10 = raw; r->ext_mask |= (1u << 11); }
+    }
+    // Ext bit 12: batt_temp_c (-60..120 C, scale 1, svarint)
+    if (readTopNum(js, "batt_temp_c", &x) && x >= -60.0 && x <= 120.0) {
+        int32_t raw = roundScaledI(x, 1.0);
+        if (raw >= -60 && raw <= 120) { r->batt_temp_c = raw; r->ext_mask |= (1u << 12); }
+    }
+    // Ext bit 13: alt_max_a (0..400 A, scale 1, uvarint)
+    if (readTopNum(js, "alt_max_a", &x) && x >= 0.0 && x <= 400.0) {
+        uint32_t raw = roundScaledU(x, 1.0);
+        if (raw <= 400u) { r->alt_max_a = raw; r->ext_mask |= (1u << 13); }
+    }
+    // Ext bit 14: egr_pct (0..100.0 %, scale 10, uvarint)
+    if (readTopNum(js, "egr_pct", &x) && x >= 0.0 && x <= 100.0) {
+        uint32_t raw = roundScaledU(x, 10.0);
+        if (raw <= 1000u) { r->egr_x10 = raw; r->ext_mask |= (1u << 14); }
+    }
+    // Ext bit 15: DTC block (scan_hex primary, dtc_codes ECU-XXXXXX-YY fallback)
+    char hex[260];
+    if (readTopStr(js, "scan_hex", hex, sizeof(hex)) && hex[0] != '\0') {
+        size_t n = strlen(hex);
+        if (n >= 10 && n <= 160 && n % 10 == 0 && strspn(hex, "0123456789ABCDEF") == n) {
+            r->scanCount = (unsigned)(n / 10);
+            for (unsigned j = 0; j < n / 2; ++j) {
+                char pair[3] = {hex[j * 2], hex[j * 2 + 1], 0};
+                r->scan[j] = (uint8_t)strtoul(pair, NULL, 16);
+            }
+            r->ext_mask |= (1u << 15);
+        }
+    }
+    if (!r->scanCount && readTopStr(js, "dtc_codes", hex, sizeof(hex)) && hex[0] != '\0') {
+        unsigned cnt = parseDtcCodesFallback(hex, r->scan);
+        if (cnt >= 1 && cnt <= 16) {
+            r->scanCount = cnt;
+            r->ext_mask |= (1u << 15);
+        }
+    }
+    // Ext bit 16: unsigned 8HP clutch block (PWA v27/v30 contract, Appendix A-2 byte-exact)
+    static const char* const kFillKeys[5] = {
+        "clutch_a_fill_mbar", "clutch_b_fill_mbar", "clutch_c_fill_mbar", "clutch_d_fill_mbar", "clutch_e_fill_mbar"
+    };
+    static const char* const kFastKeys[5] = {
+        "clutch_a_fast_ms", "clutch_b_fast_ms", "clutch_c_fast_ms", "clutch_d_fast_ms", "clutch_e_fast_ms"
+    };
+    bool clutchAny = false, clutchOk = true;
+    uint32_t cfTmp[5] = {0, 0, 0, 0, 0};
+    uint32_t csTmp[5] = {0, 0, 0, 0, 0};
+    for (int ci = 0; ci < 5; ++ci) {
+        if (readTopNum(js, kFillKeys[ci], &x)) {
+            if (x >= 0.0 && x <= 20000.0) { cfTmp[ci] = roundScaledU(x, 1.0); clutchAny = true; }
+            else clutchOk = false;
+        }
+        if (readTopNum(js, kFastKeys[ci], &x)) {
+            if (x >= 0.0 && x <= 5000.0) { csTmp[ci] = roundScaledU(x, 1.0); clutchAny = true; }
+            else clutchOk = false;
+        }
+    }
+    if (clutchAny && clutchOk) {
+        for (int ci = 0; ci < 5; ++ci) {
+            r->clutch_fill_mbar[ci] = cfTmp[ci];
+            r->clutch_fast_ms[ci] = csTmp[ci];
+        }
+        r->ext_mask |= (1u << 16);
+    }
+    // Ext bit 17: vtg_oil_age (0..1,000,000,000, uvarint)
+    if (readTopNum(js, "vtg_oil_age", &x) && x >= 0.0 && x <= 1000000000.0) {
+        uint32_t raw = roundScaledU(x, 1.0);
+        if (raw <= 1000000000u) { r->vtg_oil_age = raw; r->ext_mask |= (1u << 17); }
+    }
+    // Ext bit 18: vtg_wear (0..1,000,000,000, uvarint)
+    if (readTopNum(js, "vtg_wear", &x) && x >= 0.0 && x <= 1000000000.0) {
+        uint32_t raw = roundScaledU(x, 1.0);
+        if (raw <= 1000000000u) { r->vtg_wear = raw; r->ext_mask |= (1u << 18); }
+    }
+    // Ext bit 19: odometer_km (strictly 1..2,000,000 integer; >2,000,000 omits bit 19)
+    if (readTopNum(js, "odometer_km", &x) && x >= 1.0 && x <= 2000000.0 && floor(x) == x) {
+        r->odometer_km = (uint32_t)x;
+        r->ext_mask |= (1u << 19);
+    }
+    // Ext bit 20: trip_fuel_l (0.01..200.00 L, raw 1..20000, uvarint) — R4 wire compatible
+    if (readTopNum(js, "trip_fuel_l", &x) && x >= 0.005 && x <= 200.004) {
+        uint32_t fx = roundScaledU(x, 100.0);
+        if (fx >= 1u && fx <= 20000u) { r->trip_fuel_x100 = fx; r->ext_mask |= (1u << 20); }
+    }
+    // Ext bit 21 (NEW): signed ZF 8HP clutch adaptation (-1000..1000 mbar, -200..200 ms, 10x svarint)
+    static const char* const kAdaptPKeys[5] = {
+        "clutch_a_adapt_mbar", "clutch_b_adapt_mbar", "clutch_c_adapt_mbar", "clutch_d_adapt_mbar", "clutch_e_adapt_mbar"
+    };
+    static const char* const kAdaptTKeys[5] = {
+        "clutch_a_adapt_ms", "clutch_b_adapt_ms", "clutch_c_adapt_ms", "clutch_d_adapt_ms", "clutch_e_adapt_ms"
+    };
+    bool adaptAny = false, adaptOk = true;
+    int32_t apTmp[5] = {0, 0, 0, 0, 0};
+    int32_t atTmp[5] = {0, 0, 0, 0, 0};
+    for (int ci = 0; ci < 5; ++ci) {
+        if (readTopNum(js, kAdaptPKeys[ci], &x)) {
+            if (x >= -1000.0 && x <= 1000.0 && floor(x) == x) { apTmp[ci] = (int32_t)x; adaptAny = true; }
+            else adaptOk = false;
+        }
+        if (readTopNum(js, kAdaptTKeys[ci], &x)) {
+            if (x >= -200.0 && x <= 200.0 && floor(x) == x) { atTmp[ci] = (int32_t)x; adaptAny = true; }
+            else adaptOk = false;
+        }
+    }
+    if (adaptAny && adaptOk) {
+        for (int ci = 0; ci < 5; ++ci) {
+            r->clutch_adapt_mbar[ci] = apTmp[ci];
+            r->clutch_adapt_ms[ci] = atTmp[ci];
+        }
+        r->ext_mask |= (1u << 21);
+    }
     if (readTopNum(js, "samples", &x) && x >= 0.0) r->samples = roundScaledU(x, 1.0);
     if (readTopNum(js, "trip_km", &x) && x >= 0.0) r->trip_km = roundScaledU(x, 1.0);
     if (readTopNum(js, "trip_min", &x) && x >= 0.0) r->trip_min = roundScaledU(x, 1.0);
@@ -547,13 +751,55 @@ static inline void encodeTrip(const TripRecord& r, ByteBuf& b) {
     }
 }
 
+// Single source of truth for F11QR v2 ext_bitmap + ascending field serialization (bits 0..21).
+static inline void writeExtBlock(const TripRecord& r, ByteBuf& b) {
+    uint32_t mask = r.ext_mask & (uint32_t)EXT_VALID_MASK;
+    if (r.scanCount < 1 || r.scanCount > 16) mask &= ~(1u << 15);
+    if (r.odometer_km < 1u || r.odometer_km > 2000000u) mask &= ~(1u << 19);
+    if (r.trip_fuel_x100 < 1u || r.trip_fuel_x100 > 20000u) mask &= ~(1u << 20);
+    b.putU32LE(mask);
+    if (mask & (1u << 0))  b.putSVarint(r.inj_x100[0]);
+    if (mask & (1u << 1))  b.putSVarint(r.inj_x100[1]);
+    if (mask & (1u << 2))  b.putSVarint(r.inj_x100[2]);
+    if (mask & (1u << 3))  b.putSVarint(r.inj_x100[3]);
+    if (mask & (1u << 4))  b.putUVarint(r.inj_max_dev_x100);
+    if (mask & (1u << 5))  b.putUVarint(r.oil_level_x10);
+    if (mask & (1u << 6))  b.putSVarint(r.max_fuel_temp_c);
+    if (mask & (1u << 7))  b.putUVarint(r.rail_max_dev_bar);
+    if (mask & (1u << 8))  b.putUVarint(r.boost_max_dev_x100);
+    if (mask & (1u << 9))  b.putUVarint(r.idle_maf_x10);
+    if (mask & (1u << 10)) b.putUVarint(r.ibs_v_x100);
+    if (mask & (1u << 11)) b.putSVarint(r.ibs_current_x10);
+    if (mask & (1u << 12)) b.putSVarint(r.batt_temp_c);
+    if (mask & (1u << 13)) b.putUVarint(r.alt_max_a);
+    if (mask & (1u << 14)) b.putUVarint(r.egr_x10);
+    if (mask & (1u << 15)) {
+        b.putUVarint(r.scanCount);
+        for (unsigned j = 0; j < 5u * r.scanCount; ++j) b.putU8(r.scan[j]);
+    }
+    if (mask & (1u << 16)) {
+        for (int ci = 0; ci < 5; ++ci) b.putUVarint(r.clutch_fill_mbar[ci]);
+        for (int ci = 0; ci < 5; ++ci) b.putUVarint(r.clutch_fast_ms[ci]);
+    }
+    if (mask & (1u << 17)) b.putUVarint(r.vtg_oil_age);
+    if (mask & (1u << 18)) b.putUVarint(r.vtg_wear);
+    if (mask & (1u << 19)) b.putUVarint(r.odometer_km);
+    if (mask & (1u << 20)) b.putUVarint(r.trip_fuel_x100);
+    if (mask & (1u << 21)) {
+        for (int ci = 0; ci < 5; ++ci) b.putSVarint(r.clutch_adapt_mbar[ci]);
+        for (int ci = 0; ci < 5; ++ci) b.putSVarint(r.clutch_adapt_ms[ci]);
+    }
+}
+
 static inline size_t encodeFrame(const TripRecord* trips, int count, uint32_t batchId,
                                  int pageIdx, int pageCnt, uint8_t* out, size_t cap) {
     ByteBuf b(out, cap);
     b.putU8('F');
     b.putU8('1');
-    bool v2=false;
-    for (int i=0;i<count;++i) if (trips[i].idle_maf_x10 || trips[i].scanCount || trips[i].odometer_km || trips[i].trip_fuel_x100) v2=true;
+    bool v2 = false;
+    for (int i = 0; i < count; ++i) {
+        if ((trips[i].ext_mask & (uint32_t)EXT_VALID_MASK) != 0u) { v2 = true; break; }
+    }
     b.putU8(v2 ? 2 : 1);
     b.putU8(0); // frame_flags = 0 (uncompressed)
     b.putU32LE(batchId);
@@ -563,19 +809,7 @@ static inline size_t encodeFrame(const TripRecord* trips, int count, uint32_t ba
     b.putU8(0); // reserved
     for (int i = 0; i < count; ++i) {
         encodeTrip(trips[i], b);
-        if (v2) {
-            b.putU32LE((trips[i].idle_maf_x10 ? (1u<<9) : 0u) |
-                       (trips[i].scanCount ? (1u<<15) : 0u) |
-                       (trips[i].odometer_km ? (1u<<19) : 0u) |
-                       (trips[i].trip_fuel_x100 ? (1u<<20) : 0u));
-            if (trips[i].idle_maf_x10) b.putUVarint(trips[i].idle_maf_x10);
-            if (trips[i].scanCount) {
-                b.putUVarint(trips[i].scanCount);
-                for (unsigned j=0;j<5*trips[i].scanCount;++j) b.putU8(trips[i].scan[j]);
-            }
-            if (trips[i].odometer_km) b.putUVarint(trips[i].odometer_km);
-            if (trips[i].trip_fuel_x100) b.putUVarint(trips[i].trip_fuel_x100);
-        }
+        if (v2) writeExtBlock(trips[i], b);
     }
     if (b.overflow || b.len + 4 > cap) return 0;
     uint32_t crc = crc32Ieee(out, b.len);
@@ -620,7 +854,6 @@ static inline void buildBatchFromPaths(QrBatch* batch,
                                        const char* mostLiveFile,
                                        time_t nowEpoch) {
     (void)mostLiveFile;
-    (void)nowEpoch;
     memset(batch, 0, sizeof(*batch));
 
     // Defense-in-depth: also identify the active in-progress trip tx_id if present.
@@ -660,7 +893,7 @@ static inline void buildBatchFromPaths(QrBatch* batch,
     int tcnt = 0;
     uint32_t hash = 2166136261u;
 
-    for (int i = 0; i < fcnt && tcnt < MAX_FINISHED_TRIPS; ++i) {
+    for (int i = 0; i < fcnt; ++i) {
         char base[96];
         size_t nlen = strlen(files[i].name);
         memcpy(base, files[i].name, nlen - 5);
@@ -700,10 +933,18 @@ static inline void buildBatchFromPaths(QrBatch* batch,
             continue;
         }
 
-        trips[tcnt++] = rec;
-        hash = fnv1aUpdate(hash, rec.tx_id, strlen(rec.tx_id));
-        hash = fnv1aUpdate(hash, &rec.samples, sizeof(rec.samples));
-        hash = fnv1aUpdate(hash, &rec.trip_km, sizeof(rec.trip_km));
+        if (tcnt < MAX_FINISHED_TRIPS) {
+            trips[tcnt++] = rec;
+            hash = fnv1aUpdate(hash, rec.tx_id, strlen(rec.tx_id));
+            hash = fnv1aUpdate(hash, &rec.samples, sizeof(rec.samples));
+            hash = fnv1aUpdate(hash, &rec.trip_km, sizeof(rec.trip_km));
+        } else {
+            // R5-B2 auto-prune: unlink finalized trips beyond MAX_FINISHED_TRIPS (60)
+            // while protecting active, unfinalized, legacy, and recently modified (<60s) files.
+            if (nowEpoch == 0 || files[i].mtime + 60 < nowEpoch) {
+                if (unlink(full) == 0) ++batch->pruned_count;
+            }
+        }
     }
 
     batch->batch_id = (hash == 0u) ? 1u : hash;
@@ -784,6 +1025,54 @@ static inline void buildBatchFromPaths(QrBatch* batch,
 
 static inline void buildBatch(QrBatch* batch) {
     buildBatchFromPaths(batch, kPendingDir, kActiveFile, kMostLiveFile, time(NULL));
+}
+
+// Manually clear explicitly finalized pending trip JSON files, strictly protecting
+// the active trip, unfinalized (trip_finalized:0) files, and legacy files without the key.
+static inline int clearCompletedPendingTx(const char* pendingDir, const char* activeTx) {
+    DIR* d = pendingDir ? opendir(pendingDir) : NULL;
+    if (!d) return 0;
+    static FileEntry files[MAX_PENDING_SCAN];
+    int fcnt = 0;
+    struct dirent* de;
+    while ((de = readdir(d)) != NULL && fcnt < MAX_PENDING_SCAN) {
+        size_t len = strlen(de->d_name);
+        if (len < 6 || len >= sizeof(files[0].name)) continue;
+        if (strcmp(de->d_name + len - 5, ".json") != 0) continue;
+        strcpy(files[fcnt].name, de->d_name);
+        files[fcnt].mtime = 0;
+        ++fcnt;
+    }
+    closedir(d);
+
+    static char fileBuf[4096];
+    int removed = 0;
+    for (int i = 0; i < fcnt; ++i) {
+        char base[96];
+        size_t nlen = strlen(files[i].name);
+        memcpy(base, files[i].name, nlen - 5);
+        base[nlen - 5] = '\0';
+        if (activeTx && activeTx[0] && strcmp(base, activeTx) == 0) continue;
+        char full[256];
+        int fn = snprintf(full, sizeof(full), "%s/%s", pendingDir, files[i].name);
+        if (fn <= 0 || fn >= (int)sizeof(full)) continue;
+        if (!readSmallFile(full, fileBuf, sizeof(fileBuf))) continue;
+        TripRecord rec;
+        if (!parseTripJson(fileBuf, &rec)) continue;
+        if (activeTx && activeTx[0] && strcmp(rec.tx_id, activeTx) == 0) continue;
+        if (!rec.has_finalized_field || rec.finalized != 1) continue;
+        if (unlink(full) == 0) ++removed;
+    }
+    return removed;
+}
+
+static inline int clearCompletedPending(const char* pendingDir, const char* activeFile) {
+    char activeTx[48] = "";
+    static char fileBuf[4096];
+    if (activeFile && activeFile[0] && readSmallFile(activeFile, fileBuf, sizeof(fileBuf))) {
+        readTopStr(fileBuf, "tx_id", activeTx, sizeof(activeTx));
+    }
+    return clearCompletedPendingTx(pendingDir, activeTx);
 }
 
 } // namespace f11qr

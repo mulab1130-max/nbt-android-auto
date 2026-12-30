@@ -970,7 +970,7 @@ static void f11_draw_page2(struct f11_sample v, int gear, const struct f11_trip_
 
     if (t->has_ambient) snprintf(a, sizeof a, "EXT %.1fC", t->ambient_c);
     else strcpy(a, "EXT --");
-    if (t->cold_start && t->warmup_to_75c_s>0) snprintf(b, sizeof b, "WUP %ds", t->warmup_to_75c_s);
+    if (t->has_start_clt && t->warmup_to_75c_s >= 0) snprintf(b, sizeof b, "WUP %ds", t->warmup_to_75c_s);
     else strcpy(b, "WUP --");
     panel_text_at(a,R,y0+4*PANEL_LINE,0);
     f11_right_cell(b,L,y0+4*PANEL_LINE);
@@ -1145,6 +1145,8 @@ static void f11_compose(const char *kombi, const char *cds)
         conn = 1;
         held = 1;
     }
+    /* Apply 18s per-field extra cache BEFORE trip aggregation so P1/P2/bit21 stats never flicker. */
+    if (conn && !held && !paused) f11_extra_apply(&extra, &v, now, 18000);
     /* Page two aggregates display data only; trip persistence belongs to the independent worker. */
     {
         double amb = 0, fuel = 0, rng = 0, soc = 0, avg_c = 0;
@@ -1196,10 +1198,8 @@ static void f11_compose(const char *kombi, const char *cds)
     if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
     if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !held && !paused) {
-        f11_extra_apply(&extra, &v, now, 18000);
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {
-        if (conn && !held && !paused) f11_extra_apply(&extra, &v, now, 18000);
         f11_draw_page2(v, gear, &g_f11_trip);
     } else if ((paused && !held) || !conn) {
         panel_text_at(paused ? "DIAG PAUSED" : (retry_ui || most2 ? "MOST2 RETRY..." : "BMW WAIT"),PANEL_PAD_X,PANEL_PAD_Y,0);
@@ -1846,6 +1846,46 @@ static void sub_put(int x, int y, int w, int h, const uint8_t* src)
     g_sub.upload = 1;
 }
 
+/* blit only non-zero pixels over whatever is already in g_sub.frame (keeps transparent corners intact) */
+static void sub_blit_over(int x, int y, int w, int h, const uint8_t* src)
+{
+    if (!src)
+        return;
+    for (int row = 0; row < h; ++row) {
+        const int fy = y + row;
+        if (fy < 0 || fy >= g_sub.fh)
+            continue;
+        for (int col = 0; col < w; ++col) {
+            const int fx = x + col;
+            const uint8_t p = src[row * w + col];
+            if (p && fx >= 0 && fx < g_sub.fw)
+                g_sub.frame[(size_t)fy * g_sub.fw + fx] = p;
+        }
+    }
+    g_sub.upload = 1;
+}
+
+/* Fixed Z-order top layers: overlay box (base) -> FPS -> volume popup -> stability notice (topmost). */
+enum { VOL_W = 540, VOL_H = 74, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
+static int fps_x(void);
+static int fps_y(void);
+static int vol_x(void);
+static int vol_y(void);
+static uint8_t g_fps_px[FPS_W * FPS_H];
+static uint8_t g_vol_px[VOL_W * VOL_H];
+static uint8_t g_vol_faded[VOL_W * VOL_H];
+static void notice_on_top(void);
+
+static void sub_overlay_vol_and_top(void)
+{
+    if (g_sub.fps_in)
+        sub_blit_over(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    if (g_sub.vol_in)
+        sub_blit_over(vol_x(), vol_y(), VOL_W, VOL_H, g_vol.fade ? g_vol_faded : g_vol_px);
+    if (g_notice_started)
+        notice_on_top();
+}
+
 /* the frame into the mixer: uploaded while anything is in it (the first upload after an abort also puts it back into
  * the mixer), taken out of the mixer (SubPictureAbort) when nothing is */
 static void sub_commit(void)
@@ -1884,6 +1924,7 @@ static void box_put(void)
         return;
     memcpy(g_sub.last, g_sub.box, n);
     sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+    sub_overlay_vol_and_top();
     if (!g_sub.box_in)
         say("panel: box shown");
     g_sub.box_in = 1;
@@ -1897,6 +1938,7 @@ static void box_take(void)
     sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, 0);
     g_sub.box_in = 0;
     g_panel.shown = 0;
+    sub_overlay_vol_and_top();
     say("panel: box hidden");
 }
 
@@ -1919,15 +1961,12 @@ static void box_take(void)
  * not measured), only while Android Auto's window is shown (otherwise iDrive's own popup is on screen).
  * decoder.novolume (file in the package): never shown. */
 #define VOL_FILE "/fs/ram3/nbt-aa-volume"
-enum { VOL_W = 540, VOL_H = 74, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
 enum { VOL_ICON_X = 34, VOL_ICON_W = 20, VOL_ICON_H = 22 };
 enum { VOL_BAR_X = 68, VOL_BAR_Y = 14, VOL_BAR_W = VOL_W - VOL_BAR_X - 34, VOL_BAR_H = 14, VOL_GLOW = 10 };
 enum { VOL_TEXT_TOP = 38 };   /* left-aligned Korean label under the slim OEM bar */
 enum { VOL_RADIUS = 1, VOL_ALPHA = 9 };   /* OEM NBT ID4 sharp glass corners & ~60% translucent panel */
 /* dismissed: faded out in VOL_FADE_STEPS uploads over VOL_FADE_MS (user 2026-11-27) */
 enum { VOL_FADE_MS = 300, VOL_FADE_STEPS = 6 };
-static uint8_t g_vol_faded[VOL_W * VOL_H];
-static uint8_t g_vol_px[VOL_W * VOL_H];
 static uint8_t g_vol_text[VOL_W * VOL_H];   /* the name's coverage */
 
 /* Blit a pre-rendered 8-bit Korean label left-aligned with the progress bar into g_vol_text */
@@ -2139,9 +2178,12 @@ static void vol_policy(long long now)
                 if (!g_sub.vol_in || g_vol.fade || level != g_vol.level || max != g_vol.max ||
                     muted != g_vol.muted || type != g_vol.type) {
                     vol_draw(level, max, muted, type);
-                    sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_px);
-                    if (g_notice_started)
-                        notice_on_top();
+                    g_vol.fade = 0;
+                    g_sub.vol_in = 1;
+                    sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+                    if (g_sub.box_in)
+                        sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+                    sub_overlay_vol_and_top();
                 }
                 g_vol.level = level;
                 g_vol.max = max;
@@ -2157,8 +2199,9 @@ static void vol_policy(long long now)
         sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
         g_sub.vol_in = 0;
         g_vol.fade = 0;
-        if (g_notice_started)
-            notice_on_top();
+        if (g_sub.box_in)
+            sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+        sub_overlay_vol_and_top();
     } else if (g_sub.vol_in && now >= g_vol.until) {   /* fading: each step its alpha scaled down */
         const int step = 1 + (int)((now - g_vol.until) * VOL_FADE_STEPS / VOL_FADE_MS);   /* 1 .. VOL_FADE_STEPS */
         if (step != g_vol.fade && step < VOL_FADE_STEPS) {
@@ -2168,9 +2211,10 @@ static void vol_policy(long long now)
                 const int a = (g_vol_px[i] >> 4) * keep / VOL_FADE_STEPS;
                 g_vol_faded[i] = a ? (uint8_t)(a << 4 | (g_vol_px[i] & 15)) : 0;
             }
-            sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_faded);
-            if (g_notice_started)
-                notice_on_top();
+            sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+            if (g_sub.box_in)
+                sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+            sub_overlay_vol_and_top();
         }
     }
 }
@@ -2181,7 +2225,6 @@ static void vol_policy(long long now)
  * (repeats of the last picture not counted), updated every second. Off: nothing is drawn or uploaded, only the flag is
  * looked at once a second (settings_poll). Same subpicture as the box (full width only): opaque black (user 2026-11-27: readable over any picture), the
  * volume popup's outline and text colours. */
-static uint8_t g_fps_px[FPS_W * FPS_H];
 
 /* coverage (of 16, 4 x 4 samples) of a w x h rectangle with corners of radius r, inset px inside it */
 static int round_cover(int col, int row, int w, int h, double r0, double inset)
@@ -2274,14 +2317,20 @@ static void fps_policy(long long now)
             g_sub.fps_in = 0;
             g_fps.value = -1;
             g_fps.w = g_fps.h = 0;
+            if (g_sub.box_in)
+                sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+            sub_overlay_vol_and_top();
         }
         return;
     }
     if (g_sub.fps_in && value == g_fps.value && w == g_fps.w && h == g_fps.h)
         return;
     fps_draw(value, w, h);
-    sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
     g_sub.fps_in = 1;
+    sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
+    if (g_sub.box_in)
+        sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+    sub_overlay_vol_and_top();
     g_fps.value = value;
     g_fps.w = w;
     g_fps.h = h;
@@ -2339,12 +2388,9 @@ static void layout_poll(void)
     g_lay.left = left;
     panel_geometry();
     g_sub.dirty = 1;   /* the box back at its new place (panel_policy) */
-    if (vol_in) {
-        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_px);
-        g_sub.vol_in = 1;
-    }
-    if (fps_in)
-        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    g_sub.vol_in = vol_in;
+    g_sub.fps_in = fps_in;
+    sub_overlay_vol_and_top();
     say("overlays: %s's navigation bar on the %s, %d px; trip box on the %s%s (box at %d,%d, volume at %d,%d, frame "
         "rate at %d,%d)", carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
         left ? "left" : "right", left != right ? ", next to the bar" : "", g_sub.x, g_sub.y, vol_x(), vol_y(), fps_x(),
@@ -2372,6 +2418,9 @@ static void settings_poll(long long now)
             sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
             g_sub.vol_in = 0;
             g_vol.fade = 0;
+            if (g_sub.box_in)
+                sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+            sub_overlay_vol_and_top();
         }
         if (!vol_off) {
             g_vol.seq = -1;   /* the next line is only the starting point again */
@@ -2429,14 +2478,10 @@ static void panel_policy(void)
     if (!want) {
         if (g_sub.box_in) {
             box_take();
-            if (g_notice_started)   /* the stability notice stays over the box where they overlap */
-                notice_on_top();
         }
     } else if (g_win.shown == 1 && g_panel.have && g_sub.dirty) {
         g_sub.dirty = 0;
         box_put();
-        if (g_notice_started)
-            notice_on_top();
     }
     vol_policy(now);
     sub_commit();

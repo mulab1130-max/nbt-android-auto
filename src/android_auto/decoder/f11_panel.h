@@ -36,6 +36,8 @@ struct f11_sample {
     int has_inj_mg, has_boost_tgt, has_turbo_vnt, has_oil_level_avg;
     double inj_c[4];
     int has_inj[4];
+    int has_egs_p, egs_p[5];
+    int has_egs_t, egs_t[5];
     long long extra_stamp;
     double rpm,boost,clt,atf,eoil,egt,batt,eng_trq,xdrv_f,soot,ash,diffp;
     double iat,accel,post_ic;
@@ -124,6 +126,32 @@ struct f11_trip_stats {
     int dpf_valid, dpf_since_km, dpf_avg_km;
     double dpf_soot_g, dpf_ash_g;
     int dpf_regen_seen, dpf_regen_interrupted;
+    /* R5 P1/P2 trip aggregates (arithmetic mean unless noted max/snapshot; null when n == 0):
+     *   inj_c1..4_mg: mean of valid inj_c[0..3] (-20..20)
+     *   inj_max_dev_mg: max - min of 4 means when all 4 have n > 0
+     *   oil_level_mm: mean (prefer oil_level_avg_mm over oil_level_mm, 0 < x < 75)
+     *   max_fuel_temp_c: max integer C (-60..150)
+     *   rail_max_dev_bar: max |rail_bar - rail_tgt_bar| integer bar (0..2500)
+     *   boost_max_dev_bar: max |boost - boost_tgt_bar| bar (0..5.00)
+     *   ibs_v / ibs_current_a / batt_temp_c / egr_pct: mean
+     *   alt_max_a: max integer A (0..400)
+     *   clutch_a..e_adapt_mbar/ms (bit 21): latest valid signed ZF 8HP snapshot (ep0..4 / et0..4) */
+    double inj_sum[4];
+    unsigned inj_n[4];
+    double oil_level_sum;
+    unsigned oil_level_n;
+    int has_max_fuel_temp;
+    double max_fuel_temp_c;
+    int has_rail_dev;
+    double rail_max_dev_bar;
+    int has_boost_dev;
+    double boost_max_dev_bar;
+    double ibs_v_sum, ibs_a_sum, batt_temp_sum, egr_sum;
+    unsigned ibs_v_n, ibs_a_n, batt_temp_n, egr_n;
+    int has_alt_max;
+    double alt_max_a;
+    int has_egs_p, egs_p[5];
+    int has_egs_t, egs_t[5];
     int finalized;
     long long last_write_ms, last_persist_ms;
 };
@@ -191,8 +219,11 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
             t->start_clt_c = v->clt;
             t->cold_start = v->clt < 30.0 ? 1 : 0;
             t->warmup_to_75c_s = v->clt >= 75.0 ? 0 : -1;
-        } else if (t->cold_start && t->warmup_to_75c_s < 0 && v->clt >= 75.0 && t->started_ms > 0) {
-            t->warmup_to_75c_s = (int)((now - t->started_ms) / 1000);
+        } else if (t->has_start_clt && t->warmup_to_75c_s < 0 && v->clt >= 75.0 && t->started_ms > 0) {
+            /* R5-B1 (Option A): record warmup elapsed seconds from any < 75C start (cold or lukewarm). */
+            int w = (int)((now - t->started_ms) / 1000);
+            if (w < 1) w = 1;
+            t->warmup_to_75c_s = w;
         }
         if (!t->has_max_clt || v->clt > t->max_clt_c) {
             t->has_max_clt = 1;
@@ -260,6 +291,70 @@ static inline void f11_trip_update(struct f11_trip_stats *t, long long now,
                 t->diffp_load_cnt++;
             }
         }
+    }
+    /* R5 P1/P2 + bit 21 aggregation (strictly within PWA physical bounds; never zero-fill). */
+    for (int ci = 0; ci < 4; ++ci) {
+        if (v->has_inj[ci] && v->inj_c[ci] >= -20.0 && v->inj_c[ci] <= 20.0) {
+            t->inj_sum[ci] += v->inj_c[ci];
+            ++t->inj_n[ci];
+        }
+    }
+    if (v->has_oil_level_avg && v->oil_level_avg_mm > 0.0 && v->oil_level_avg_mm < 75.0) {
+        t->oil_level_sum += v->oil_level_avg_mm;
+        ++t->oil_level_n;
+    } else if (v->has_oil_level && v->oil_level_mm > 0.0 && v->oil_level_mm < 75.0) {
+        t->oil_level_sum += v->oil_level_mm;
+        ++t->oil_level_n;
+    }
+    if (v->has_fuel_temp && v->fuel_temp_c >= -60.0 && v->fuel_temp_c <= 150.0) {
+        if (!t->has_max_fuel_temp || v->fuel_temp_c > t->max_fuel_temp_c) {
+            t->has_max_fuel_temp = 1;
+            t->max_fuel_temp_c = v->fuel_temp_c;
+        }
+    }
+    if (v->has_rail && v->has_rail_tgt && v->rail >= 0.0 && v->rail_tgt_bar >= 0.0) {
+        double dev = fabs(v->rail - v->rail_tgt_bar);
+        if (dev >= 0.0 && dev <= 2500.0 && (!t->has_rail_dev || dev > t->rail_max_dev_bar)) {
+            t->has_rail_dev = 1;
+            t->rail_max_dev_bar = dev;
+        }
+    }
+    if ((v->mask & 6) == 6 && v->has_boost_tgt) {
+        double dev = fabs(v->boost - v->boost_tgt_bar);
+        if (dev >= 0.0 && dev <= 5.0 && (!t->has_boost_dev || dev > t->boost_max_dev_bar)) {
+            t->has_boost_dev = 1;
+            t->boost_max_dev_bar = dev;
+        }
+    }
+    if (v->has_ibs_v && v->ibs_v >= 0.0 && v->ibs_v <= 25.0) {
+        t->ibs_v_sum += v->ibs_v;
+        ++t->ibs_v_n;
+    }
+    if (v->has_ibs_a && v->ibs_a >= -1000.0 && v->ibs_a <= 1000.0) {
+        t->ibs_a_sum += v->ibs_a;
+        ++t->ibs_a_n;
+    }
+    if (v->has_batt_temp && v->batt_temp_c >= -60.0 && v->batt_temp_c <= 120.0) {
+        t->batt_temp_sum += v->batt_temp_c;
+        ++t->batt_temp_n;
+    }
+    if (v->has_alt_a && v->alt_a >= 0.0 && v->alt_a <= 400.0) {
+        if (!t->has_alt_max || v->alt_a > t->alt_max_a) {
+            t->has_alt_max = 1;
+            t->alt_max_a = v->alt_a;
+        }
+    }
+    if (v->has_egr && v->egr_cmd >= 0.0 && v->egr_cmd <= 100.0) {
+        t->egr_sum += v->egr_cmd;
+        ++t->egr_n;
+    }
+    if (v->has_egs_p) {
+        t->has_egs_p = 1;
+        for (int ci = 0; ci < 5; ++ci) t->egs_p[ci] = v->egs_p[ci];
+    }
+    if (v->has_egs_t) {
+        t->has_egs_t = 1;
+        for (int ci = 0; ci < 5; ++ci) t->egs_t[ci] = v->egs_t[ci];
     }
 }
 
@@ -348,7 +443,7 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
     if (t->has_max_boost) snprintf(bst, sizeof bst, "%.2f", t->max_boost_bar);
     else if (t->has_last_boost) snprintf(bst, sizeof bst, "%.2f", t->last_boost_bar);
     if (t->has_start_clt) snprintf(sclt, sizeof sclt, "%.0f", t->start_clt_c);
-    if (t->warmup_to_75c_s >= 0) snprintf(wup, sizeof wup, "%d", t->warmup_to_75c_s);
+    if (t->has_start_clt && t->warmup_to_75c_s >= 0) snprintf(wup, sizeof wup, "%d", t->warmup_to_75c_s);
     if (t->has_max_clt) snprintf(mclt, sizeof mclt, "%.0f", t->max_clt_c);
     if (t->has_max_eoil) snprintf(meoil, sizeof meoil, "%.1f", t->max_eoil_c);
     if (t->has_max_atf) snprintf(matf, sizeof matf, "%.0f", t->max_atf_c);
@@ -398,9 +493,56 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
     if (tfx >= 1u && tfx <= 20000u) snprintf(tfuel, sizeof tfuel, "%.2f", (double)tfx / 100.0);
     char maf[24]="null";
     if (t->idle_maf_n) snprintf(maf,sizeof maf,"%.1f",t->idle_maf_sum/t->idle_maf_n);
+    char inj_s[4][16] = {"null","null","null","null"};
+    char inj_dev[16] = "null";
+    double inj_mean[4] = {0,0,0,0};
+    int inj_all = 1;
+    for (int ci = 0; ci < 4; ++ci) {
+        if (t->inj_n[ci] > 0) {
+            inj_mean[ci] = t->inj_sum[ci] / t->inj_n[ci];
+            snprintf(inj_s[ci], sizeof inj_s[ci], "%.2f", inj_mean[ci]);
+        } else {
+            inj_all = 0;
+        }
+    }
+    if (inj_all) {
+        double mn = inj_mean[0], mx = inj_mean[0];
+        for (int ci = 1; ci < 4; ++ci) {
+            if (inj_mean[ci] < mn) mn = inj_mean[ci];
+            if (inj_mean[ci] > mx) mx = inj_mean[ci];
+        }
+        snprintf(inj_dev, sizeof inj_dev, "%.2f", mx - mn);
+    }
+    char oill[16]="null", mft[16]="null", rdev[16]="null", bdev[16]="null";
+    char ibsv_s[16]="null", ibsa_s[16]="null", btmp_s[16]="null", alta_s[16]="null", egrp_s[16]="null";
+    if (t->oil_level_n > 0) snprintf(oill, sizeof oill, "%.1f", t->oil_level_sum / t->oil_level_n);
+    if (t->has_max_fuel_temp) snprintf(mft, sizeof mft, "%d", (int)(t->max_fuel_temp_c >= 0 ? t->max_fuel_temp_c + 0.5 : t->max_fuel_temp_c - 0.5));
+    if (t->has_rail_dev) snprintf(rdev, sizeof rdev, "%d", (int)(t->rail_max_dev_bar + 0.5));
+    if (t->has_boost_dev) snprintf(bdev, sizeof bdev, "%.2f", t->boost_max_dev_bar);
+    if (t->ibs_v_n > 0) snprintf(ibsv_s, sizeof ibsv_s, "%.2f", t->ibs_v_sum / t->ibs_v_n);
+    if (t->ibs_a_n > 0) snprintf(ibsa_s, sizeof ibsa_s, "%.1f", t->ibs_a_sum / t->ibs_a_n);
+    if (t->batt_temp_n > 0) {
+        double bm = t->batt_temp_sum / t->batt_temp_n;
+        snprintf(btmp_s, sizeof btmp_s, "%d", (int)(bm >= 0 ? bm + 0.5 : bm - 0.5));
+    }
+    if (t->has_alt_max) snprintf(alta_s, sizeof alta_s, "%d", (int)(t->alt_max_a + 0.5));
+    if (t->egr_n > 0) snprintf(egrp_s, sizeof egrp_s, "%.1f", t->egr_sum / t->egr_n);
+    char ep_s[5][16] = {"null","null","null","null","null"};
+    char et_s[5][16] = {"null","null","null","null","null"};
+    if (t->has_egs_p) {
+        for (int ci = 0; ci < 5; ++ci) snprintf(ep_s[ci], sizeof ep_s[ci], "%d", t->egs_p[ci]);
+    }
+    if (t->has_egs_t) {
+        for (int ci = 0; ci < 5; ++ci) snprintf(et_s[ci], sizeof et_s[ci], "%d", t->egs_t[ci]);
+    }
     return snprintf(buf, cap,
         "{\"tx_id\":\"%s\",\"scanned_at\":\"%s\",\"source\":\"nbt_most2_trip\",\"trip_finalized\":%d,"
         "\"idle_maf_kgh\":%s,\"scan_hex\":\"%s\",\"odometer_km\":%s,\"trip_fuel_l\":%s,\"battery_v\":%s,\"coolant_c\":%s,\"oil_c\":%s,"
+        "\"inj_c1_mg\":%s,\"inj_c2_mg\":%s,\"inj_c3_mg\":%s,\"inj_c4_mg\":%s,\"inj_max_dev_mg\":%s,"
+        "\"oil_level_mm\":%s,\"max_fuel_temp_c\":%s,\"rail_max_dev_bar\":%s,\"boost_max_dev_bar\":%s,"
+        "\"ibs_v\":%s,\"ibs_current_a\":%s,\"batt_temp_c\":%s,\"alt_max_a\":%s,\"egr_pct\":%s,"
+        "\"clutch_a_adapt_mbar\":%s,\"clutch_b_adapt_mbar\":%s,\"clutch_c_adapt_mbar\":%s,\"clutch_d_adapt_mbar\":%s,\"clutch_e_adapt_mbar\":%s,"
+        "\"clutch_a_adapt_ms\":%s,\"clutch_b_adapt_ms\":%s,\"clutch_c_adapt_ms\":%s,\"clutch_d_adapt_ms\":%s,\"clutch_e_adapt_ms\":%s,"
         "\"intake_c\":%s,\"fuel_pct\":%s,\"boost_bar\":%s,\"atf_c\":%s,"
         "\"dpf_soot\":%s,\"dtc_codes\":\"%s\","
         "\"fuel_l\":%s,\"range_km\":%s,\"battery_soc_pct\":%s,"
@@ -413,6 +555,11 @@ static inline int f11_trip_format_json_ex(const struct f11_trip_stats *t, int fi
         "\"dpf_soot_g\":%s,\"dpf_ash_g\":%s,\"dpf_dist_since_km\":%s,\"dpf_avg_regen_km\":%s}\n",
         tx, scanned, finalized ? 1 : 0, maf, codes, odo, tfuel,
         battv, lclt, leoil,
+        inj_s[0], inj_s[1], inj_s[2], inj_s[3], inj_dev,
+        oill, mft, rdev, bdev,
+        ibsv_s, ibsa_s, btmp_s, alta_s, egrp_s,
+        ep_s[0], ep_s[1], ep_s[2], ep_s[3], ep_s[4],
+        et_s[0], et_s[1], et_s[2], et_s[3], et_s[4],
         liat, fuelp, bst, latf,
         soot, dtcs,
         fuel, rng, soc,
@@ -609,6 +756,33 @@ static inline int f11_most_panel(FILE *f,long long now,struct f11_sample *s) {
                     if (FIELD("inj_c2",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[1]=cv; s->has_inj[1]=1; }
                     if (FIELD("inj_c3",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[2]=cv; s->has_inj[2]=1; }
                     if (FIELD("inj_c4",cv) && cv>=-10.0 && cv<=10.0) { s->inj_c[3]=cv; s->has_inj[3]=1; }
+                    {
+                        static const char *const kEpKeys[5] = {"\"ep0\":","\"ep1\":","\"ep2\":","\"ep3\":","\"ep4\":"};
+                        static const char *const kEtKeys[5] = {"\"et0\":","\"et1\":","\"et2\":","\"et3\":","\"et4\":"};
+                        int ep_ok = 1, et_ok = 1;
+                        int ep_tmp[5], et_tmp[5];
+                        for (int ci = 0; ci < 5; ++ci) {
+                            double ev = 0.0;
+                            if (f11_num(json, kEpKeys[ci], &ev) && ev >= -1000.0 && ev <= 1000.0 && floor(ev) == ev) {
+                                ep_tmp[ci] = (int)ev;
+                            } else {
+                                ep_ok = 0;
+                            }
+                            if (f11_num(json, kEtKeys[ci], &ev) && ev >= -200.0 && ev <= 200.0 && floor(ev) == ev) {
+                                et_tmp[ci] = (int)ev;
+                            } else {
+                                et_ok = 0;
+                            }
+                        }
+                        if (ep_ok) {
+                            s->has_egs_p = 1;
+                            for (int ci = 0; ci < 5; ++ci) s->egs_p[ci] = ep_tmp[ci];
+                        }
+                        if (et_ok) {
+                            s->has_egs_t = 1;
+                            for (int ci = 0; ci < 5; ++ci) s->egs_t[ci] = et_tmp[ci];
+                        }
+                    }
                 }
             }
             if (!FIELD("rpm",s->rpm)) s->mask &= ~1;
@@ -637,6 +811,7 @@ struct f11_extra_cache {
     long long ts_rail_tgt, ts_oil_level, ts_oil_level_avg;
     long long ts_inj_mg, ts_boost_tgt, ts_turbo_vnt;
     long long ts_inj[4];
+    long long ts_egs_p, ts_egs_t;
 };
 
 static inline void f11_extra_merge(struct f11_extra_cache *c,
@@ -658,6 +833,14 @@ static inline void f11_extra_merge(struct f11_extra_cache *c,
     if (v->has_turbo_vnt) { c->data.turbo_vnt_pct = v->turbo_vnt_pct; c->ts_turbo_vnt = now; }
     for (int ci = 0; ci < 4; ++ci) {
         if (v->has_inj[ci]) { c->data.inj_c[ci] = v->inj_c[ci]; c->ts_inj[ci] = now; }
+    }
+    if (v->has_egs_p) {
+        for (int ci = 0; ci < 5; ++ci) c->data.egs_p[ci] = v->egs_p[ci];
+        c->ts_egs_p = now;
+    }
+    if (v->has_egs_t) {
+        for (int ci = 0; ci < 5; ++ci) c->data.egs_t[ci] = v->egs_t[ci];
+        c->ts_egs_t = now;
     }
 }
 
@@ -682,6 +865,14 @@ static inline void f11_extra_apply(const struct f11_extra_cache *c,
     F11_APPLY_FIELD(c->ts_turbo_vnt, has_turbo_vnt, turbo_vnt_pct)
     for (int ci = 0; ci < 4; ++ci) {
         F11_APPLY_FIELD(c->ts_inj[ci], has_inj[ci], inj_c[ci])
+    }
+    if (c->ts_egs_p > 0 && now >= c->ts_egs_p && now - c->ts_egs_p < ttl_ms) {
+        v->has_egs_p = 1;
+        for (int ci = 0; ci < 5; ++ci) v->egs_p[ci] = c->data.egs_p[ci];
+    }
+    if (c->ts_egs_t > 0 && now >= c->ts_egs_t && now - c->ts_egs_t < ttl_ms) {
+        v->has_egs_t = 1;
+        for (int ci = 0; ci < 5; ++ci) v->egs_t[ci] = c->data.egs_t[ci];
     }
 #undef F11_APPLY_FIELD
 }

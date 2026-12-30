@@ -111,6 +111,7 @@ const unsigned kStateConfirm = 20;
 const unsigned kStateQr = 30;
 const unsigned kActQrOpen = 206;
 const unsigned kActQrPauseNext = 208;
+const unsigned kActQrClearCompleted = 211;
 const unsigned kModelQrImage = 315;
 const unsigned kQrCycleMs = 800;
 #endif
@@ -335,7 +336,7 @@ struct F11App {
         f11viz::MonitorData m;
         memset(&m,0,sizeof m);
         m.drive=viz;
-        char buf[2048];
+        char buf[4096];
         timespec ts;
         if (clock_gettime(CLOCK_MONOTONIC,&ts)) return;
         long long now=ts.tv_sec*1000LL+ts.tv_nsec/1000000;
@@ -961,8 +962,15 @@ static long long qrMonoMs() {
     return 0;
 }
 
+static FILE* openCappedRamLog(const char* path) {
+    struct stat st;
+    const char* mode = "a";
+    if (stat(path, &st) == 0 && st.st_size > 262144) mode = "w";
+    return fopen(path, mode);
+}
+
 static void qrLog(const char* msg) {
-    FILE* f = fopen("/fs/ram3/nbt-f11-qr.log", "a");
+    FILE* f = openCappedRamLog("/fs/ram3/nbt-f11-qr.log");
     if (!f) return;
     fprintf(f, "%lld %s\n", qrMonoMs(), msg);
     fclose(f);
@@ -1013,11 +1021,11 @@ void enterQrView(F11App* app, const char* reason) {
         f11qr::buildBatch(&g_qrBatch);
         app->qrLastBuildMs = now;
         app->qrPage = 0;
-        char lbuf[128];
-        snprintf(lbuf, sizeof(lbuf), "enter(%s) trips=%d pages=%d skip=%d unfin=%d legacy=%d err=%d batch=%08X",
+        char lbuf[144];
+        snprintf(lbuf, sizeof(lbuf), "enter(%s) trips=%d pages=%d skip=%d unfin=%d legacy=%d pruned=%d err=%d batch=%08X",
                  reason, g_qrBatch.total_trips, g_qrBatch.page_cnt,
                  g_qrBatch.skipped_active, g_qrBatch.skipped_unfinalized,
-                 g_qrBatch.skipped_legacy, g_qrBatch.parse_errors, (unsigned)g_qrBatch.batch_id);
+                 g_qrBatch.skipped_legacy, g_qrBatch.pruned_count, g_qrBatch.parse_errors, (unsigned)g_qrBatch.batch_id);
         qrLog(lbuf);
     }
     app->qrFocused = true;
@@ -1050,6 +1058,21 @@ bool onActQrPauseNext(void* obj, const bmw::Parcel&) {
         pushQrPage(app);
         qrLog("next(paused)");
     }
+    return true;
+}
+
+bool onActQrClearCompleted(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+    if (!app || app->stopping || !app->plugin) return true;
+    int removed = f11qr::clearCompletedPending(f11qr::kPendingDir, f11qr::kActiveFile);
+    app->qrPaused = false;
+    app->qrTimer.active = false;
+    app->qrPage = 0;
+    app->qrLastBuildMs = 0;
+    char lbuf[96];
+    snprintf(lbuf, sizeof(lbuf), "clear completed removed=%d", removed);
+    qrLog(lbuf);
+    enterQrView(app, "clear");
     return true;
 }
 
@@ -1284,7 +1307,9 @@ struct FavouriteWatch : bmw::Runnable {
             long long ms = 0;
             if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
                 ms = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-            if (FILE* f = fopen("/fs/ram3/nbt-f11-fav.log", "a")) {
+            struct stat fst;
+            const char* fmode = (stat("/fs/ram3/nbt-f11-fav.log", &fst) == 0 && fst.st_size > 262144) ? "w" : "a";
+            if (FILE* f = fopen("/fs/ram3/nbt-f11-fav.log", fmode)) {
                 fprintf(f, "%lld trigger 790 mode=%d\n", ms, (int)F11_PLUGIN_MODE);
                 fclose(f);
             }
@@ -1384,6 +1409,8 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
 #elif F11_PLUGIN_MODE == 2
     bmw::ActionDelegate qrPauseDel = { app, &onActQrPauseNext };
     app->plugin->addHandler(kActQrPauseNext, qrPauseDel);
+    bmw::ActionDelegate qrClearDel = { app, &onActQrClearCompleted };
+    app->plugin->addHandler(kActQrClearCompleted, qrClearDel);
     bmw::ActionDelegate qrFocusDel = { app, &onQrFocus };
     app->plugin->addHandler(kStateQr, 1, qrFocusDel);
 #endif

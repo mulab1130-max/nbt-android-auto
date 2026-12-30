@@ -262,7 +262,7 @@ void slotVersion(char slot,char* out,size_t size) {
     out[n>0?n:0]=0;
     for(char* c=out;*c;++c)if(*c=='\n'||*c=='\r'){*c=0;break;}
 }
-const unsigned kSettingsState=40, kAdvancedState=42, kResetState=44;
+const unsigned kSettingsState=40, kAdvancedState=42, kResetState=44, kAlertState=58;
 const unsigned kListenButton=828, kPropEnabled=1, kPropVisible=3;
 const unsigned kFavFirstButton=845;   // greyed out while "Always maintain telephone connection over Bluetooth" is ticked
 // OPTION in Android Auto / CarPlay (user 2026-11-28): the hold state's optionComponents (XML), iDrive's own option
@@ -273,7 +273,10 @@ enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFl
             kFlagNavPhone, kFlagBmwFav8, kFlagResumeOff, kFlagVoiceOff, kFlagMediaPhone, kFlagSessionLogs,
             kFlagResumeBackOff, kFlagPromptsMute, kFlagCp500,
             kFlagHud3dOff, kFlagHudSlabOff, kFlagHudInvertOff, kFlagHudIdleOff, kFlagHudEtaOff, kFlagF11OverlayOff, kFlagHudPalTest, kFlagHudColdOff,
-            kFlagPttInvert, kFlags };
+            kFlagPttInvert,
+            kFlagAlertWarmupOff, kFlagAlertColdLoadOff, kFlagAlertLowVoltOff, kFlagAlertOverspeedOff, kFlagAlertDpfOff,
+            kFlagAlertTjaOff, kFlagAlertOvertempOff, kFlagAlertDpfParkOff, kFlagAlertCooldownOff, kFlagAlertDpfSoonOff,
+            kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
@@ -281,7 +284,9 @@ const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel
                                      "voice-off","media-to-phone","session-logs","resume-back-off",
                                      "prompts-mute","carplay.500ma",
                                      "hud-3d-off","hud-slab-off","hud-invert-off","hud-idle-off","hud-eta-off","f11-overlay-off",
-                                     "hud-palette-test","hud-cold-off","ptt-invert"};
+                                     "hud-palette-test","hud-cold-off","ptt-invert",
+                                     "alert-warmup-off","alert-coldload-off","alert-lowvolt-off","alert-overspeed-off","alert-dpf-off",
+                                     "alert-tja-off","alert-overtemp-off","alert-dpfpark-off","alert-cooldown-off","alert-dpfsoon-off"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
 // 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
 // decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob;
@@ -321,7 +326,12 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {1146,1147,kFlagHudIdleOff,false},{1149,1150,kFlagHudEtaOff,false},
                     {1152,1153,kFlagF11OverlayOff,false},{1155,1156,kFlagHudPalTest,true},
                     {1158,1159,kFlagHudColdOff,false},{1161,1162,kFlagPttInvert,true},
-                    {1164,1165,kFlagHudSlabOff,false}};
+                    {1164,1165,kFlagHudSlabOff,false},
+                    {1330,1340,kFlagAlertWarmupOff,false},{1331,1341,kFlagAlertColdLoadOff,false},
+                    {1332,1342,kFlagAlertLowVoltOff,false},{1333,1343,kFlagAlertOverspeedOff,false},
+                    {1334,1344,kFlagAlertDpfOff,false},{1335,1345,kFlagAlertTjaOff,false},
+                    {1336,1346,kFlagAlertOvertempOff,false},{1337,1347,kFlagAlertDpfParkOff,false},
+                    {1338,1348,kFlagAlertCooldownOff,false},{1339,1349,kFlagAlertDpfSoonOff,false}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 // The selection pages (user 2026-12-06): a row in Advanced, its text by the choice ("Driver side: Automatic"), opens a
 // page of radiobuttons (iDrive's one-of-many look: a checkmark, no box; the checkbox class underneath, so the plugin
@@ -357,6 +367,24 @@ const Choice kGain={"audio-gain","Audio gain",17,8,0,0,932,175,kGainValues};
 const unsigned kGainAction=931, kGainChangeAction=1111, kGainModel=933;
 const int kGainMin=-24, kGainStep=3;
 const char* const kGainLive="/fs/ram3/nbt-aa-gain";
+// "Alert volume" (Settings > Vehicle Alerts, page 58, R5): 0..100% in 10% steps
+const char* const kAlertVolValues[]={"0","10","20","30","40","50","60","70","80","90","100"};
+const Choice kAlertVol={"alert-vol","Alert volume",11,7,0,0,1314,252,kAlertVolValues};
+const unsigned kAlertVolAction=1310, kAlertVolChangeAction=1311, kAlertVolModel=1313;
+const int kAlertVolMin=0, kAlertVolStep=10;
+const char* const kAlertFile="/fs/ram3/nbt-f11-alert";
+void triggerAlertPreview(int pct) {
+    if(pct<=0)return;
+    long seq=1;
+    FILE* rf=fopen(kAlertFile,"r");
+    if(rf){long cur=0;if(fscanf(rf,"%ld",&cur)==1&&cur>=seq)seq=cur+1;fclose(rf);}
+    char tmp[64];snprintf(tmp,sizeof(tmp),"%s.tmp",kAlertFile);
+    FILE* wf=fopen(tmp,"w");
+    if(!wf)return;
+    fprintf(wf,"%ld 99 %d\n",seq,pct);
+    fclose(wf);
+    rename(tmp,kAlertFile);
+}
 // "Android Auto DPI" (Advanced, user 2026-12-08; named so it is clear what it does): a gauge (component 1104) as
 // Audio gain's, for Android Auto's DPI (the size of the phone's interface). Android Auto only (user 2026-12-08):
 // CarPlay takes no DPI, only the screen's physical size, and ChairPlay found on iOS 18.6 that 100 or 400 mm wide draw
@@ -959,6 +987,7 @@ public:
     ChoiceSlot choiceSlots[kChoiceSlots];
     int shownChoice[kChoiceCount];
     int shownGain;   // the Audio gain gauge's step as last set (-1: not yet)
+    int shownAlertVol; // the Vehicle Alerts volume gauge's step (-1: not yet)
     int shownDpi;    // the Android Auto DPI gauge's step as last set (-1: not yet)
     unsigned shownRedirectText; int shownFavEnabled;
     bmw::PluginApp* app;
@@ -983,7 +1012,7 @@ public:
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
         int k=0;
         for(int c=0;c<kChoiceCount;++c){shownChoice[c]=-1;for(int i=0;i<kChoices[c].n;++i,++k){choiceSlots[k].e=this;choiceSlots[k].c=c;choiceSlots[k].i=i;}}
-        shownRedirectText=0;shownFavEnabled=-1;shownGain=-1;shownDpi=-1;
+        shownRedirectText=0;shownFavEnabled=-1;shownGain=-1;shownAlertVol=-1;shownDpi=-1;
     }
     bool holdFocused() const { return focusMask!=0; }
     bool holdVisible() const { return visibleMask!=0; }
@@ -1025,7 +1054,7 @@ public:
             shownListenText=shownRedirectText=0;shownListen=shownListenEnabled=shownFavEnabled=-1;
             for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;
             for(int c=0;c<kChoiceCount;++c)shownChoice[c]=-1;
-            shownGain=shownDpi=-1;
+            shownGain=shownAlertVol=shownDpi=-1;
         }
         const unsigned lt=g_phoneKind==2?kTxtListenCarPlay:g_phoneKind==1?kTxtListenAndroid:kTxtListenAny;
         if(lt!=shownListenText){bmw::TextID tl(lt);app->updateModel(kListenTextModel,tl);shownListenText=lt;}
@@ -1048,6 +1077,14 @@ public:
                 app->updateModel(kGainModel,kGainMin+v*kGainStep);
                 bmw::TextID tg(kGain.firstText+v);app->updateModel(kGain.rowModel,tg);
                 shownGain=v;
+            }
+        }
+        {   // "Alert volume": the gauge's value in % and its text
+            const int v=choiceGet(kAlertVol);
+            if(v!=shownAlertVol){
+                app->updateModel(kAlertVolModel,kAlertVolMin+v*kAlertVolStep);
+                bmw::TextID ta(kAlertVol.firstText+v);app->updateModel(kAlertVol.rowModel,ta);
+                shownAlertVol=v;
             }
         }
         {   // "Android Auto DPI": the gauge's value and its text
@@ -1159,6 +1196,7 @@ public:
         return true;
     }
     static bool settingsFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,2,"settings focus"); }
+    static bool alertFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,128,"alerts focus"); }
     static bool advancedFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,4,"advanced focus"); }
     static bool resetFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,8,"reset page focus"); }
     // About: its texts at each focus (the slots only change with an install or a reboot)
@@ -1297,6 +1335,26 @@ public:
         e->showModels(false);
         return true;
     }
+    static bool alertVolChangeAction(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        int pct;
+        if(!gaugeValue(p,"alert volume change, %",&pct))return true;
+        const int i=gaugeStep(pct,kAlertVolMin,kAlertVolStep,kAlertVol.n);
+        e->app->updateModel(kAlertVolModel,kAlertVolMin+i*kAlertVolStep);
+        bmw::TextID ta(kAlertVol.firstText+i);e->app->updateModel(kAlertVol.rowModel,ta);
+        return true;
+    }
+    static bool alertVolAction(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        int pct;
+        if(!gaugeValue(p,"alert volume gauge, %",&pct))return true;
+        const int i=gaugeStep(pct,kAlertVolMin,kAlertVolStep,kAlertVol.n);
+        choiceSet(kAlertVol,i);
+        triggerAlertPreview(kAlertVolMin+i*kAlertVolStep);
+        e->shownAlertVol=-1;
+        e->showModels(false);
+        return true;
+    }
     // the Android Auto DPI gauge (see kDpi), as Audio gain's; a new DPI during an Android Auto session: the phone again
     static bool dpiAction(void* self,const bmw::Parcel& p) {
         Entry* e=static_cast<Entry*>(self);
@@ -1349,6 +1407,7 @@ public:
         for(size_t i=0;i<sizeof(kOldFlags)/sizeof(kOldFlags[0]);++i){pkgPath(kOldFlags[i],path,sizeof(path));unlink(path);}
         for(int c=0;c<kChoiceCount;++c){pkgPath(kChoices[c].file,path,sizeof(path));unlink(path);}
         pkgPath(kGain.file,path,sizeof(path));unlink(path);
+        pkgPath(kAlertVol.file,path,sizeof(path));unlink(path);
         unlink(kGainLive);
         const Choice dpi=dpiChoice();
         const int dpiBefore=choiceGet(dpi);
@@ -3224,6 +3283,8 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     bmw::ActionDelegate onAdvanced={&entry,&Entry::advancedFocus};
     bmw::ActionDelegate onReset={&entry,&Entry::resetFocus};
     app->addHandler(kSettingsState,kFocus,onSettings);
+    bmw::ActionDelegate onAlert={&entry,&Entry::alertFocus};
+    app->addHandler(kAlertState,kFocus,onAlert);
     app->addHandler(kAdvancedState,kFocus,onAdvanced);
     app->addHandler(kResetState,kFocus,onReset);
     for(int i=0;i<kBoxCount;++i){
@@ -3254,6 +3315,10 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kGainAction,onGain);
     bmw::ActionDelegate onGainChange={&entry,&Entry::gainChangeAction};
     app->addHandler(kGainChangeAction,onGainChange);
+    bmw::ActionDelegate onAlertVol={&entry,&Entry::alertVolAction};
+    app->addHandler(kAlertVolAction,onAlertVol);
+    bmw::ActionDelegate onAlertVolChange={&entry,&Entry::alertVolChangeAction};
+    app->addHandler(kAlertVolChangeAction,onAlertVolChange);
     bmw::ActionDelegate onDpi={&entry,&Entry::dpiAction};
     app->addHandler(kDpiAction,onDpi);
     bmw::ActionDelegate onAbout={&entry,&Entry::aboutFocus};

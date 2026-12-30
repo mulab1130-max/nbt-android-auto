@@ -238,6 +238,30 @@ inline std::vector<unsigned> roadPagePoints(const std::string& utf8, unsigned pa
         if (pages.size() > clauseBase + 1 && isOrphanSuffix(pages.back())) {
             pages.pop_back();
         }
+        // Rebalance a tiny trailing word (<= 4 cols, e.g. "출구", "진입", "램프") when pulling the preceding
+        // word onto the last page keeps the last page within maxCols and leaves the preceding page >= 4 cols.
+        if (pages.size() > clauseBase + 1 && width(pages.back(), pages.back().size()) <= 4) {
+            std::vector<unsigned>& prev = pages[pages.size() - 2];
+            std::vector<unsigned>& last = pages.back();
+            size_t sp = std::string::npos;
+            for (size_t i = prev.size(); i > 0; --i) {
+                if (prev[i - 1] == ' ') { sp = i - 1; break; }
+            }
+            if (sp != std::string::npos) {
+                std::vector<unsigned> newPrev = trimRoad(prev, 0, sp);
+                std::vector<unsigned> moved = trimRoad(prev, sp + 1, prev.size());
+                if (width(newPrev, newPrev.size()) >= 4 && !moved.empty()) {
+                    const int newLastCols = width(moved, moved.size()) + 1 + width(last, last.size());
+                    if (newLastCols <= maxCols) {
+                        std::vector<unsigned> combined = moved;
+                        combined.push_back(' ');
+                        combined.insert(combined.end(), last.begin(), last.end());
+                        prev = newPrev;
+                        last = combined;
+                    }
+                }
+            }
+        }
     }
     if (pages.empty()) return fitStreet(s, fieldCols);
     return pages[page % pages.size()];

@@ -282,10 +282,22 @@ def make_dtc_xml() -> str:
     <actions>
       <hmiAction id="2" target="30"/>
       <raAction id="208"/>
+      <hmiAction id="209" target="31"/>
+      <combinedAction id="210">
+        <actions>
+          <raAction id="211"/>
+          <hmiAction id="212" target="30"/>
+        </actions>
+      </combinedAction>
+      <hmiAction id="213" target="30"/>
     </actions>
     <models>
       <textIdModel id="26" textId="7" preinst="false"/>
       <textIdModel id="27" textId="8" preinst="false"/>
+      <textIdModel id="32" textId="9" preinst="false"/>
+      <textIdModel id="33" textId="10" preinst="false"/>
+      <textIdModel id="34" textId="11" preinst="false"/>
+      <textIdModel id="35" textId="12" preinst="false"/>
       <raImageModel id="315"/>
     </models>
     <hmiStates>
@@ -296,11 +308,21 @@ def make_dtc_xml() -> str:
             <properties>
               <property id="3" value="true"/>
               <property id="9" value="668"/>
-              <property id="10" value="340"/>
+              <property id="10" value="280"/>
               <property id="20" value="0"/>
-              <property id="21" value="0"/>
+              <property id="21" value="60"/>
             </properties>
           </image>
+        </components>
+        <optionComponents>
+          <button id="450" action="209" model="32" text="Clear Completed Trips"/>
+        </optionComponents>
+      </hmiState>
+      <hmiState id="31" parentId="30" textModel="32" text="Clear Completed Trips">
+        <components>
+          <label id="451" model="33" text="Clear completed pending trips? Active trip is kept."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="452" action="210" model="34" text="Yes - Clear Completed"/>
+          <button id="453" action="213" model="35" text="Cancel"/>
         </components>
       </hmiState>
     </hmiStates>
@@ -551,6 +573,10 @@ SPECS = [
             6: "취소",
             7: "주행요약 QR 회수",
             8: "QR 일시정지 / 다음 페이지",
+            9: "완료된 주행기록 비우기",
+            10: "완료된 QR 대기 주행기록을 모두 비울까요? (현재 주행 유지)",
+            11: "예 (완료 기록 비우기)",
+            12: "취소",
         },
         True,
     ),

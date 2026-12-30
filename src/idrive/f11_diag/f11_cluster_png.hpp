@@ -932,7 +932,7 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     return encodeCompressedRgb24Png(cv, H, outPng, outMax);
 }
 
-// 4) Trip Summary QR Sync (주행요약 QR 회수, 668x340): left 324x324 integer-scaled QR + right status card
+// 4) Trip Summary QR Sync (주행요약 QR 회수, 668x280 below button 441): left 264x264 integer-scaled QR + right card
 static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
                                  bool (*getModuleFn)(const uint8_t*, int, int),
                                  int pageIdx, int pageCnt, int totalTrips,
@@ -940,14 +940,15 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
                                  int qrVersion, int eccLow, int pageTrips,
                                  const char* latestLine,
                                  uint8_t* outPng, size_t outMax) {
+    static const int QR_H = 280;
     static Canvas cv;
     cv.clear(C_BG);
 
-    // Left 324x324 quiet-zone box (integer pixel scale, zero interpolation)
-    const int boxX = 8, boxY = 8, boxW = 324;
+    // Left 264x264 quiet-zone box (integer pixel scale: 264/81 = 3 px/module even at V14)
+    const int boxX = 8, boxY = 8, boxW = 264;
     if (totalTrips > 0 && qrModules && getModuleFn && qrSize >= 21 && qrSize <= 73) {
         cv.fillRect(boxX, boxY, boxW, boxW, C_QR_LIGHT);
-        int scale = boxW / (qrSize + 8); // >= 4px up to V14 (73+8=81, 324/81=4)
+        int scale = boxW / (qrSize + 8);
         if (scale < 1) scale = 1;
         int drawn = qrSize * scale;
         int ox = boxX + (boxW - drawn) / 2;
@@ -962,23 +963,23 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     } else {
         cv.fillRect(boxX, boxY, boxW, boxW, C_CARD);
         cv.drawRect(boxX, boxY, boxW, boxW, C_BORDER);
-        cv.drawTextCenter(boxX + boxW / 2, 118, "NO FINISHED", 3, C_AMBER);
-        cv.drawTextCenter(boxX + boxW / 2, 152, "TRIPS READY", 3, C_AMBER);
+        cv.drawTextCenter(boxX + boxW / 2, 92, "NO FINISHED", 2, C_AMBER);
+        cv.drawTextCenter(boxX + boxW / 2, 118, "TRIPS READY", 2, C_AMBER);
         char skipTxt[32];
         snprintf(skipTxt, sizeof(skipTxt), "ACTIVE SKIP: %d", skippedActive);
-        cv.drawTextCenter(boxX + boxW / 2, 206, skipTxt, 2, C_LABEL);
-        cv.drawTextCenter(boxX + boxW / 2, 238, "PARK + RETRY", 2, C_UNIT);
+        cv.drawTextCenter(boxX + boxW / 2, 162, skipTxt, 2, C_LABEL);
+        cv.drawTextCenter(boxX + boxW / 2, 194, "PARK + RETRY", 2, C_UNIT);
     }
 
-    // Right status panel (x=344..659, w=316, y=8..331, h=324)
-    const int rx = 344, ry = 8, rw = W - rx - 8, rh = 324;
+    // Right status panel (x=284..659, w=376, y=8..271, h=264)
+    const int rx = 284, ry = 8, rw = W - rx - 8, rh = 264;
     cv.fillRect(rx, ry, rw, rh, C_CARD);
     cv.fillRect(rx + 1, ry + 1, rw - 2, 2, C_CARD_TOP);
     cv.drawRect(rx, ry, rw, rh, C_BORDER);
 
-    cv.drawText(rx + 16, ry + 16, "TRIP QR SYNC", 2, C_AMBER_HI);
-    cv.drawTextRight(rx + rw - 16, ry + 18, "F11QR", 1, C_UNIT);
-    cv.fillRect(rx + 14, ry + 38, rw - 28, 1, C_BORDER);
+    cv.drawText(rx + 16, ry + 12, "TRIP QR SYNC", 2, C_AMBER_HI);
+    cv.drawTextRight(rx + rw - 16, ry + 14, "F11QR", 1, C_UNIT);
+    cv.fillRect(rx + 14, ry + 32, rw - 28, 1, C_BORDER);
 
     char line[48];
     if (pageCnt > 0) {
@@ -986,10 +987,10 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     } else {
         snprintf(line, sizeof(line), "PAGE 0 / 0");
     }
-    cv.drawText(rx + 16, ry + 54, line, 3, C_VALUE);
+    cv.drawText(rx + 16, ry + 42, line, 3, C_VALUE);
 
     // Cycle progress bar
-    const int bx = rx + 16, by = ry + 88, bw = rw - 32, bh = 12;
+    const int bx = rx + 16, by = ry + 70, bw = rw - 32, bh = 10;
     cv.fillRect(bx, by, bw, bh, C_TRACK);
     cv.drawRect(bx, by, bw, bh, C_TRACK_BDR);
     if (pageCnt > 0) {
@@ -1000,13 +1001,13 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     }
 
     snprintf(line, sizeof(line), "TRIPS: %d  (PAGE %d)", totalTrips, pageTrips);
-    cv.drawText(rx + 16, ry + 118, line, 2, C_LABEL);
+    cv.drawText(rx + 16, ry + 90, line, 2, C_LABEL);
 
     snprintf(line, sizeof(line), "ACTIVE SKIP: %d", skippedActive);
-    cv.drawText(rx + 16, ry + 146, line, 2, skippedActive > 0 ? C_AMBER : C_GREEN);
+    cv.drawText(rx + 16, ry + 112, line, 2, skippedActive > 0 ? C_AMBER : C_GREEN);
 
     snprintf(line, sizeof(line), "BATCH: %08X", (unsigned)batchId);
-    cv.drawText(rx + 16, ry + 174, line, 2, C_LABEL);
+    cv.drawText(rx + 16, ry + 134, line, 2, C_LABEL);
 
     if (totalTrips > 0 && qrVersion > 0) {
         int scale = boxW / (qrSize + 8);
@@ -1015,16 +1016,16 @@ static inline size_t renderQrPng(const uint8_t* qrModules, int qrSize,
     } else {
         snprintf(line, sizeof(line), "QR IDLE");
     }
-    cv.drawText(rx + 16, ry + 202, line, 2, C_UNIT);
+    cv.drawText(rx + 16, ry + 156, line, 2, C_UNIT);
 
-    cv.fillRect(rx + 14, ry + 230, rw - 28, 1, C_BORDER);
-    cv.drawText(rx + 16, ry + 242, "LATEST:", 1, C_UNIT);
-    cv.drawText(rx + 16, ry + 256, latestLine && latestLine[0] ? latestLine : "--", 2, C_VALUE);
+    cv.fillRect(rx + 14, ry + 180, rw - 28, 1, C_BORDER);
+    cv.drawText(rx + 16, ry + 190, "LATEST:", 1, C_UNIT);
+    cv.drawText(rx + 16, ry + 204, latestLine && latestLine[0] ? latestLine : "--", 2, C_VALUE);
 
-    cv.drawText(rx + 16, ry + 292, "SCAN: CARLOG PWA", 1, C_BLUE);
-    cv.drawTextRight(rx + rw - 16, ry + 292, "BACK = EXIT", 1, C_UNIT);
+    cv.drawText(rx + 16, ry + 236, "SCAN: CARLOG PWA", 1, C_BLUE);
+    cv.drawTextRight(rx + rw - 16, ry + 236, "OPTION=CLEAR  BACK=EXIT", 1, C_UNIT);
 
-    return encodeCompressedRgb24Png(cv, H, outPng, outMax);
+    return encodeCompressedRgb24Png(cv, QR_H, outPng, outMax);
 }
 
 struct MonitorData {

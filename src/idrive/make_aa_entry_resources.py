@@ -170,6 +170,17 @@ GERMAN = {
     243: 'NAV oeffnet aktuelle Navi-App',
     244: 'Dauerhafte Protokollierung aktivieren *',
     245: 'HUD 3D-Pfeil-Schatten (Tiefe)',
+    250: 'Fahrzeugwarnungen / HUD',
+    263: 'Warmlauf abgeschlossen (75C)',
+    264: 'Kaltlast-Warnung',
+    265: 'Niedrige Spannung',
+    266: 'Tempolimit-Warnung',
+    267: 'DPF-Regeneration Start/Ende',
+    268: 'TJA aktiv / inaktiv',
+    269: 'Uebertemperatur (CLT/Oel/ATF)',
+    270: 'DPF-Regeneration in P',
+    271: 'Turbo-Nachlauf empfohlen',
+    272: 'DPF-Regeneration bald',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -323,6 +334,17 @@ ENGLISH = {
     243: 'NAV opens current navigation app',
     244: 'Enable persistent logging *',
     245: 'HUD 3D arrow shadow (depth)',
+    250: 'Vehicle Alerts / HUD',
+    263: 'Warmup complete (75C)',
+    264: 'Cold engine overload warning',
+    265: 'Low battery voltage warning',
+    266: 'Speed camera overspeed warning',
+    267: 'DPF regeneration start / end',
+    268: 'TJA active / inactive',
+    269: 'Overheat warning (CLT/Oil/ATF)',
+    270: 'DPF regen while parked (P)',
+    271: 'Turbo cooldown advisory',
+    272: 'DPF regeneration imminent',
 }
 KOREAN = {
     1: 'CarPlay / Android Auto',
@@ -472,6 +494,17 @@ KOREAN = {
     243: 'NAV 버튼으로 내비 앱 열기',
     244: '영구 로그 기록 활성화 *',
     245: 'HUD 3D 화살표 입체 그림자',
+    250: '차량 알림음 / HUD 알림',
+    263: '예열 완료 알림 (75°C)',
+    264: '냉간 부하 경고',
+    265: '저전압 경고',
+    266: '과속 경고 (단속카메라)',
+    267: 'DPF 재생 시작 / 종료',
+    268: 'TJA 작동 / 해제',
+    269: '고온 경고 (냉각수/오일/ATF)',
+    270: 'DPF 재생 중 정차(P단) 주의',
+    271: '터보 쿨다운(후열) 권장',
+    272: 'DPF 재생 임박 알림',
 }
 # The forwarded buttons' row in Advanced (user 2026-12-06; renamed 2026-12-08): 113 + mask, mask 1 MEDIA, 2 TEL,
 # 4 NAV (aa_entry_plugin.cpp kTxtRedirectFirst); its page's header on two grey lines, 121 and 122
@@ -500,6 +533,14 @@ for texts, prefix in ((ENGLISH, 'Audio gain'), (GERMAN, 'Lautstaerke'), (KOREAN,
     for i in range(17):
         db = -24 + 3 * i
         texts[GAIN_FIRST + i] = '%s: %s dB' % (prefix, '0' if db == 0 else '%+d' % db)
+# "Alert volume" (Settings > Vehicle Alerts, page 58, R5): 0 .. 100% in 10% steps (252 .. 262)
+ALERT_VOL_FIRST = 252
+for texts, prefix, off_lbl in ((ENGLISH, 'Alert volume', 'Off (0%)'),
+                               (GERMAN, 'Warnton-Lautstaerke', 'Aus (0%)'),
+                               (KOREAN, '알림음 볼륨', '꺼짐 (0%)')):
+    for i in range(11):
+        pct = i * 10
+        texts[ALERT_VOL_FIRST + i] = '%s: %s' % (prefix, off_lbl if pct == 0 else '%d%%' % pct)
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
 # order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).

@@ -98,6 +98,20 @@
            interface-dpi in the package (none for boot.sh's DPI) and the row's text, and during an Android Auto session
            has native_service connect the phone again -->
       <raAction id="1105"/>
+      <!-- Vehicle Alerts & HUD icons (page 58, R5): volume gauge + 10 alert toggles -->
+      <hmiAction id="1301" target="58"/>
+      <raAction id="1310"/>
+      <raAction id="1311"/>
+      <raAction id="1330"/>
+      <raAction id="1331"/>
+      <raAction id="1332"/>
+      <raAction id="1333"/>
+      <raAction id="1334"/>
+      <raAction id="1335"/>
+      <raAction id="1336"/>
+      <raAction id="1337"/>
+      <raAction id="1338"/>
+      <raAction id="1339"/>
       <hmiAction id="962" target="48"/>
       <raAction id="968"/>
       <raAction id="969"/>
@@ -324,6 +338,29 @@
       <textIdModel id="1243" textId="243" preinst="false"/>
       <textIdModel id="1244" textId="244" preinst="false"/>
       <textIdModel id="1245" textId="245" preinst="false"/>
+      <textIdModel id="1302" textId="250" preinst="false"/>
+      <raGaugeModel id="1313" increment="10" max="100" min="0" value="70"/>
+      <textIdModel id="1314" textId="259" preinst="false"/>
+      <raBoolModel id="1340"/>
+      <raBoolModel id="1341"/>
+      <raBoolModel id="1342"/>
+      <raBoolModel id="1343"/>
+      <raBoolModel id="1344"/>
+      <raBoolModel id="1345"/>
+      <raBoolModel id="1346"/>
+      <raBoolModel id="1347"/>
+      <raBoolModel id="1348"/>
+      <raBoolModel id="1349"/>
+      <textIdModel id="1350" textId="263" preinst="false"/>
+      <textIdModel id="1351" textId="264" preinst="false"/>
+      <textIdModel id="1352" textId="265" preinst="false"/>
+      <textIdModel id="1353" textId="266" preinst="false"/>
+      <textIdModel id="1354" textId="267" preinst="false"/>
+      <textIdModel id="1355" textId="268" preinst="false"/>
+      <textIdModel id="1356" textId="269" preinst="false"/>
+      <textIdModel id="1357" textId="270" preinst="false"/>
+      <textIdModel id="1358" textId="271" preinst="false"/>
+      <textIdModel id="1359" textId="272" preinst="false"/>
     </models>
     <events>
       <actionEvent id="785" action="727"/>
@@ -368,9 +405,25 @@
           <!-- also without a session (2026-12-06): with no menu entry, this is the way in -->
           <checkbox id="822" action="712" model="793" textModel="1202" text="Hold BACK button to open CarPlay / Android Auto"/>
           <checkbox id="823" action="713" model="794" textModel="1203" text="Display Trip / Vehicle overlay"/>
+          <button id="1300" action="1301" model="1302" text="Vehicle Alerts"/>
           <button id="825" action="715" model="752" text="Advanced"/>
           <!-- page 52 (user 2026-12-06) -->
           <button id="1025" action="1026" model="1027" text="About"/>
+        </components>
+      </hmiState>
+      <hmiState id="58" parentId="40" textModel="1302" text="Vehicle Alerts">
+        <components>
+          <gauge action="1310" changeAction="1311" id="1312" model="1313" textModel="1314"/>
+          <checkbox id="1320" action="1330" model="1340" textModel="1350" text="Warmup complete (75C)"/>
+          <checkbox id="1321" action="1331" model="1341" textModel="1351" text="Cold engine overload warning"/>
+          <checkbox id="1322" action="1332" model="1342" textModel="1352" text="Low battery voltage warning"/>
+          <checkbox id="1323" action="1333" model="1343" textModel="1353" text="Speed camera overspeed warning"/>
+          <checkbox id="1324" action="1334" model="1344" textModel="1354" text="DPF regeneration start / end"/>
+          <checkbox id="1325" action="1335" model="1345" textModel="1355" text="TJA active / inactive"/>
+          <checkbox id="1326" action="1336" model="1346" textModel="1356" text="Overheat warning (CLT/Oil/ATF)"/>
+          <checkbox id="1327" action="1337" model="1347" textModel="1357" text="DPF regen while parked (P)"/>
+          <checkbox id="1328" action="1338" model="1348" textModel="1358" text="Turbo cooldown advisory"/>
+          <checkbox id="1329" action="1339" model="1349" textModel="1359" text="DPF regeneration imminent"/>
         </components>
       </hmiState>
       <hmiState id="42" parentId="40" textModel="752" text="Advanced">

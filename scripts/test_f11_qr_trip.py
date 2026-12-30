@@ -729,9 +729,14 @@ class F11QrTripTests(unittest.TestCase):
         self.assertIn('<hmiAction id="2" target="30"/>', xml_txt)
         self.assertIn('<button id="441" action="208"', xml_txt)
         self.assertNotIn('id="442"', xml_txt)
+        self.assertIn('<optionComponents>', xml_txt)
+        self.assertIn('<button id="450" action="209"', xml_txt)
+        self.assertIn('hmiState id="31" parentId="30"', xml_txt)
+        self.assertIn('<raAction id="211"/>', xml_txt)
         self.assertIn('<image id="440" model="315">', xml_txt)
         self.assertIn('property id="9" value="668"', xml_txt)
-        self.assertIn('property id="10" value="340"', xml_txt)
+        self.assertIn('property id="10" value="280"', xml_txt)
+        self.assertIn('property id="21" value="60"', xml_txt)
         self.assertNotIn(b"archive moved=", blob)
         import xml.etree.ElementTree as ET
         for pname in ("NbtF11Dpf", "NbtF11Dtc", "NbtF11Drive", "NbtF11Xdrive"):

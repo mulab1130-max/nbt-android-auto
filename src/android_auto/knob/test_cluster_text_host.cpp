@@ -80,6 +80,14 @@ int main() {
     check("orphan_drop0", ctext::roadPage("계룡로 갑천대교네거리 방면", 0), ctext::street("계룡로", 21));
     check("orphan_drop1", ctext::roadPage("계룡로 갑천대교네거리 방면", 1), ctext::street("갑천대교네거리", 21));
     check("orphan_drop_wrap", ctext::roadPage("계룡로 갑천대교네거리 방면", 2), ctext::street("계룡로", 21));
+    // R5-HUD-TEXT: 6WA HUD holds 20 cols (17 with "TJA "), and short trailing words pull the previous word over.
+    check("exit_rebal_20_p0", ctext::roadPage("오른쪽 도시고속도로 출구", 0, 20, false), ctext::street("오른쪽", 21));
+    check("exit_rebal_20_p1", ctext::roadPage("오른쪽 도시고속도로 출구", 1, 20, false), ctext::street("도시고속도로 출구", 21));
+    check("exit_rebal_20_wrap", ctext::roadPage("오른쪽 도시고속도로 출구", 2, 20, false), ctext::street("오른쪽", 21));
+    check("exit_tja_17_p0", ctext::roadPage("오른쪽 도시고속도로 출구", 0, 17, true), ctext::street("TJA 오른쪽", 21));
+    check("exit_tja_17_p1", ctext::roadPage("오른쪽 도시고속도로 출구", 1, 17, true), ctext::street("TJA 도시고속도로 출구", 21));
+    check("exit_single_17", ctext::roadPage("도시고속도로 출구", 1, 17, false), ctext::street("도시고속도로 출구", 21));
+    check("exit_single_20", ctext::roadPage("도시고속도로 출구", 1, 20, false), ctext::street("도시고속도로 출구", 21));
     check("fit8", ctext::roadPage("가나다라마바사아", 0), ctext::street("가나다라마바사아", 21));
     check("hard0", ctext::roadPage("가나다라마바사아자", 0), ctext::street("가나다라마바사아", 21));
     check("hard1", ctext::roadPage("가나다라마바사아자", 1), ctext::street("나다라마바사아자", 21));

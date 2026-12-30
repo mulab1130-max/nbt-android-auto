@@ -122,6 +122,7 @@
 #include "log_stamp.hpp"
 #include "call_after_ring.hpp"
 #include "panel_keys.hpp"
+#include "f11_alert_audio.hpp"
 #define printf stamped
 
 namespace {
@@ -644,6 +645,159 @@ const char* const kVoice = "/fs/ram3/nbt-aa-voice";
 const char* const kMicOpen = "/fs/ram3/nbt-aa-mic";
 bool g_voiceMute = false;
 
+// --- F11 Vehicle Alert Chime Player (0xB8 + A2I input_stereo_3, 48 kHz 16-bit stereo) ---
+const char* const kAlertFile = "/fs/ram3/nbt-f11-alert";
+long g_alertSeq = -1;
+volatile bool g_alertPlaying = false;
+volatile bool g_alertDone = false;
+bool g_alertOwnsB8 = false;
+long long g_alertWaitStart = 0;
+int g_alertTone = 0;
+int g_alertVol = 0;
+bool g_alertStartedThread = false;
+
+#pragma pack(push, 4)
+struct F11A2iCfg {
+    uint32_t magic, direction, field_08, mode, buffer_size, channels, bytes_per_sample, sample_rate, field_20;
+    const char* endpoint_name;
+    uint32_t channel_type, field_2c, sample_bits, field_34, timeout_ms, reserved[4];
+};
+#pragma pack(pop)
+
+void* f11AlertThread(void* arg) {
+    (void)arg;
+    const int tone = g_alertTone;
+    const int vol = g_alertVol;
+    std::vector<int16_t> pcm;
+    const size_t totalFrames = f11audio::synthChimeStereo(tone, vol, pcm);
+    if (totalFrames > 0) {
+        typedef int (*open_t)(void**, const F11A2iCfg*);
+        typedef int (*h_t)(void*);
+        typedef int (*close_t)(void**);
+        typedef int (*getbuf_t)(void*, void**, size_t*);
+        typedef int (*write_t)(void*, const void*, size_t, uint32_t);
+        void* lib = dlopen("/opt/sys/lib/liba2i_client.so", RTLD_NOW);
+        if (lib) {
+            open_t a_open = (open_t)dlsym(lib, "A2I_Client_Open");
+            h_t a_notify = (h_t)dlsym(lib, "A2I_Client_GetNotification");
+            close_t a_close = (close_t)dlsym(lib, "A2I_Client_Close");
+            getbuf_t a_getbuf = (getbuf_t)dlsym(lib, "A2I_Client_GetBuffer");
+            write_t a_write = (write_t)dlsym(lib, "A2I_Client_Out_Write");
+            if (a_open && a_notify && a_close && a_getbuf && a_write) {
+                F11A2iCfg cfg;
+                memset(&cfg, 0, sizeof(cfg));
+                cfg.magic = 0x02000000u; cfg.direction = 0; cfg.field_08 = 1; cfg.mode = 2;
+                cfg.buffer_size = 0x400; cfg.channels = 2; cfg.bytes_per_sample = 2;
+                cfg.sample_rate = 48000; cfg.endpoint_name = "input_stereo_3";
+                cfg.channel_type = 1; cfg.field_34 = 0x05555555u; cfg.timeout_ms = 2000;
+                void* h = 0;
+                int rc = a_open(&h, &cfg);
+                if (rc == 0 && h) {
+                    const long long start = nowMs();
+                    size_t pos = 0;
+                    int primed = 0;
+                    while (pos < totalFrames && nowMs() - start < 3000) {
+                        void* buf = 0; size_t size = 0;
+                        if (primed >= 2 && a_notify(h) != 0) { usleep(1000); continue; }
+                        rc = a_getbuf(h, &buf, &size);
+                        if (rc == 0x14 && primed < 2) { usleep(2000); continue; }
+                        if (rc || !buf || !size) { usleep(2000); continue; }
+                        const size_t nFrames = size / 4;
+                        int16_t* dst = (int16_t*)buf;
+                        size_t copy = totalFrames - pos;
+                        if (copy > nFrames) copy = nFrames;
+                        memcpy(dst, &pcm[pos * 2], copy * 4);
+                        if (copy < nFrames) memset(dst + copy * 2, 0, (nFrames - copy) * 4);
+                        if (a_write(h, buf, size, 0) != 0) break;
+                        pos += copy;
+                        ++primed;
+                    }
+                    a_close(&h);
+                } else {
+                    printf("[Alert] A2I_Client_Open rc=%d\n", rc);
+                }
+            }
+            dlclose(lib);
+        } else {
+            printf("[Alert] dlopen liba2i_client.so failed: %s\n", dlerror());
+        }
+    }
+    g_alertDone = true;
+    return 0;
+}
+
+void f11AlertIfNeeded(nbt::most::Client& most) {
+    if (!g_promptConn) return;
+    const long long now = nowMs();
+    if (g_alertPlaying) {
+        if (g_alertDone || now - g_alertWaitStart > 4500) {
+            g_alertPlaying = false;
+            g_alertDone = false;
+            g_alertStartedThread = false;
+            if (g_alertOwnsB8) {
+                g_alertOwnsB8 = false;
+                if (!flagHas(kPromptReq) && !g_voiceMute && g_promptBuilt) {
+                    connectionCmd(most, 0x054, g_promptConn);
+                    g_promptBuilt = false;
+                    g_promptHandle = 0;
+                    unlink(kPromptReady);
+                }
+            }
+            return;
+        }
+        if (!g_alertStartedThread) {
+            if (flagHas(kPromptReady) || now - g_alertWaitStart >= 600) {
+                g_alertStartedThread = true;
+                pthread_t tid;
+                pthread_attr_t attr;
+                pthread_attr_init(&attr);
+                pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+                if (pthread_create(&tid, &attr, &f11AlertThread, 0) != 0) {
+                    printf("[Alert] pthread_create failed\n");
+                    g_alertDone = true;
+                }
+                pthread_attr_destroy(&attr);
+            }
+        }
+        return;
+    }
+    char line[64] = "";
+    FILE* f = fopen(kAlertFile, "r");
+    if (!f) {
+        if (g_alertSeq < 0) g_alertSeq = 0;
+        return;
+    }
+    if (!fgets(line, sizeof(line), f)) line[0] = 0;
+    fclose(f);
+    long seq = 0; int tone = 0, vol = 0;
+    if (sscanf(line, "%ld %d %d", &seq, &tone, &vol) != 3) return;
+    if (g_alertSeq < 0) { g_alertSeq = seq; return; }
+    if (seq == g_alertSeq) return;
+    g_alertSeq = seq;
+    if (tone <= 0 || vol <= 0) return;
+    // Safety guards: never interrupt an active phone call or AA prompt/voice.
+    extern bool g_telBusy;
+    extern volatile bool g_bmwMicBusy;
+    extern bool g_muted;
+    if (g_bmwMicBusy || g_telBusy || flagHas(kPromptReq) || g_voiceMute) {
+        printf("[Alert] tone=%d vol=%d skipped (busy call/prompt)\n", tone, vol);
+        return;
+    }
+    g_alertTone = tone;
+    g_alertVol = vol > 100 ? 100 : vol;
+    g_alertDone = false;
+    g_alertStartedThread = false;
+    g_alertWaitStart = now;
+    g_alertPlaying = true;
+    printf("[Alert] tone=%d vol=%d muted=%d\n", tone, g_alertVol, (int)g_muted);
+    if (!g_promptBuilt) {
+        unlink(kPromptReady);
+        g_promptHandle = connectionCmd(most, 0x053, g_promptConn);
+        g_promptBuilt = true;
+        g_alertOwnsB8 = true;
+    }
+}
+
 void promptRouteIfNeeded(nbt::most::Client& most) {
     if (!g_promptConn) return;
     const long long now = nowMs();
@@ -662,13 +816,14 @@ void promptRouteIfNeeded(nbt::most::Client& most) {
         g_promptHandle = connectionCmd(most, 0x053, g_promptConn);
         g_promptBuilt = true;
         printf("[Prompt] Android Auto prompt: build %02X (handle %04X)\n", g_promptConn, g_promptHandle);
-    } else if (!want && g_promptBuilt) {
+    } else if (!want && g_promptBuilt && !g_alertPlaying) {
         const unsigned h = connectionCmd(most, 0x054, g_promptConn);
         g_promptBuilt = false;
         g_promptHandle = 0;
         unlink(kPromptReady);
         printf("[Prompt] prompt over: remove %02X (handle %04X)\n", g_promptConn, h);
     }
+    f11AlertIfNeeded(most);
 }
 
 // 100E's answer to our build / remove: ResultAck (D) or ErrorAck (9, "06 nn" = parameter nn wrong, 42 not available)

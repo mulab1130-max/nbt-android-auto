@@ -25,6 +25,7 @@
 #include "cluster_detect.hpp"
 #include "f11_speedcam.hpp"
 #include "f11_hud_idle.hpp"
+#include "f11_alert.hpp"
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -504,6 +505,7 @@ struct MostLiveSnapshot {
     f11hud::DpfHudSample dpf;
     long long driveStamp;
     f11hud::ColdSample cold;
+    f11alert::AlertExtraSample extra;
     long long tjaStamp;
     int tjaRaw;
     bool hasTjaRaw;
@@ -547,6 +549,7 @@ void refreshMostLiveCache(long long now, MostLiveSnapshot& cache) {
             } else if (rowIdx == 1 || strstr(js, "\"drive_mask\":")) {
                 if (strstr(js, "\"drive_mask\":")) {
                     f11hud::parseDriveLiveJson(js, next.cold);
+                    f11alert::parseDriveExtraJson(js, next.extra);
                     next.driveStamp = stamp;
                 }
             } else if (rowIdx == 3) {
@@ -664,6 +667,70 @@ void drawCamIcon6wa() {
     fillRect(84, 71, 93, 74);
     fillRect(87, 68, 90, 77);
 }
+bool drawAlertIcon6wa(f11alert::AlertId id, uint8_t normalCol, uint8_t warnCol) {
+    const std::vector<f11hud::Poly> polys = f11alert::alertIconPolys(id);
+    int curRole = -1;
+    bool sentAny = false;
+    for (size_t i = 0; i < polys.size(); ++i) {
+        const int role = (int)polys[i].role;
+        if (role != curRole) {
+            colour(g_inst, role == (int)f11hud::kIdleNorth ? warnCol : normalCol);
+            sentAny = true;
+            curRole = role;
+        }
+        std::vector<Pt> pts;
+        for (size_t j = 0; j < polys[i].p.size(); ++j) pts.push_back(P(polys[i].p[j].x, polys[i].p[j].y));
+        polyline(pts, 3);
+    }
+    return sentAny;
+}
+
+f11alert::AlertConfig readAlertConfig() {
+    static const char* const kBase = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
+    f11alert::AlertConfig cfg;
+    char path[128];
+    snprintf(path, sizeof(path), "%salert-vol", kBase);
+    FILE* f = fopen(path, "r");
+    if (f) {
+        int v = cfg.volPct;
+        if (fscanf(f, "%d", &v) == 1) {
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            cfg.volPct = v;
+        }
+        fclose(f);
+    }
+    cfg.enWarmup = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-warmup-off", F_OK) != 0);
+    cfg.enColdLoad = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-coldload-off", F_OK) != 0);
+    cfg.enLowVolt = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-lowvolt-off", F_OK) != 0);
+    cfg.enOverspeed = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-overspeed-off", F_OK) != 0);
+    cfg.enDpfStartEnd = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-dpf-off", F_OK) != 0);
+    cfg.enTja = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-tja-off", F_OK) != 0);
+    cfg.enOvertemp = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-overtemp-off", F_OK) != 0);
+    cfg.enDpfPark = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-dpfpark-off", F_OK) != 0);
+    cfg.enTurboCooldown = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-cooldown-off", F_OK) != 0);
+    cfg.enDpfSoon = (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/alert-dpfsoon-off", F_OK) != 0);
+    return cfg;
+}
+
+void emitAlertSound(int toneId, int volPct) {
+    if (toneId <= 0 || volPct <= 0) return;
+    static long sAlertSeq = 1;
+    // Share sequence space with aa_entry_plugin preview writes by reading current seq if present.
+    FILE* rf = fopen("/fs/ram3/nbt-f11-alert", "r");
+    if (rf) {
+        long cur = 0;
+        if (fscanf(rf, "%ld", &cur) == 1 && cur >= sAlertSeq) sAlertSeq = cur + 1;
+        fclose(rf);
+    }
+    const char* tmp = "/fs/ram3/nbt-f11-alert.tmp";
+    FILE* wf = fopen(tmp, "w");
+    if (!wf) return;
+    fprintf(wf, "%ld %d %d\n", sAlertSeq++, toneId, volPct);
+    fclose(wf);
+    rename(tmp, "/fs/ram3/nbt-f11-alert");
+}
+
 bool drawIdleGearTape6wa(const std::string& gear, bool hasHeading, double headingDeg, bool tjaActive,
                          bool coldIcon, bool coldAlert,
                          uint8_t normalCol, uint8_t northCol, uint8_t ptrCol, bool sendNormal) {
@@ -1262,6 +1329,9 @@ int main(int argc, char** argv) {
     bool drawnColdAlert = false;
     int lastColdLevel = -1;
     f11hud::ColdTracker coldTracker;
+    f11alert::AlertEngine alertEngine;
+    f11alert::AlertConfig alertCfg = readAlertConfig();
+    alertEngine.reset(nowMs());
     double savedHdg = 0.0;
     bool haveSavedHdg = f11hud::readLastHeadingFile(kLastHeadingFile, savedHdg);
     double lastPersistedHdg = savedHdg;
@@ -1316,6 +1386,7 @@ int main(int argc, char** argv) {
             hudColdOff = (access(kHudColdOff, F_OK) == 0);
             hudDpfOff = (access(kHudDpfOff, F_OK) == 0);
             palTest = (access(kHudPaletteTest, F_OK) == 0);
+            alertCfg = readAlertConfig();
             pal = readHudPalette();
             carNight = readCarNight();
             vehicleDayNightIfNeeded();
@@ -1453,8 +1524,30 @@ int main(int argc, char** argv) {
         const bool wantPalTest = !bmw && palTest && g_6wa && g_hud;
         const bool wantCamOnly = !wantNav && !wantPalTest && (cam.active || !camToast.empty()) && g_6wa && g_hud;
         const bool wantIdleOnly = !bmw && !wantNav && !wantPalTest && !wantCamOnly && g_6wa && g_hud && !hudIdleOff;
+        // R5 10-event vehicle alerts (chime + large 6WA HUD icon; never overrides imminent <80m turns)
+        f11alert::AlertId firedAlert = f11alert::kAlertNone;
+        if (!bmw) {
+            f11alert::AlertInputs ain;
+            ain.cold = coldSample;
+            ain.extra = (mostCache.valid && mostCache.driveStamp > 0 && t >= mostCache.driveStamp && t - mostCache.driveStamp <= 10000LL)
+                        ? mostCache.extra : f11alert::AlertExtraSample();
+            ain.dpf = dpfSample;
+            ain.coldLevel = coldLevel;
+            ain.tjaValid = mostCache.valid && mostCache.tjaStamp > 0 && t >= mostCache.tjaStamp && t - mostCache.tjaStamp <= 5000LL;
+            ain.tjaActive = tja;
+            ain.inParkGear = inParkGear;
+            ain.camOverLimit = cam.active && cam.over_limit;
+            ain.speedLimitKmh = (int)cam.speed_kmh;
+            firedAlert = alertEngine.update(ain, alertCfg, t);
+            if (firedAlert != f11alert::kAlertNone) {
+                printf("[cluster] alert fired id=%d vol=%d text=%s\n",
+                       (int)firedAlert, alertCfg.volPct, alertEngine.banner.topText.c_str());
+                if (alertCfg.volPct > 0) emitAlertSound((int)firedAlert, alertCfg.volPct);
+            }
+        }
+        const bool wantAlertIcon = !bmw && g_6wa && g_hud && !wantPalTest && !nearTurn && alertEngine.bannerActive(t);
         const std::string idleGear = wantIdleOnly ? std::string(f11hud::gearLabel(gearCode)) : std::string();
-        const bool want = wantNav || wantPalTest || wantCamOnly || wantIdleOnly;
+        const bool want = wantNav || wantPalTest || wantCamOnly || wantIdleOnly || wantAlertIcon;
         if (want && !shown) {
             printf("[cluster] show (%s %s)\n", g_6wa ? "6WA" : "6WB",
                    wantPalTest ? "HUD palette test" : (wantCamOnly ? "speed camera HUD active" :
@@ -1496,13 +1589,16 @@ int main(int argc, char** argv) {
                    ((int)mainCol << 20) | ((int)dimCol << 15) |
                    ((int)idleNorthCol << 10) | ((int)idlePtrCol << 5) | (int)pal.orange);
 
-            const bool showNavCamIcon = g_6wa && g_hud && !wantPalTest &&
+            const bool showNavCamIcon = g_6wa && g_hud && !wantPalTest && !wantAlertIcon &&
                 f11hud::navCamIconPhase(wantNav, cam.active, nearTurn, camStart >= 0 ? (t - camStart) : -1);
-            const int big = wantPalTest ? -2004 : ((wantCamOnly || showNavCamIcon) ? (freeNotice ? -2002 : -2001) : (wantIdleOnly ? -2003 : n.type)); // -2004 = pal test, -2001 = cam, -2002 = freeware notice, -2003 = idle clock+gear+tape(+tja)
-            const long long ang = wantIdleOnly
+            const int big = wantPalTest ? -2004
+                : (wantAlertIcon ? (-2010 - (int)alertEngine.banner.id)
+                : ((wantCamOnly || showNavCamIcon) ? (freeNotice ? -2002 : -2001)
+                : (wantIdleOnly ? -2003 : n.type))); // -2010-id = alert icon, -2004 = pal test, -2001 = cam, -2002 = freeware notice, -2003 = idle clock+gear+tape(+tja)
+            const long long ang = (wantIdleOnly && !wantAlertIcon)
                 ? (haveIdleHdg ? (((long long)floor(f11hud::normDeg(idleHdgDeg) + 0.5)) % 360) : -999)
-                : ((!wantPalTest && !wantCamOnly && !showNavCamIcon && n.hasAngle) ? n.angle : -999);
-            const std::string exits = (wantPalTest || wantCamOnly || showNavCamIcon || wantIdleOnly) ? std::string() : n.exits;
+                : ((!wantPalTest && !wantAlertIcon && !wantCamOnly && !showNavCamIcon && n.hasAngle) ? n.angle : -999);
+            const std::string exits = (wantPalTest || wantAlertIcon || wantCamOnly || showNavCamIcon || wantIdleOnly) ? std::string() : n.exits;
             if (g_6wa) {
                 const bool idleStay = (big == -2003 && drawn == -2003);
                 const bool gearChanged = idleStay && (idleGear != drawnGear);
@@ -1536,6 +1632,9 @@ int main(int argc, char** argv) {
                     char pb[16];
                     snprintf(pb, sizeof(pb), "%02d", palIdx);
                     dist = "PAL"; unit = pb;
+                } else if (wantAlertIcon) {
+                    dist = alertEngine.banner.distTag;
+                    unit = alertEngine.banner.unitTag;
                 } else if (wantCamOnly || showNavCamIcon) {
                     if (freeNotice) { dist = "FREE"; unit = ""; }
                     else if (!camToast.empty()) { dist = "DB"; unit = "OK"; }
@@ -1575,6 +1674,8 @@ int main(int argc, char** argv) {
                     char pb[40];
                     snprintf(pb, sizeof(pb), "PALETTE IDX %d", palIdx);
                     roadText = pb;
+                } else if (wantAlertIcon) {
+                    roadText = alertEngine.banner.topText;
                 } else if (freeNotice) {
                     roadVisible = !layout.street;
                     roadText = layout.street
@@ -1649,7 +1750,7 @@ int main(int argc, char** argv) {
                     }
                     wasRoadVisible = roadVisible;
                     const std::string street = roadVisible
-                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000), 16, pinTja)
+                        ? ctext::roadPage(roadText, (unsigned)((t - pageStart) / 1000), pinTja ? 17 : 20, pinTja)
                         : ctext::street(roadText, k6waHudCols);
                     if (street != shownStreet) {
                         // F11 6WA HUD supports UTF-16BE natively; skip blank ISO pre-clear to avoid empty-page flicker.
@@ -1685,6 +1786,9 @@ int main(int argc, char** argv) {
                         colour(nextBuf, (uint8_t)palIdx);
                         colorSent = true;
                         drawManeuver3d(carrow::style6wa(), 8, false, 0, (uint8_t)palIdx, (uint8_t)palIdx, false);
+                    } else if (wantAlertIcon) {
+                        if (drawAlertIcon6wa(alertEngine.banner.id, normalCol, pal.orange))
+                            colorSent = true;
                     } else if (wantCamOnly || showNavCamIcon) {
                         if (!freeNotice) {
                             colour(nextBuf, pal.orange); colorSent = true;

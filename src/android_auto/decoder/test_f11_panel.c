@@ -285,10 +285,107 @@ static void test_extra_cache_merge(void) {
     puts("F11 extra cache per-field merge and TTL expiry tests passed");
 }
 
+static void test_wup_and_r5_stats(void) {
+    char buf[4096];
+    /* 1. Uninitialized before first CLT sample -> null (guards static zero-init) */
+    struct f11_trip_stats u;
+    memset(&u, 0, sizeof u);
+    int n = f11_trip_format_json_ex(&u, 0, buf, sizeof buf);
+    assert(n > 0 && n < (int)sizeof buf);
+    assert(strstr(buf, "\"warmup_to_75c_s\":null"));
+    assert(strstr(buf, "\"inj_c1_mg\":null"));
+    assert(strstr(buf, "\"inj_max_dev_mg\":null"));
+    assert(strstr(buf, "\"clutch_a_adapt_mbar\":null"));
+
+    /* 2. Cold start (22 -> 75C in 120s) */
+    struct f11_trip_stats cold;
+    struct f11_sample v;
+    memset(&cold, 0, sizeof cold);
+    memset(&v, 0, sizeof v);
+    v.mask = 32 | 6;
+    v.clt = 22.0;
+    v.boost = 0.50;
+    f11_trip_update(&cold, 1000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 0, 0);
+    v.clt = 68.0;
+    f11_trip_update(&cold, 61000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 1, 1);
+    assert(cold.warmup_to_75c_s == -1);
+    n = f11_trip_format_json_ex(&cold, 0, buf, sizeof buf);
+    assert(strstr(buf, "\"warmup_to_75c_s\":null"));
+    v.clt = 75.0;
+    f11_trip_update(&cold, 121000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 2, 2);
+    assert(cold.cold_start == 1 && cold.warmup_to_75c_s == 120);
+
+    /* 3. Lukewarm start (35 -> 75C in 60s) -> Option A records 60s, keeps cold_start == 0 */
+    struct f11_trip_stats luke;
+    memset(&luke, 0, sizeof luke);
+    v.clt = 35.0;
+    f11_trip_update(&luke, 1000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 0, 0);
+    v.clt = 75.0;
+    f11_trip_update(&luke, 61000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 1, 1);
+    assert(luke.cold_start == 0 && luke.has_start_clt == 1 && luke.warmup_to_75c_s == 60);
+    n = f11_trip_format_json_ex(&luke, 1, buf, sizeof buf);
+    assert(strstr(buf, "\"warmup_to_75c_s\":60") && strstr(buf, "\"cold_start\":0"));
+
+    /* 4. Already warm start (82C) -> WUP 0s */
+    struct f11_trip_stats warm;
+    memset(&warm, 0, sizeof warm);
+    v.clt = 82.0;
+    f11_trip_update(&warm, 1000, &v, 1, 0,0,0,0,0,0,0,0,0,0, 0, 0);
+    assert(warm.has_start_clt == 1 && warm.warmup_to_75c_s == 0);
+    n = f11_trip_format_json_ex(&warm, 1, buf, sizeof buf);
+    assert(strstr(buf, "\"warmup_to_75c_s\":0"));
+
+    /* 5. R5 P1 + verified P2 + signed ZF 8HP (ep0..4/et0..4 -> bit 21) JSON formatting */
+    struct f11_trip_stats r5;
+    memset(&r5, 0, sizeof r5);
+    const char *most_r5 =
+        "10000 {\"connected\":1,\"dpf_soot\":18.0,\"dpf_ash\":5.0,\"dpf_diffp\":0.015,"
+        "\"dpf_active\":0,\"dpf_req\":0,\"dpf_blocked\":0,\"dpf_since_km\":200,\"dpf_avg_km\":450,\"egt_pre_dpf\":300}\n"
+        "10000 {\"connected\":1,\"drive_mask\":511,\"rpm\":800,\"boost\":1.20,\"coolant\":85,\"intake\":20,\"accel\":5,"
+        "\"batt_v\":14.4,\"trans_oil\":72,\"engine_oil\":92,\"eng_trq\":120,\"egt_pre_dpf\":300,"
+        "\"rail_bar\":350,\"rail_tgt_bar\":332,\"boost_tgt_bar\":1.06,\"egr_cmd_pct\":28.4,"
+        "\"ibs_v\":14.28,\"ibs_a\":-12.4,\"alt_a\":94,\"batt_temp_c\":18,\"fuel_temp_c\":46,"
+        "\"oil_level_avg_mm\":64.2,\"inj_c1\":0.42,\"inj_c2\":-0.38,\"inj_c3\":1.18,\"inj_c4\":-1.22,"
+        "\"ep0\":-214,\"ep1\":45,\"ep2\":0,\"ep3\":-12,\"ep4\":192,"
+        "\"et0\":-8,\"et1\":14,\"et2\":0,\"et3\":-1,\"et4\":21}\n"
+        "10000 {\"connected\":1,\"xdrv_ok\":1,\"xdrv_f\":300}\n";
+    FILE *mf = fopen("build/most2/panel-r5-fixture.txt", "w+b");
+    assert(mf);
+    fputs(most_r5, mf);
+    rewind(mf);
+    assert(f11_most_panel(mf, 11000, &v));
+    fclose(mf);
+    assert(v.has_egs_p && v.egs_p[0] == -214 && v.egs_p[4] == 192);
+    assert(v.has_egs_t && v.egs_t[0] == -8 && v.egs_t[4] == 21);
+    f11_trip_update(&r5, 11000, &v, 1, 1, 10.0, 1, 42.0, 1, 600.0, 1, 84.0, 1, 6.4, 28, 42);
+    n = f11_trip_format_json_ex(&r5, 1, buf, sizeof buf);
+    assert(n > 0 && n < 2500);
+    assert(strstr(buf, "\"inj_c1_mg\":0.42"));
+    assert(strstr(buf, "\"inj_c2_mg\":-0.38"));
+    assert(strstr(buf, "\"inj_c3_mg\":1.18"));
+    assert(strstr(buf, "\"inj_c4_mg\":-1.22"));
+    assert(strstr(buf, "\"inj_max_dev_mg\":2.40"));
+    assert(strstr(buf, "\"oil_level_mm\":64.2"));
+    assert(strstr(buf, "\"max_fuel_temp_c\":46"));
+    assert(strstr(buf, "\"rail_max_dev_bar\":18"));
+    assert(strstr(buf, "\"boost_max_dev_bar\":0.14"));
+    assert(strstr(buf, "\"ibs_v\":14.28"));
+    assert(strstr(buf, "\"ibs_current_a\":-12.4"));
+    assert(strstr(buf, "\"batt_temp_c\":18"));
+    assert(strstr(buf, "\"alt_max_a\":94"));
+    assert(strstr(buf, "\"egr_pct\":28.4"));
+    assert(strstr(buf, "\"clutch_a_adapt_mbar\":-214"));
+    assert(strstr(buf, "\"clutch_e_adapt_mbar\":192"));
+    assert(strstr(buf, "\"clutch_a_adapt_ms\":-8"));
+    assert(strstr(buf, "\"clutch_e_adapt_ms\":21"));
+    printf("F11 WUP and R5 stats tests passed (worst JSON len=%d B)\n", n);
+}
+
 int main(void) {
     test_extra_cache_merge();
     test_r4_maf();
     test_trip_fuel();
+    test_wup_and_r5_stats();
     test_split();
     test_regen();
     test_trip_summary_and_queue();
