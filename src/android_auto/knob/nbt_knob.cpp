@@ -2791,19 +2791,19 @@ void handleFavouriteKey(const nbt::most::View& m, long long now) {
                 lastFavAct = now;
                 printf("[Fav] 1 -> show AA screen\n");
             } else if (i == 1) {
-                // Fav 2: toggle overlay ON/OFF
+                // Fav 2: toggle overlay ON/OFF (preserves Page 1/2/3)
                 const int curOff = access("/fs/ram3/nbt-aa-panel-off", F_OK) == 0;
-                kl::overlaySet(curOff ? (access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0 ? 1 : 0) : 2);
+                const int restoreMode = access("/fs/ram3/f11-diag-page", F_OK) == 0 ? 4
+                    : (access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0 ? 1 : 0);
+                kl::overlaySet(curOff ? restoreMode : 2);
                 lastFavAct = now;
                 printf("[Fav] 2 -> overlay %s\n", curOff ? "ON" : "OFF");
             } else if (i == 2) {
                 // Fav 3: Drive -> Info -> Diag -> Drive
                 const int curP2 = access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0;
-                const char *diag = "/fs/ram3/f11-diag-page";
-                const int curDiag = access(diag,F_OK)==0;
-                kl::overlaySet(curDiag || curP2 ? 0 : 1);
-                if (curP2 && !curDiag) kl::touchFile(diag,0);
-                else unlink(diag);
+                const int curDiag = access("/fs/ram3/f11-diag-page", F_OK) == 0;
+                const int nextMode = curDiag ? 0 : (curP2 ? 4 : 1);
+                kl::overlaySet(nextMode);
                 lastFavAct = now;
                 printf("[Fav] 3 -> overlay page %d\n", curDiag ? 1 : curP2 ? 3 : 2);
             } else if (i == 3 || i == 4) {
@@ -3609,6 +3609,7 @@ struct Event { int ev, arg; };
 Event g_q[32];
 int g_qn = 0;
 long long g_hmiMs = 0;      // the HMI's last list or close to the cluster (a notification to us)
+bool g_hmiWasClose = false; // true if the latest HMI kInfo had format 0 (closed)
 uint16_t g_hmiDev = 0;      // ... and the device it came from
 bool g_hmiHeard = false;    // any FBlock CA message from the HMI: the subscription works
 
@@ -3625,8 +3626,10 @@ void onKombi(const nbt::most::View& m, void*) {
     g_hmiDev = m.src;
     pthread_mutex_unlock(&g_mx);
     if (m.fkt != kombi::kInfo && m.fkt != kombi::kContent) return;
+    const bool closed = (m.fkt == kombi::kInfo && m.len >= 2 && m.data[1] == 0);
     pthread_mutex_lock(&g_mx);
     g_hmiMs = nowMs();
+    g_hmiWasClose = closed;
     g_hmiDev = m.src;
     pthread_mutex_unlock(&g_mx);
 }
@@ -3844,24 +3847,34 @@ void mediaKey(unsigned key, const char* what) {
 }
 
 // --- overlay menu ---
-// the overlay's mode now: 0 Trip (small, page 1), 1 Vehicle (small, page 2), 2 Hidden, 3 Large (nbt_decoder's files)
+// the overlay's mode now: 0 Trip/Page 1, 1 Vehicle/Page 2, 2 Hidden, 3 Large, 4 F11 Page 3 (Diag)
 int overlayMode() {
     if (access("/fs/ram3/nbt-aa-panel-off", F_OK) == 0) return 2;
     std::string s;
     if (readText(rt("decoder.panelsize").c_str(), s) && !s.compare(0, 4, "full")) return 3;
+    if (access("/fs/ram3/f11-diag-page", F_OK) == 0) return 4;
     return access("/fs/ram3/nbt-aa-panel-page2", F_OK) == 0 ? 1 : 0;
 }
 // switches the overlay and keeps it for the next session: panel-at-start ("Show info overlay"), decoder.panelsize
 // ("Use large info overlay"), decoder.panelpage2 (the small box starts on its second page, nbt_decoder)
 void overlaySet(int mode) {
-    static const char* const names[] = { "Trip", "Vehicle", "Hidden", "Large" };
+    if (mode < 0 || mode > 4) mode = 0;
+    static const char* const names[] = { "Trip", "Vehicle", "Hidden", "Large", "Diag" };
     if (mode == 2) {
         touchFile("/fs/ram3/nbt-aa-panel-off", 0);
         unlink(rt("panel-at-start").c_str());
     } else {
-        if (mode == 3) touchFile(rt("decoder.panelsize").c_str(), "full\n");
-        else {
+        if (mode == 3) {
+            touchFile(rt("decoder.panelsize").c_str(), "full\n");
+            unlink("/fs/ram3/f11-diag-page");
+        } else if (mode == 4) {
             unlink(rt("decoder.panelsize").c_str());
+            unlink("/fs/ram3/nbt-aa-panel-page2");
+            unlink(rt("decoder.panelpage2").c_str());
+            touchFile("/fs/ram3/f11-diag-page", 0);
+        } else {
+            unlink(rt("decoder.panelsize").c_str());
+            unlink("/fs/ram3/f11-diag-page");
             if (mode == 1) {
                 touchFile("/fs/ram3/nbt-aa-panel-page2", 0);
                 touchFile(rt("decoder.panelpage2").c_str(), 0);
@@ -3875,6 +3888,29 @@ void overlaySet(int mode) {
     }
     printf("[Cluster] overlay: %s (kept for the next session)\n", names[mode]);
 }
+bool f11MenuActive() {
+    return access("/fs/ram3/f11-overlay-off", F_OK) != 0 &&
+        (access("/fs/ram3/f11-most-live", F_OK) == 0 || access("/fs/ram3/nbt-f11-diag-overlay", F_OK) == 0);
+}
+unsigned overlayActiveRow(bool f11On, int mode) {
+    if (f11On) {
+        switch (mode) {
+            case 0: return 2;
+            case 1: return 3;
+            case 4: return 4;
+            case 2: return 5;
+            case 3: return 6;
+            default: return 2;
+        }
+    }
+    switch (mode) {
+        case 0: return 2;
+        case 1: return 3;
+        case 2: return 4;
+        case 3: return 5;
+        default: return 2;
+    }
+}
 void menuList(unsigned focus) {
     begin(kMenu, kombi::stationListInfo(), kTimeoutMs);
     std::string avg = "Start average";   // the texts: user 2026-12-03
@@ -3886,16 +3922,16 @@ void menuList(unsigned focus) {
         if (!v.empty() && v[0] != '-') snprintf(b, sizeof(b), "%.0f", atof(v.c_str()));
         avg = std::string("Average ") + b + " km/h";
     }
-    const bool f11On = access("/fs/ram3/f11-overlay-off", F_OK) != 0 &&
-        (access("/fs/ram3/f11-most-live", F_OK) == 0 || access("/fs/ram3/nbt-f11-diag-overlay", F_OK) == 0);
+    const bool f11On = f11MenuActive();
     add(kombi::stationRow(avg), "avg");
     add(kombi::stationRow(f11On ? "F11 Page 1" : "Trip"), "mode 0");
     add(kombi::stationRow(f11On ? "F11 Page 2" : "Vehicle"), "mode 1");
+    if (f11On) add(kombi::stationRow("F11 Page 3"), "mode 4");
     add(kombi::stationRow("Hidden"), "mode 2");
     add(kombi::stationRow("Large"), "mode 3");
     const bool alt = access(rt("decoder.altoverlay").c_str(), F_OK) == 0;
     add(kombi::stationRow(alt ? "Alt. position: on" : "Alt. position: off"), "alt");
-    g_cur.active = 2 + overlayMode();
+    g_cur.active = overlayActiveRow(f11On, overlayMode());
     g_cur.focus = focus ? focus : 1;
 }
 
@@ -3931,7 +3967,7 @@ void act(nbt::most::Client& most, const std::string& a) {
         overlaySet(atoi(a.c_str() + 5));
         g_cur.active = 0;   // a new mark: 0 first, then the row, as the HMI marks a new station
         position(most);
-        g_cur.active = 2 + overlayMode();
+        g_cur.active = overlayActiveRow(f11MenuActive(), overlayMode());
         position(most);
     } else if (a == "alt") {
         const std::string f = rt("decoder.altoverlay");
@@ -4051,12 +4087,14 @@ void step(nbt::most::Client& most) {
     Event q[32];
     int n;
     long long hmi;
+    bool hmiClosed;
     bool heard;
     pthread_mutex_lock(&g_mx);
     n = g_qn;
     for (int i = 0; i < n; ++i) q[i] = g_q[i];
     g_qn = 0;
     hmi = g_hmiMs;
+    hmiClosed = g_hmiWasClose;
     heard = g_hmiHeard;
     pthread_mutex_unlock(&g_mx);
     const long long now = nowMs();
@@ -4099,7 +4137,23 @@ void step(nbt::most::Client& most) {
             return;
         }
     }
-    if ((g_cur.kind != kMedia || now < g_cur.until - (kMediaMs - 1000)) && hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) { show(most, "again, over the HMI's"); return; }
+    const bool inMediaWin = g_cur.kind == kMedia && now < g_cur.until - (kMediaMs - 1000);
+    const bool inMenuWin  = g_cur.kind == kMenu  && now < g_cur.until - (kTimeoutMs - 1500);
+    if (hmi > g_cur.sentMs && now - hmi >= kHmiAfterMs) {
+        if (g_cur.kind != kMedia && g_cur.kind != kMenu) {
+            show(most, "again, over the HMI's");
+            return;
+        }
+        if (inMediaWin || inMenuWin) {
+            show(most, "again, over the HMI's");
+            return;
+        }
+        if (hmiClosed) {
+            printf("[Cluster] %s closed (HMI)\n", kKindName[g_cur.kind]);
+            g_cur.kind = kNone;
+            return;
+        }
+    }
     if (g_cur.againAt && now >= g_cur.againAt) { g_cur.againAt = 0; show(most, "again, after the HMI's own"); return; }
     if (g_cur.lateAt && now >= g_cur.lateAt) { g_cur.lateAt = 0; show(most, "again, after the HMI's close"); }
 }

@@ -876,4 +876,75 @@ static inline void f11_extra_apply(const struct f11_extra_cache *c,
     }
 #undef F11_APPLY_FIELD
 }
+
+struct f11_live_hold {
+    struct f11_sample dpf_data, drive_data, xdrv_data;
+    long long dpf_ms, xdrv_ms;
+    long long drive_bit_ms[9]; // 0:rpm(1), 1:boost(6), 2:iat(8), 3:accel(16), 4:clt(32), 5:batt(64), 6:atf(128), 7:eoil/trq/egt/post_ic(256)
+};
+
+static inline int f11_live_hold_update(struct f11_live_hold *h,
+                                       struct f11_sample *v,
+                                       long long now,
+                                       long long ttl_ms) {
+    if (!h || !v || now <= 0 || ttl_ms <= 0) return v ? (v->mask || v->dpf || v->xdrv_ok) : 0;
+
+    /* DPF group */
+    if (v->dpf) {
+        h->dpf_data.soot = v->soot;
+        h->dpf_data.ash = v->ash;
+        h->dpf_data.diffp = v->diffp;
+        h->dpf_data.regen = v->regen;
+        h->dpf_data.req = v->req;
+        h->dpf_data.blocked = v->blocked;
+        h->dpf_data.since = v->since;
+        h->dpf_data.avg = v->avg;
+        h->dpf_data.egt = v->egt;
+        h->dpf_ms = now;
+    } else if (h->dpf_ms > 0 && now >= h->dpf_ms && now - h->dpf_ms < ttl_ms) {
+        v->dpf = 1;
+        v->soot = h->dpf_data.soot;
+        v->ash = h->dpf_data.ash;
+        v->diffp = h->dpf_data.diffp;
+        v->regen = h->dpf_data.regen;
+        v->req = h->dpf_data.req;
+        v->blocked = h->dpf_data.blocked;
+        v->since = h->dpf_data.since;
+        v->avg = h->dpf_data.avg;
+        if (!(v->mask & 256)) v->egt = h->dpf_data.egt;
+    }
+
+    /* Drive group (per-bit) */
+#define F11_HOLD_DRIVE(idx, bitmask, assign_save, assign_load) \
+    if ((v->mask & (bitmask)) == (bitmask)) { assign_save; h->drive_bit_ms[idx] = now; } \
+    else if (h->drive_bit_ms[idx] > 0 && now >= h->drive_bit_ms[idx] && now - h->drive_bit_ms[idx] < ttl_ms) { \
+        assign_load; v->mask |= (bitmask); \
+    }
+    F11_HOLD_DRIVE(0, 1,   h->drive_data.rpm = v->rpm,       v->rpm = h->drive_data.rpm)
+    F11_HOLD_DRIVE(1, 6,   h->drive_data.boost = v->boost,   v->boost = h->drive_data.boost)
+    F11_HOLD_DRIVE(2, 8,   h->drive_data.iat = v->iat,       v->iat = h->drive_data.iat)
+    F11_HOLD_DRIVE(3, 16,  h->drive_data.accel = v->accel,   v->accel = h->drive_data.accel)
+    F11_HOLD_DRIVE(4, 32,  h->drive_data.clt = v->clt,       v->clt = h->drive_data.clt)
+    F11_HOLD_DRIVE(5, 64,  h->drive_data.batt = v->batt,     v->batt = h->drive_data.batt)
+    F11_HOLD_DRIVE(6, 128, h->drive_data.atf = v->atf,       v->atf = h->drive_data.atf)
+    F11_HOLD_DRIVE(7, 256,
+        { h->drive_data.eoil = v->eoil; h->drive_data.eng_trq = v->eng_trq;
+          h->drive_data.egt = v->egt; h->drive_data.has_post_ic = v->has_post_ic;
+          h->drive_data.post_ic = v->post_ic; },
+        { v->eoil = h->drive_data.eoil; v->eng_trq = h->drive_data.eng_trq;
+          v->egt = h->drive_data.egt; v->has_post_ic = h->drive_data.has_post_ic;
+          v->post_ic = h->drive_data.post_ic; })
+#undef F11_HOLD_DRIVE
+
+    /* xDrive group */
+    if (v->xdrv_ok) {
+        h->xdrv_data.xdrv_f = v->xdrv_f;
+        h->xdrv_ms = now;
+    } else if (h->xdrv_ms > 0 && now >= h->xdrv_ms && now - h->xdrv_ms < ttl_ms) {
+        v->xdrv_ok = 1;
+        v->xdrv_f = h->xdrv_data.xdrv_f;
+    }
+
+    return (v->mask || v->dpf || v->xdrv_ok) ? 1 : 0;
+}
 #endif

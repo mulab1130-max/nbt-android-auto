@@ -1092,9 +1092,10 @@ static void f11_compose(const char *kombi, const char *cds)
     memset(&v,0,sizeof v);
     static struct f11_cycle cycle;
     static struct f11_extra_cache extra;
+    static struct f11_live_hold live_hold;
     static struct f11_sample last_full;
     static long long last_full_ms;
-    int conn=0, held=0;
+    int conn=0, raw_conn=0, held=0;
     const int most2 = access(F11_MOST2_ON,F_OK)==0 && access(F11_MOST2_OFF,F_OK)!=0;
     const int paused = access(F11_PROBE_PAUSE,F_OK)==0 ||
                        access("/fs/ram3/f11-commute.lock/owner",F_OK)==0;
@@ -1103,8 +1104,8 @@ static void f11_compose(const char *kombi, const char *cds)
     const long long now=now_ms();
     if (live) {
         conn=f11_most_panel(live,now,&v);
-        if (conn && !paused) f11_extra_merge(&extra, &v, now);
-        if (!conn || paused) memset(&extra,0,sizeof extra);
+        raw_conn=conn;
+        if (raw_conn && !paused) f11_extra_merge(&extra, &v, now);
         fclose(live);
     } else if (!most2) {
         char f11[1024];
@@ -1134,19 +1135,35 @@ static void f11_compose(const char *kombi, const char *cds)
             if ((p = strstr(f11, "dpf_blocked="))) v.blocked = atoi(p + 12);
             if ((p = strstr(f11, "since_km="))) v.since = atoi(p + 9);
             if ((p = strstr(f11, "avg_km="))) v.avg = atoi(p + 7);
+            raw_conn = conn;
         }
     }
-    if (!most2) last_full_ms = 0;
-    if (most2 && !paused && conn && ((v.mask & 256) || v.dpf || v.xdrv_ok)) {
-        last_full = v;
-        last_full_ms = now;
-    } else if (most2 && last_full_ms && now >= last_full_ms && now-last_full_ms < 20000) {
-        v = last_full;
-        conn = 1;
-        held = 1;
+    if (paused || !most2) {
+        memset(&live_hold, 0, sizeof live_hold);
+        memset(&extra, 0, sizeof extra);
+        last_full_ms = 0;
     }
-    /* Apply 18s per-field extra cache BEFORE trip aggregation so P1/P2/bit21 stats never flicker. */
-    if (conn && !held && !paused) f11_extra_apply(&extra, &v, now, 18000);
+    if (most2 && !paused) {
+        const int held_conn = f11_live_hold_update(&live_hold, &v, now, 25000);
+        if (raw_conn) {
+            conn = 1;
+            held = 0;
+        } else if (held_conn) {
+            conn = 1;
+            held = 1;
+        }
+        /* Apply 30s per-field extra cache BEFORE saving last_full and trip aggregation so P1/P2/P3 never flicker. */
+        if (conn) f11_extra_apply(&extra, &v, now, 30000);
+        if (raw_conn && ((v.mask & 256) || v.dpf || v.xdrv_ok)) {
+            last_full = v;
+            last_full_ms = now;
+        } else if (!conn && last_full_ms && now >= last_full_ms && now-last_full_ms < 20000) {
+            v = last_full;
+            f11_extra_apply(&extra, &v, now, 30000);
+            conn = 1;
+            held = 1;
+        }
+    }
     /* Page two aggregates display data only; trip persistence belongs to the independent worker. */
     {
         double amb = 0, fuel = 0, rng = 0, soc = 0, avg_c = 0;
@@ -1163,7 +1180,7 @@ static void f11_compose(const char *kombi, const char *cds)
             if (kombi_value(kombi, "hours", &trip_h) && kombi_value(kombi, "minutes", &kv)) trip_m = trip_h * 60 + kv;
             else if (kombi_value(kombi, "minutes", &kv)) trip_m = kv;
         }
-        f11_trip_update(&g_f11_trip, now, &v, !paused && !held && conn,
+        f11_trip_update(&g_f11_trip, now, &v, !paused && !held && raw_conn,
                         has_amb, amb, has_fuel, fuel, has_rng, rng,
                         has_soc, soc, has_avg, avg_c, trip_km, trip_m);
         {
@@ -1172,7 +1189,7 @@ static void f11_compose(const char *kombi, const char *cds)
             double cds_cons = 0;
             const int has_cds_cons = cds && cds_value(cds, "engine.consumption", "consumption", &cds_cons);
             f11_trip_update_fuel(&g_f11_trip, now, has_cds_cons, (long)cds_cons, f11_fuel_scale,
-                                 (!paused && !held && conn && v.has_fuel_lph), v.fuel_lph, v.extra_stamp);
+                                 (!paused && !held && raw_conn && v.has_fuel_lph), v.fuel_lph, v.extra_stamp);
         }
         if (now - g_f11_trip.last_write_ms >= 10000 || g_f11_trip.last_write_ms == 0) {
             f11_trip_write_if_due(&g_f11_trip, now);
@@ -1195,9 +1212,9 @@ static void f11_compose(const char *kombi, const char *cds)
         }
     }
     memset(g_panel.draw,PANEL_BG,sizeof g_panel.draw);
-    if (!held) f11_update(&cycle,now,paused || !conn ? 0 : source,&v);
+    if (!held) f11_update(&cycle,now,paused || !raw_conn ? 0 : source,&v);
     const int gear=car_value(GEAR_FILE);
-    if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !held && !paused) {
+    if (access("/fs/ram3/f11-diag-page",F_OK)==0 && conn && !paused) {
         f11_draw_page3(v, gear);
     } else if (g_panel.page == 2) {
         f11_draw_page2(v, gear, &g_f11_trip);
@@ -2462,6 +2479,15 @@ static void panel_policy(void)
             g_panel.page = page;
             g_panel.text_at = 0;
             say("panel: page %d", page);
+        }
+    }
+    {
+        static int last_diag = -1;
+        const int diag = access("/fs/ram3/f11-diag-page", F_OK) == 0;
+        if (diag != last_diag) {
+            last_diag = diag;
+            g_panel.text_at = 0;
+            say("panel: diag page %d", diag);
         }
     }
     if (now >= g_panel.text_at) {

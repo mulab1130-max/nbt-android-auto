@@ -381,8 +381,61 @@ static void test_wup_and_r5_stats(void) {
     printf("F11 WUP and R5 stats tests passed (worst JSON len=%d B)\n", n);
 }
 
+static void test_live_hold_no_flicker(void) {
+    struct f11_live_hold h;
+    struct f11_extra_cache extra;
+    struct f11_sample v;
+    memset(&h, 0, sizeof h);
+    memset(&extra, 0, sizeof extra);
+    memset(&v, 0, sizeof v);
+
+    /* Full sample at t=10000 populates DPF + Drive (511) + xDrive + extra */
+    v.dpf = 1; v.soot = 17.5; v.ash = 4.8; v.diffp = 15.0; v.since = 120; v.avg = 450; v.egt = 310.0;
+    v.mask = 511; v.rpm = 780; v.boost = 0.02; v.iat = 24; v.accel = 0; v.clt = 88;
+    v.batt = 14.3; v.atf = 72; v.eoil = 95; v.eng_trq = 20; v.has_post_ic = 1; v.post_ic = 22.5;
+    v.xdrv_ok = 1; v.xdrv_f = 120;
+    v.has_inj[0] = 1; v.inj_c[0] = 0.06;
+    v.has_ibs_a = 1; v.ibs_a = -12.3;
+    f11_extra_merge(&extra, &v, 10000);
+    assert(f11_live_hold_update(&h, &v, 10000, 25000) == 1);
+
+    /* Partial sample at t=19000: xDrive and drive bit 256 drop out */
+    memset(&v, 0, sizeof v);
+    v.dpf = 1; v.soot = 17.6; v.ash = 4.8; v.diffp = 16.0; v.since = 121; v.avg = 450; v.egt = 305.0;
+    v.mask = 255; v.rpm = 790; v.boost = 0.03; v.iat = 24; v.accel = 0; v.clt = 88;
+    v.batt = 14.3; v.atf = 72;
+    assert(f11_live_hold_update(&h, &v, 19000, 25000) == 1);
+    assert(v.xdrv_ok == 1 && fabs(v.xdrv_f - 120.0) < 0.01);
+    assert(v.mask == 511 && fabs(v.eoil - 95.0) < 0.01 && v.has_post_ic && fabs(v.post_ic - 22.5) < 0.01);
+
+    /* Transient !conn at t=20000: all 3 groups and extra remain held (no wipe) */
+    memset(&v, 0, sizeof v);
+    assert(f11_live_hold_update(&h, &v, 20000, 25000) == 1);
+    f11_extra_apply(&extra, &v, 20000, 30000);
+    assert(v.dpf == 1 && v.mask == 511 && v.xdrv_ok == 1);
+    assert(v.has_inj[0] && fabs(v.inj_c[0] - 0.06) < 0.001);
+    assert(v.has_ibs_a && fabs(v.ibs_a + 12.3) < 0.01);
+
+    /* At t=34999, bit 256/xdrv (from t=10000) are still valid; at t=35000 they expire */
+    memset(&v, 0, sizeof v);
+    assert(f11_live_hold_update(&h, &v, 34999, 25000) == 1);
+    assert(v.xdrv_ok == 1 && v.mask == 511);
+
+    memset(&v, 0, sizeof v);
+    assert(f11_live_hold_update(&h, &v, 35000, 25000) == 1);
+    assert(!v.xdrv_ok && v.mask == 255 && v.dpf == 1);
+    f11_extra_apply(&extra, &v, 40000, 30000);
+    assert(!v.has_inj[0] && !v.has_ibs_a);
+
+    /* At t=45000, everything from t=19000 expires cleanly */
+    memset(&v, 0, sizeof v);
+    assert(f11_live_hold_update(&h, &v, 45000, 25000) == 0);
+    puts("F11 live hold and extra persistence no-flicker tests passed");
+}
+
 int main(void) {
     test_extra_cache_merge();
+    test_live_hold_no_flicker();
     test_r4_maf();
     test_trip_fuel();
     test_wup_and_r5_stats();
