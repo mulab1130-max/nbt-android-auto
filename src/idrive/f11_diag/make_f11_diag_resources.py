@@ -512,14 +512,28 @@ def make_drive_xml() -> str:
     )
 
 def make_xdrive_xml() -> str:
-    return """<?xml version="1.0" encoding="UTF-8"?>
+    buttons = "".join(f"""
+          <button id="{410+i}" action="{241+i}" model="{21+i}" text="{label}">
+            <properties>
+              <property id="3" value="true"/>
+              <property id="9" value="163"/>
+              <property id="10" value="52"/>
+              <property id="20" value="{8+i*171}"/>
+              <property id="21" value="282"/>
+            </properties>
+          </button>""" for i, label in enumerate(("ON", "OFF")))
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
 <pluginApps>
   <pluginApp applicationType="VehicleInformation" applicationWeight="204" text="F11 xDrive Torque">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
+      <raAction id="241"/>
+      <raAction id="242"/>
     </actions>
     <models>
+      <textIdModel id="21" textId="2" preinst="false"/>
+      <textIdModel id="22" textId="3" preinst="false"/>
       <textIdModel id="3" textId="1" preinst="false"/>
       <textIdModel id="11" textId="1" preinst="false"/>
       <raImageModel id="301"/>
@@ -535,7 +549,7 @@ def make_xdrive_xml() -> str:
               <property id="20" value="0"/>
               <property id="21" value="0"/>
             </properties>
-          </image>
+          </image>{buttons}
         </components>
       </hmiState>
     </hmiStates>
@@ -593,6 +607,8 @@ SPECS = [
         make_xdrive_xml(),
         {
             1: "xDrive 구동력",
+            2: "ON",
+            3: "OFF",
         },
         True,
     ),

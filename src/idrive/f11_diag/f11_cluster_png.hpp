@@ -780,7 +780,8 @@ static inline size_t renderDpfPng(const DpfTelemetry& d, uint8_t* outPng, size_t
 }
 
 // 3) xDrive Torque Split (xDrive 구동력, 668x340): BMW NBT Sport Display + large glowing 4-wheel chassis
-static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t outMax) {
+static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t outMax,
+                                    int lockedSelection = 0) {
     static Canvas cv;
     cv.clear(C_BG);
 
@@ -828,19 +829,19 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
         rPct = 100 - fPct;
     }
 
-    // Left panel: large bold 4-wheel glowing drivetrain diagram (x=8..342, y=6..334)
-    const int lx = 8, ly = 6, lw = 334, lh = 328;
+    // Leave y=282..333 for the two native HMI buttons.
+    const int lx = 8, ly = 6, lw = 334, lh = 268;
     cv.fillRect(lx, ly, lw, lh, C_TRACK);
     cv.drawRect(lx, ly, lw, lh, C_BORDER);
 
     const int cx = lx + lw / 2;   // 175
-    const int cy = ly + lh / 2;   // 170
-    const int fy = cy - 76;       // front axle Y
-    const int ry = cy + 76;       // rear axle Y
+    const int cy = 126;
+    const int fy = cy - 56;
+    const int ry = cy + 56;
 
     // Car chassis outline
-    cv.drawRect(cx - 102, cy - 122, 204, 244, C_BORDER);
-    cv.drawRect(cx - 101, cy - 121, 202, 242, C_CARD_TOP);
+    cv.drawRect(cx - 102, cy - 96, 204, 192, C_BORDER);
+    cv.drawRect(cx - 101, cy - 95, 202, 190, C_CARD_TOP);
 
     const bool frontOn = frontNm > 15.0f;
     const bool rearOn  = rearNm  > 15.0f;
@@ -899,7 +900,11 @@ static inline size_t renderXdrivePng(const Telemetry& t, uint8_t* outPng, size_t
     }
 
     cv.drawTextCenter(cx, ly + 10, "FRONT", 2, frontOn ? C_BLUE : C_LABEL);
-    cv.drawTextCenter(cx, ly + lh - 22, "REAR", 2, rearOn ? C_AMBER_HI : C_LABEL);
+    cv.drawTextCenter(cx, 207, "REAR", 2, rearOn ? C_AMBER_HI : C_LABEL);
+    cv.fillRect(lx + 8, 233, lw - 16, 1, C_BORDER);
+    // A selection is never evidence of DSC state. No command is issued.
+    cv.drawTextCenter(cx, 247, lockedSelection == 1 ? "ON LOCKED" :
+                      lockedSelection == 2 ? "OFF LOCKED" : "XDRIVE LOCKED", 2, C_AMBER_HI);
 
     // Right panel: Large Sport Arc Gauge (TORQUE) + FRONT/REAR bars + SPLIT ratio bar
     const int rx = 352, rw = W - rx - 8; // 308 px

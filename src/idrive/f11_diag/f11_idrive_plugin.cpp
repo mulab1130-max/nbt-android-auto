@@ -257,6 +257,9 @@ struct F11App {
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
     f11viz::Telemetry viz;
     f11viz::Telemetry lastViz;
+#if F11_PLUGIN_MODE == 4
+    int lockedSelection;
+#endif
     bool hasLastViz;
     bool vizDirty;
 #endif
@@ -298,6 +301,9 @@ struct F11App {
 #elif F11_PLUGIN_MODE == 3 || F11_PLUGIN_MODE == 4
         memset(&viz, 0, sizeof(viz));
         memset(&lastViz, 0, sizeof(lastViz));
+#if F11_PLUGIN_MODE == 4
+        lockedSelection = 0;
+#endif
 #endif
         poll.app = this;
 #if F11_PLUGIN_MODE == 2
@@ -468,6 +474,9 @@ struct F11App {
         bool same = false;
         pthread_mutex_lock(&mx);
         vcopy = viz;
+#if F11_PLUGIN_MODE == 4
+        const int selection = lockedSelection;
+#endif
         if (hasLastViz && memcmp(&vcopy, &lastViz, sizeof(vcopy)) == 0) {
             same = true;
         } else {
@@ -478,7 +487,7 @@ struct F11App {
         pthread_mutex_unlock(&mx);
         if (same) return;
 #if F11_PLUGIN_MODE == 4
-        size_t pngLen = f11viz::renderXdrivePng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
+        size_t pngLen = f11viz::renderXdrivePng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf), selection);
 #else
         size_t pngLen = f11viz::renderClusterPng(vcopy, g_clusterPngBuf, sizeof(g_clusterPngBuf));
 #endif
@@ -1136,6 +1145,20 @@ void requestMostRetry(bool force) {
 #endif
 }
 
+#if F11_PLUGIN_MODE == 4
+template<int Choice>
+bool onLockedSelection(void* obj, const bmw::Parcel&) {
+    F11App* app = static_cast<F11App*>(obj);
+    if (!app->focused || app->stopping) return true;
+    pthread_mutex_lock(&app->mx);
+    app->lockedSelection = Choice;
+    app->hasLastViz = false;
+    app->vizDirty = true;
+    pthread_mutex_unlock(&app->mx);
+    app->pushToHmi();
+    return true;
+}
+#endif
 #if F11_PLUGIN_MODE == 1 || F11_PLUGIN_MODE == 4
 bool onMainFocus(void* obj, const bmw::Parcel& p) {
     F11App* app = static_cast<F11App*>(obj);
@@ -1153,6 +1176,9 @@ bool onMainFocus(void* obj, const bmw::Parcel& p) {
 #elif F11_PLUGIN_MODE == 4
         bool conn = false;
         pthread_mutex_lock(&app->mx);
+        app->lockedSelection = 0;
+        app->hasLastViz = false;
+        app->vizDirty = true;
         conn = app->viz.connected != 0;
         pthread_mutex_unlock(&app->mx);
         if (!conn) requestMostRetry(false);
@@ -1397,6 +1423,12 @@ void* pluginCreate(void* dispatcher, const char* name, const void* resBundle, co
 #elif F11_PLUGIN_MODE != 2
     bmw::ActionDelegate focusDel = { app, &onMainFocus };
     app->plugin->addHandler(kStateMain, 1, focusDel);
+#if F11_PLUGIN_MODE == 4
+    bmw::ActionDelegate onDel = { app, &onLockedSelection<1> };
+    bmw::ActionDelegate offDel = { app, &onLockedSelection<2> };
+    app->plugin->addHandler(241, onDel);
+    app->plugin->addHandler(242, offDel);
+#endif
 #endif
 
 #if F11_PLUGIN_MODE == 1
